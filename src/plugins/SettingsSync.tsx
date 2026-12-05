@@ -61,9 +61,14 @@ export default function SettingsSync() {
   const library = useRef(host.library);
   library.current = host.library;
 
-  useEffect(() => {
-    writeRepo(repo);
-  }, [repo]);
+  // 只在用户真的改动时才落盘。以前是「状态一变就写回」，一旦挂载时读到空值
+  // （WebView2 profile 还没就绪、localStorage 被占用等），就会把已保存的仓库地址擦掉。
+  const updateRepo = (patch: Partial<RepoConfig>) =>
+    setRepo((old) => {
+      const next = { ...old, ...patch };
+      writeRepo(next);
+      return next;
+    });
   useEffect(() => {
     writeScope(scope);
   }, [scope]);
@@ -112,7 +117,7 @@ export default function SettingsSync() {
     const doc = await collectSettings(scope, plugins.current, library.current);
     const result = await pushToRepo(repo.url.trim(), doc, plugins.current);
     setGit(result as GitStatus);
-    setRepo((old) => ({ ...old, lastSyncAt: Date.now(), lastPushAt: doc.exportedAt }));
+    updateRepo({ lastSyncAt: Date.now(), lastPushAt: doc.exportedAt });
     return `已上传 · ${stamp(Date.now())}`;
   };
 
@@ -206,7 +211,7 @@ export default function SettingsSync() {
             aria-label="仓库 URL"
             placeholder="git@gitee.com:you/HGhub-settings.git"
             value={repo.url}
-            onChange={(e) => setRepo((old) => ({ ...old, url: e.target.value }))}
+            onChange={(e) => updateRepo({ url: e.target.value })}
             spellCheck={false}
           />
           <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[10.5px] text-mut">
@@ -230,7 +235,7 @@ export default function SettingsSync() {
             <Toggle
               label="自动同步"
               on={repo.auto}
-              onChange={(auto) => setRepo((old) => ({ ...old, auto }))}
+              onChange={(auto) => updateRepo({ auto })}
             />
           </div>
           <div className="mt-2 flex flex-wrap items-center gap-2 text-[12px] text-primary">

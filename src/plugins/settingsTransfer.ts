@@ -101,6 +101,12 @@ const PREFS_KEY = "hpp.preferences";
 const HISTORY_KEY = "hpp.searchHistory";
 const SERVERS_KEY = "hpp.playback.servers";
 export const REPO_KEY = "hpp.settings.repo";
+/**
+ * 仓库地址的备份键。设置页以前在挂载时会把内存里的状态整体写回 localStorage，
+ * 只要某次读到空值（profile 还没就绪、存储被占用等），就会把地址永久擦掉。
+ * 现在地址另外存一份，主键读不出地址时用它兜底。
+ */
+const REPO_URL_BACKUP_KEY = "hpp.settings.repo.url";
 
 /** 仓库里保存设置文档的固定文件名。 */
 export const SYNC_FILE = "hghub-settings.json";
@@ -116,15 +122,27 @@ export interface RepoConfig {
   lastPushAt?: number;
 }
 
+function parseRepo(raw: string | null): RepoConfig {
+  try {
+    const value = JSON.parse(raw || "{}");
+    return {
+      url: typeof value.url === "string" ? value.url : "",
+      auto: value.auto === true,
+      lastSyncAt: typeof value.lastSyncAt === "number" ? value.lastSyncAt : undefined,
+      lastPushAt: typeof value.lastPushAt === "number" ? value.lastPushAt : undefined,
+    };
+  } catch {
+    return { url: "", auto: false };
+  }
+}
+
 export function readRepo(): RepoConfig {
   try {
-    const raw = JSON.parse(localStorage.getItem(REPO_KEY) || "{}");
-    return {
-      url: typeof raw.url === "string" ? raw.url : "",
-      auto: raw.auto === true,
-      lastSyncAt: typeof raw.lastSyncAt === "number" ? raw.lastSyncAt : undefined,
-      lastPushAt: typeof raw.lastPushAt === "number" ? raw.lastPushAt : undefined,
-    };
+    const primary = parseRepo(localStorage.getItem(REPO_KEY));
+    if (primary.url) return primary;
+    // 主键里没有地址时，用备份补上（其余字段仍以主键为准）
+    const backup = parseRepo(localStorage.getItem(REPO_URL_BACKUP_KEY));
+    return backup.url ? { ...primary, url: backup.url } : primary;
   } catch {
     return { url: "", auto: false };
   }
@@ -133,6 +151,8 @@ export function readRepo(): RepoConfig {
 export function writeRepo(config: RepoConfig) {
   try {
     localStorage.setItem(REPO_KEY, JSON.stringify(config));
+    if (config.url.trim()) localStorage.setItem(REPO_URL_BACKUP_KEY, config.url.trim());
+    else localStorage.removeItem(REPO_URL_BACKUP_KEY);
   } catch {
     /* 写不进去时仍然允许本次手动同步 */
   }

@@ -66,13 +66,16 @@
 .refined-search .legacy-search-tabs button {background:var(--p-s1);border-radius:var(--r-sm)}
 .refined-search .legacy-search-tabs button.selected {background:var(--p-tint);color:var(--p-primary)}
 .refined-search .legacy-search-grid {grid-template-columns:repeat(auto-fill,minmax(min(var(--hg-card-min,220px),40vw),1fr));gap:26px 20px}
+/* 搜索结果按源分层，每层带自己的 --hg-card-min：竖版源才不会套用 16:9 的 356px 列宽 */
+.refined-search .refined-results-stack {display:flex;flex-direction:column;gap:26px}
 .refined-search .legacy-search-poster {box-shadow:none;background:transparent;border:0}
 /* 封面比例交给 --hg-card-ratio（这里以前写死 2/3，导致搜索结果永远不跟随卡片设置） */
 .refined-search .legacy-search-poster>div:first-child {border-radius:var(--r-md)}
 .refined-search .legacy-search-poster>div:last-child {padding:8px 0}
 .refined-search .legacy-search-poster:hover {background:var(--p-s2)}
 .refined-search .legacy-search-poster .brand-grad {background:var(--p-primary);color:var(--p-on-primary);box-shadow:none}
-.refined-search .refined-results-detail {grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.refined-search .refined-results-detail {gap:12px}
+.refined-search .refined-results-detail .legacy-search-grid {grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .refined-search .refined-results-detail .legacy-search-poster {display:flex;gap:14px;padding:12px;background:var(--p-s1);border-radius:var(--r-lg);align-items:flex-start}
 .refined-search .refined-results-detail .legacy-search-poster>div:first-child {width:76px;flex-shrink:0}
 .refined-search .refined-results-detail .legacy-search-poster>div:last-child {min-width:0;flex:1}
@@ -169,6 +172,9 @@
   .refined-results-toolbar {margin:8px 0 12px}
   .refined-view-toggle {display:none}
   .refined-search .legacy-search-grid,.refined-search .refined-results-detail {display:grid;grid-template-columns:1fr;gap:0;padding:4px;background:var(--p-s1);border-radius:var(--r-lg)}
+  /* 手机上结果是一行一条，按源分层后每层之间留点距离，别糊成一片 */
+  .refined-search .refined-results-stack {gap:12px}
+  .refined-search .refined-results-detail .legacy-search-grid {grid-template-columns:1fr;gap:0}
   .refined-search .legacy-search-poster,.refined-search .refined-results-detail .legacy-search-poster {display:flex;gap:12px;padding:10px 12px;align-items:flex-start;border-radius:0;border-bottom:1px solid var(--surface-border)}
   .refined-search .legacy-search-poster>div:first-child,.refined-search .refined-results-detail .legacy-search-poster>div:first-child {width:56px;flex-shrink:0}
   .refined-search .legacy-search-poster>div:last-child {flex:1;min-width:0;padding:4px 0}

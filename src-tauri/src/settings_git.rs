@@ -37,6 +37,34 @@ fn workdir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
+fn config_file(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    use tauri::Manager;
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("无法定位应用数据目录：{e}"))?
+        .join("hpp");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("无法创建数据目录：{e}"))?;
+    Ok(dir.join("settings-repo.json"))
+}
+
+/// 仓库配置（地址、自动同步开关）的另一份副本。
+///
+/// 前端把它存在 localStorage 里，而 localStorage 是 WebView2 的 leveldb：
+/// 异常退出会在日志尾部留下半条记录，下次启动恢复时 leveldb 会把校验失败之后的
+/// 记录整段丢弃，地址就「自己消失」了。这里在应用数据目录留一份纯文本副本，
+/// localStorage 读不到地址时用它兜底。
+#[tauri::command]
+pub fn settings_repo_read(app: tauri::AppHandle) -> Option<String> {
+    std::fs::read_to_string(config_file(&app).ok()?).ok()
+}
+
+#[tauri::command]
+pub fn settings_repo_write(app: tauri::AppHandle, json: String) -> Result<(), String> {
+    std::fs::write(config_file(&app)?, json.as_bytes())
+        .map_err(|e| format!("无法保存仓库配置：{e}"))
+}
+
 /// 执行一条 git 命令。任何交互式凭据提示都直接失败，避免界面卡死。
 ///
 /// Windows 上从 GUI 程序直接拉起控制台程序（git.exe）会先弹一个黑框再关掉，

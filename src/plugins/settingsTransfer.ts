@@ -158,6 +158,40 @@ export function writeRepo(config: RepoConfig) {
   }
 }
 
+/**
+ * 读取仓库配置，localStorage 里没有地址时回落到应用数据目录里的纯文本副本。
+ *
+ * localStorage 落在 WebView2 的 leveldb 里：异常退出会在日志尾部留下半条记录，
+ * 下次启动 leveldb 恢复时会丢掉校验失败之后的全部记录，地址看起来就是「自己没了」。
+ * 所以地址在应用数据目录还存了一份，读不到时补回来。
+ */
+export async function loadRepo(): Promise<RepoConfig> {
+  const local = readRepo();
+  if (local.url) return local;
+  try {
+    const raw = await invoke<string | null>("settings_repo_read");
+    const backup = raw ? parseRepo(raw) : null;
+    if (backup?.url) {
+      const merged = { ...local, ...backup };
+      writeRepo(merged);
+      return merged;
+    }
+  } catch {
+    /* 副本读不到就用本地值 */
+  }
+  return local;
+}
+
+/** 保存仓库配置：localStorage 为主，应用数据目录留一份副本。 */
+export async function saveRepo(config: RepoConfig) {
+  writeRepo(config);
+  try {
+    await invoke("settings_repo_write", { json: JSON.stringify(config) });
+  } catch {
+    /* 副本写失败不影响本次同步 */
+  }
+}
+
 /** 用户勾选的同步范围，持久化后自动同步也会照着它执行。 */
 export const SCOPE_KEY = "hpp.settings.scope";
 export function readScope(): SyncKey[] {

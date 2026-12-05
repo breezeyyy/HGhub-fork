@@ -125,6 +125,8 @@ pub fn run() {
             settings_git::settings_git_push,
             settings_git::settings_git_pull,
             settings_git::settings_git_status,
+            settings_git::settings_repo_read,
+            settings_git::settings_repo_write,
             commands::app_boot,
             commands::security_set,
             commands::set_orientation,

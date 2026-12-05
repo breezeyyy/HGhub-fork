@@ -14,12 +14,13 @@ import {
   collectSettings,
   parseSettingsDoc,
   pickDocFromFile,
+  loadRepo,
   pullFromRepo,
   pushToRepo,
   readRepo,
   readScope,
   saveDocToFile,
-  writeRepo,
+  saveRepo,
   writeScope,
   type RepoConfig,
   type SettingsDoc,
@@ -66,9 +67,16 @@ export default function SettingsSync() {
   const updateRepo = (patch: Partial<RepoConfig>) =>
     setRepo((old) => {
       const next = { ...old, ...patch };
-      writeRepo(next);
+      void saveRepo(next);
       return next;
     });
+  // localStorage 里没有地址时（leveldb 尾部损坏会丢掉最后一段记录），
+  // 从应用数据目录的副本补回来。
+  useEffect(() => {
+    void loadRepo().then((value) => {
+      if (value.url) setRepo((old) => (old.url ? old : value));
+    });
+  }, []);
   useEffect(() => {
     writeScope(scope);
   }, [scope]);

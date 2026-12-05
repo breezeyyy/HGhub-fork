@@ -5,11 +5,12 @@ import {
   applySettings,
   availableInDoc,
   collectSettings,
+  loadRepo,
   pullFromRepo,
   pushToRepo,
   readRepo,
   readScope,
-  writeRepo,
+  saveRepo,
 } from "./settingsTransfer";
 
 /** 本会话是否已经因为自动同步重载过，避免两台设备互相拉取造成重载循环。 */
@@ -31,13 +32,14 @@ export default function SettingsAutoSync() {
 
   // 启动时拉取
   useEffect(() => {
-    const repo = readRepo();
-    if (!repo.auto || !repo.url.trim()) return;
     if (sessionStorage.getItem(RELOAD_GUARD)) return;
     let live = true;
     const timer = window.setTimeout(() => {
       void (async () => {
         try {
+          // 走带副本兜底的读取：leveldb 尾部损坏时 localStorage 里可能没有地址
+          const repo = await loadRepo();
+          if (!repo.auto || !repo.url.trim() || !live) return;
           const pulled = await pullFromRepo(repo.url.trim());
           if (!pulled || !live) return;
           // 远端就是本机上次推上去的内容时什么都不做
@@ -90,7 +92,7 @@ export default function SettingsAutoSync() {
           if (!scope.length) return;
           const doc = await collectSettings(scope, plugins.current, library.current);
           await pushToRepo(repo.url.trim(), doc, plugins.current);
-          writeRepo({ ...readRepo(), lastSyncAt: Date.now(), lastPushAt: doc.exportedAt });
+          await saveRepo({ ...repo, lastSyncAt: Date.now(), lastPushAt: doc.exportedAt });
         } catch {
           /* 静默失败，手动同步时会给出原因 */
         } finally {

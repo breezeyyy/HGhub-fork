@@ -1,0 +1,105 @@
+import { useEffect, useRef } from "react";
+import { useStore } from "../store";
+import { useHost } from "./HostContext";
+import {
+  applySettings,
+  availableInDoc,
+  collectSettings,
+  pullFromRepo,
+  pushToRepo,
+  readRepo,
+  readScope,
+  writeRepo,
+} from "./settingsTransfer";
+
+/** 本会话是否已经因为自动同步重载过，避免两台设备互相拉取造成重载循环。 */
+const RELOAD_GUARD = "hghub.sync.autoApplied";
+
+/**
+ * 自动同步：挂在应用根部，不依赖设置页是否打开。
+ * - 启动后拉取一次仓库，只有远端比本机上次推送更新时才覆盖并重载；
+ * - 设置改动 30 秒后自动推送。
+ */
+export default function SettingsAutoSync() {
+  const app = useStore();
+  const host = useHost();
+  const plugins = useRef(host.plugins);
+  plugins.current = host.plugins;
+  const library = useRef(host.library);
+  library.current = host.library;
+  const pushing = useRef(false);
+
+  // 启动时拉取
+  useEffect(() => {
+    const repo = readRepo();
+    if (!repo.auto || !repo.url.trim()) return;
+    if (sessionStorage.getItem(RELOAD_GUARD)) return;
+    let live = true;
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        try {
+          const pulled = await pullFromRepo(repo.url.trim());
+          if (!pulled || !live) return;
+          // 远端就是本机上次推上去的内容时什么都不做
+          if (!pulled.doc.exportedAt || pulled.doc.exportedAt <= (repo.lastPushAt || 0)) return;
+          const chosen = availableInDoc(pulled.doc);
+          if (!chosen.length) return;
+          await applySettings(pulled.doc, chosen, plugins.current, library.current, pulled.codes);
+          sessionStorage.setItem(RELOAD_GUARD, "1");
+          window.location.reload();
+        } catch {
+          /* 自动同步失败保持静默，用户可以在设置页手动同步看具体报错 */
+        }
+      })();
+    }, 3000);
+    return () => {
+      live = false;
+      window.clearTimeout(timer);
+    };
+  }, []);
+
+  // 设置改动 30 秒后推送
+  const signature = JSON.stringify([
+    app.theme,
+    app.cardSize,
+    app.startPage,
+    app.muteOnStartup,
+    app.volume,
+    host.prefs,
+    // 收藏变化也要触发同步，但只取收藏的键，不把观看进度算进签名
+    host.library
+      .filter((entry) => entry.favorite)
+      .map((entry) => `${entry.pluginId}:${entry.mediaId}`)
+      .sort()
+      .join("|"),
+  ]);
+  const primed = useRef(false);
+  useEffect(() => {
+    if (!primed.current) {
+      primed.current = true;
+      return;
+    }
+    const repo = readRepo();
+    if (!repo.auto || !repo.url.trim()) return;
+    const timer = window.setTimeout(() => {
+      if (pushing.current) return;
+      pushing.current = true;
+      void (async () => {
+        try {
+          const scope = readScope();
+          if (!scope.length) return;
+          const doc = await collectSettings(scope, plugins.current, library.current);
+          await pushToRepo(repo.url.trim(), doc, plugins.current);
+          writeRepo({ ...readRepo(), lastSyncAt: Date.now(), lastPushAt: doc.exportedAt });
+        } catch {
+          /* 静默失败，手动同步时会给出原因 */
+        } finally {
+          pushing.current = false;
+        }
+      })();
+    }, 30_000);
+    return () => window.clearTimeout(timer);
+  }, [signature]);
+
+  return null;
+}

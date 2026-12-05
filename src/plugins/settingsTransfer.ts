@@ -1,0 +1,524 @@
+import { invoke } from "@tauri-apps/api/core";
+import { pluginCommand, type InstalledPlugin } from "./client";
+import { libraryKey, type LibraryEntry } from "./HostContext";
+import { APP_VERSION } from "../environment";
+
+/**
+ * 全局设置文档格式。
+ *
+ * 只收录「换台设备后仍然想要」的配置：外观、首页/分类偏好、插件开关与设置、
+ * 解析器站点偏好、网络策略。凭据（Cookie、插件存储）、个人片库与设备相关的
+ * 窗口状态一律不写入，见 `UNSYNCED_ITEMS`。
+ */
+export const SETTINGS_FORMAT = "hghub-settings-v1";
+export type SyncKey = "appearance" | "prefs" | "plugins" | "favorites" | "network" | "resolver" | "search";
+
+export interface SyncItem {
+  key: SyncKey;
+  label: string;
+  detail: string;
+  /** 默认是否勾选 */
+  on: boolean;
+}
+
+export const SYNC_ITEMS: SyncItem[] = [
+  {
+    key: "appearance",
+    label: "外观和主题",
+    detail: "深浅色、卡片大小、启动页、启动静音与音量",
+    on: true,
+  },
+  {
+    key: "prefs",
+    label: "首页与分类",
+    detail: "首页/搜索片源模式与顺序、隐藏分区、分组结构与组内排序",
+    on: true,
+  },
+  {
+    key: "plugins",
+    label: "插件开关与设置",
+    detail: "连同插件本体一起同步：另一台设备上没有的插件会自动安装，已装好的只同步开关与设置",
+    on: true,
+  },
+  {
+    key: "favorites",
+    label: "收藏的视频",
+    detail: "只同步收藏状态，不同步观看进度；合并时只做并集，不会删掉任何一边的收藏",
+    on: true,
+  },
+  {
+    key: "resolver",
+    label: "解析器站点偏好",
+    detail: "每个站点记住的解析器选择",
+    on: true,
+  },
+  {
+    key: "network",
+    label: "网络与代理",
+    detail: "严格安全模式、代理模式与地址；换网络环境后可能需要重新确认",
+    on: false,
+  },
+  {
+    key: "search",
+    label: "搜索历史与播放服务器",
+    detail: "最近 20 条搜索词、每个来源记住的播放服务器",
+    on: false,
+  },
+];
+
+/** 始终不同步的内容，用于在界面上解释「为什么没同步」。 */
+export const UNSYNCED_ITEMS: { label: string; detail: string }[] = [
+  {
+    label: "登录 Cookie 与插件存储",
+    detail: "cookies.json / storage.json 含账号凭据与令牌，提交到仓库等于把密码写进历史",
+  },
+  {
+    label: "观看进度与追更状态",
+    detail: "进度每隔十几秒就变一次，跟着设置一起传会变成高频写入；目前只同步收藏，进度留在本机",
+  },
+  {
+    label: "窗口尺寸与位置",
+    detail: "跟屏幕分辨率绑定，同步过去会打乱另一台设备的布局",
+  },
+  {
+    label: "插件更新状态与缓存",
+    detail: "updates.json 与插件索引缓存可随时重建",
+  },
+  {
+    label: "WebView 资源缓存",
+    detail: "与本机版本绑定，跨设备同步反而会白屏",
+  },
+];
+
+const APP_KEYS = [
+  "hpp.theme",
+  "hpp.startMuted",
+  "hpp.volume",
+  "hpp.startPage",
+  "hpp.cardSize",
+] as const;
+const PREFS_KEY = "hpp.preferences";
+const HISTORY_KEY = "hpp.searchHistory";
+const SERVERS_KEY = "hpp.playback.servers";
+export const REPO_KEY = "hpp.settings.repo";
+
+/** 仓库里保存设置文档的固定文件名。 */
+export const SYNC_FILE = "hghub-settings.json";
+
+export interface RepoConfig {
+  /** Git 克隆地址：HTTPS 或 SSH 都行，凭据交给系统 Git。 */
+  url: string;
+  /** 自动同步：启动时拉取，设置改动 30 秒后推送。 */
+  auto: boolean;
+  /** 最近一次成功上传的时间 */
+  lastSyncAt?: number;
+  /** 最近一次成功上传时文档的 exportedAt，用来判断远端是不是自己刚推的 */
+  lastPushAt?: number;
+}
+
+export function readRepo(): RepoConfig {
+  try {
+    const raw = JSON.parse(localStorage.getItem(REPO_KEY) || "{}");
+    return {
+      url: typeof raw.url === "string" ? raw.url : "",
+      auto: raw.auto === true,
+      lastSyncAt: typeof raw.lastSyncAt === "number" ? raw.lastSyncAt : undefined,
+      lastPushAt: typeof raw.lastPushAt === "number" ? raw.lastPushAt : undefined,
+    };
+  } catch {
+    return { url: "", auto: false };
+  }
+}
+
+export function writeRepo(config: RepoConfig) {
+  try {
+    localStorage.setItem(REPO_KEY, JSON.stringify(config));
+  } catch {
+    /* 写不进去时仍然允许本次手动同步 */
+  }
+}
+
+/** 用户勾选的同步范围，持久化后自动同步也会照着它执行。 */
+export const SCOPE_KEY = "hpp.settings.scope";
+export function readScope(): SyncKey[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem(SCOPE_KEY) || "null");
+    if (Array.isArray(raw)) {
+      const known = new Set(SYNC_ITEMS.map((item) => item.key));
+      return raw.filter((key): key is SyncKey => known.has(key));
+    }
+  } catch {
+    /* 读不到就用默认范围 */
+  }
+  return SYNC_ITEMS.filter((item) => item.on).map((item) => item.key);
+}
+export function writeScope(scope: SyncKey[]) {
+  try {
+    localStorage.setItem(SCOPE_KEY, JSON.stringify(scope));
+  } catch {
+    /* 忽略：只影响下次启动的默认勾选 */
+  }
+}
+
+/** 插件源码单独存一个文件：内容不带时间戳，插件没变时 Git 不会产生新提交。 */
+export const PLUGINS_FILE = "hghub-plugins.json";
+export interface PluginBundleDoc {
+  format: "hghub-plugins-v1";
+  plugins: { id: string; name: string; version: string; code: string }[];
+}
+
+export async function collectPluginBundle(plugins: InstalledPlugin[]): Promise<PluginBundleDoc> {
+  const items: PluginBundleDoc["plugins"] = [];
+  for (const plugin of plugins) {
+    const code = await pluginCommand<{ code: string }>("plugin.code", { id: plugin.meta.id })
+      .then((r) => r.code)
+      .catch(() => "");
+    if (code) items.push({ id: plugin.meta.id, name: plugin.meta.name, version: plugin.meta.version, code });
+  }
+  return { format: "hghub-plugins-v1", plugins: items };
+}
+
+/** 解析插件源码文件，返回「插件 ID → 源码」。 */
+export function parsePluginBundle(text: string | null): Record<string, string> {
+  if (!text) return {};
+  try {
+    const doc = JSON.parse(text) as PluginBundleDoc;
+    if (doc?.format !== "hghub-plugins-v1" || !Array.isArray(doc.plugins)) return {};
+    return Object.fromEntries(
+      doc.plugins
+        .filter((p) => typeof p?.id === "string" && typeof p?.code === "string" && p.code.trim())
+        .map((p) => [p.id, p.code]),
+    );
+  } catch {
+    return {};
+  }
+}
+
+export interface PluginSnapshot {
+  id: string;
+  name: string;
+  enabled: boolean;
+  settings: Record<string, unknown>;
+  /** 插件本体源码：换设备时直接自动安装，不用再单独要分享包。 */
+  code?: string;
+  version?: string;
+}
+
+export interface SettingsDoc {
+  format: string;
+  version: string;
+  exportedAt: number;
+  scope: SyncKey[];
+  app?: Record<string, unknown>;
+  prefs?: unknown;
+  resolver?: Record<string, string> | null;
+  network?: { strict: boolean | null; proxy: unknown };
+  searchHistory?: unknown;
+  playbackServers?: unknown;
+  plugins?: PluginSnapshot[];
+  /** 收藏条目。只存最小可重建信息，不带观看进度。 */
+  favorites?: FavoriteEntry[];
+}
+
+export interface FavoriteEntry {
+  pluginId: string;
+  mediaId: string;
+  title: string;
+  item: unknown;
+}
+
+function readLocal(key: string): unknown {
+  try {
+    return JSON.parse(localStorage.getItem(key) || "null");
+  } catch {
+    return null;
+  }
+}
+
+function writeLocal(key: string, value: unknown) {
+  localStorage.setItem(key, JSON.stringify(value));
+}
+
+/** 把当前设备的设置收集成一份文档。 */
+export async function collectSettings(
+  scope: SyncKey[],
+  plugins: InstalledPlugin[],
+  library: LibraryEntry[] = [],
+): Promise<SettingsDoc> {
+  const doc: SettingsDoc = {
+    format: SETTINGS_FORMAT,
+    version: APP_VERSION,
+    exportedAt: Date.now(),
+    scope: [...scope],
+  };
+  if (scope.includes("appearance")) {
+    const app: Record<string, unknown> = {};
+    for (const key of APP_KEYS) {
+      const value = readLocal(key);
+      if (value !== null) app[key] = value;
+    }
+    doc.app = app;
+  }
+  if (scope.includes("prefs")) doc.prefs = readLocal(PREFS_KEY);
+  if (scope.includes("search")) {
+    doc.searchHistory = readLocal(HISTORY_KEY);
+    doc.playbackServers = readLocal(SERVERS_KEY);
+  }
+  if (scope.includes("resolver")) {
+    doc.resolver = await pluginCommand<Record<string, string>>("resolver.preferences.get").catch(
+      () => null,
+    );
+  }
+  if (scope.includes("network")) {
+    const strict = await invoke<{ strict_security: boolean }>("app_boot")
+      .then((v) => v.strict_security)
+      .catch(() => null);
+    const proxy = await pluginCommand<unknown>("proxy.get").catch(() => null);
+    doc.network = { strict, proxy };
+  }
+  if (scope.includes("favorites")) {
+    doc.favorites = library
+      .filter((entry) => entry.favorite)
+      .map((entry) => ({
+        pluginId: entry.pluginId,
+        mediaId: entry.mediaId,
+        title: entry.item.title,
+        item: entry.item,
+      }));
+  }
+  if (scope.includes("plugins")) {
+    const snapshots: PluginSnapshot[] = [];
+    for (const plugin of plugins) {
+      const settings = await pluginCommand<Record<string, unknown>>("settings.get", {
+        id: plugin.meta.id,
+      }).catch(() => null);
+      snapshots.push({
+        id: plugin.meta.id,
+        name: plugin.meta.name,
+        version: plugin.meta.version,
+        enabled: plugin.enabled,
+        settings: settings ?? {},
+      });
+    }
+    doc.plugins = snapshots;
+  }
+  return doc;
+}
+
+/** 解析导入文本，结构不对时抛出可直接展示给用户的中文提示。 */
+export function parseSettingsDoc(text: string): SettingsDoc {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    throw new Error("文件不是有效的 JSON，可能选错了文件");
+  }
+  if (!raw || typeof raw !== "object") throw new Error("设置文档内容为空");
+  const doc = raw as SettingsDoc;
+  if (doc.format !== SETTINGS_FORMAT) {
+    throw new Error("这不是 HGhub 的全局设置文档");
+  }
+  if (!Array.isArray(doc.scope)) throw new Error("设置文档缺少同步范围信息");
+  return doc;
+}
+
+/** 文档里实际包含、并且本次允许应用的块。 */
+export function availableInDoc(doc: SettingsDoc): SyncKey[] {
+  const out: SyncKey[] = [];
+  const scope = Array.isArray(doc.scope) ? doc.scope : [];
+  if (scope.includes("appearance") && doc.app) out.push("appearance");
+  if (scope.includes("prefs") && doc.prefs) out.push("prefs");
+  if (scope.includes("plugins") && doc.plugins) out.push("plugins");
+  if (scope.includes("favorites") && doc.favorites) out.push("favorites");
+  if (scope.includes("resolver") && doc.resolver) out.push("resolver");
+  if (scope.includes("network") && doc.network) out.push("network");
+  if (scope.includes("search") && (doc.searchHistory || doc.playbackServers)) out.push("search");
+  return out;
+}
+
+export interface ApplyResult {
+  applied: SyncKey[];
+  notes: string[];
+}
+
+/**
+ * 把文档写回本机。写入的是 localStorage 与插件设置，
+ * 外观/偏好这类在挂载时读取的项需要重新加载界面才会生效。
+ */
+export async function applySettings(
+  doc: SettingsDoc,
+  scope: SyncKey[],
+  plugins: InstalledPlugin[],
+  library: LibraryEntry[] = [],
+  codes: Record<string, string> = {},
+): Promise<ApplyResult> {
+  const applied: SyncKey[] = [];
+  const notes: string[] = [];
+  const usable = availableInDoc(doc);
+
+  if (scope.includes("appearance") && usable.includes("appearance") && doc.app) {
+    for (const key of APP_KEYS) {
+      if (key in doc.app) writeLocal(key, doc.app[key]);
+    }
+    applied.push("appearance");
+  }
+  if (scope.includes("prefs") && usable.includes("prefs") && doc.prefs) {
+    writeLocal(PREFS_KEY, doc.prefs);
+    applied.push("prefs");
+  }
+  if (scope.includes("search") && usable.includes("search")) {
+    if (doc.searchHistory !== undefined && doc.searchHistory !== null) {
+      writeLocal(HISTORY_KEY, doc.searchHistory);
+    }
+    if (doc.playbackServers !== undefined && doc.playbackServers !== null) {
+      writeLocal(SERVERS_KEY, doc.playbackServers);
+    }
+    applied.push("search");
+  }
+  if (scope.includes("resolver") && usable.includes("resolver") && doc.resolver) {
+    const entries = Object.entries(doc.resolver).filter(
+      ([site, id]) => typeof site === "string" && typeof id === "string" && !!id,
+    );
+    for (const [host, pluginId] of entries) {
+      await pluginCommand("resolver.preferences.set", { host, pluginId }).catch(() => {
+        notes.push(`站点 ${host} 的解析器偏好未能写入`);
+      });
+    }
+    if (entries.length) applied.push("resolver");
+  }
+  if (scope.includes("network") && usable.includes("network") && doc.network) {
+    if (typeof doc.network.strict === "boolean") {
+      await invoke<boolean>("security_set", { strict: doc.network.strict }).catch(() => {
+        notes.push("严格安全模式未能写入");
+      });
+    }
+    const proxy = doc.network.proxy as { mode?: unknown; url?: unknown } | null;
+    if (proxy && typeof proxy.mode === "string") {
+      await pluginCommand("proxy.set", {
+        mode: proxy.mode,
+        url: typeof proxy.url === "string" ? proxy.url : "",
+      }).catch(() => {
+        notes.push("代理设置未能写入");
+      });
+    }
+    applied.push("network");
+  }
+  if (scope.includes("favorites") && usable.includes("favorites") && doc.favorites) {
+    // 只做并集：本机已有的收藏不动，远端多出来的补进来，任何一边都不会被删掉。
+    const have = new Set(library.filter((e) => e.favorite).map((e) => libraryKey(e.pluginId, e.mediaId)));
+    let added = 0;
+    for (const favorite of doc.favorites) {
+      if (!favorite?.pluginId || !favorite?.item) continue;
+      if (have.has(libraryKey(favorite.pluginId, favorite.mediaId))) continue;
+      try {
+        await pluginCommand("library.put", {
+          pluginId: favorite.pluginId,
+          item: favorite.item,
+          favorite: true,
+        });
+        added += 1;
+      } catch {
+        notes.push(`收藏「${favorite.title || favorite.mediaId}」未能写入`);
+      }
+    }
+    applied.push("favorites");
+    if (added) notes.push(`新增 ${added} 条收藏`);
+  }
+  if (scope.includes("plugins") && usable.includes("plugins") && doc.plugins) {
+    const local = new Map(plugins.map((p) => [p.meta.id, p]));
+    let touched = 0;
+    for (const snapshot of doc.plugins) {
+      let plugin = local.get(snapshot.id);
+      // 本机没有这个来源：带着源码一起装回来
+      if (!plugin) {
+        const code = codes[snapshot.id];
+        if (!code) {
+          notes.push(`${snapshot.name || snapshot.id} 本机未安装，同步文件里也没有它的源码`);
+          continue;
+        }
+        try {
+          await pluginCommand("import", {
+            code,
+            source: "设置同步",
+            allowDowngrade: true,
+            installOnly: !snapshot.enabled,
+          });
+          touched += 1;
+        } catch {
+          notes.push(`${snapshot.name || snapshot.id} 自动安装失败`);
+          continue;
+        }
+        // 装完就不用再改启用状态了，继续同步它的设置项
+        for (const [key, value] of Object.entries(snapshot.settings || {})) {
+          await pluginCommand("settings.set", { id: snapshot.id, key, value }).catch(() => {
+            notes.push(`${snapshot.name || snapshot.id} 的设置项 ${key} 未能写入`);
+          });
+        }
+        continue;
+      }
+      if (plugin.enabled !== snapshot.enabled) {
+        await pluginCommand("enable", { id: snapshot.id, enabled: snapshot.enabled }).catch(() => {
+          notes.push(`${snapshot.name || snapshot.id} 的启用状态未能写入`);
+        });
+      }
+      for (const [key, value] of Object.entries(snapshot.settings || {})) {
+        await pluginCommand("settings.set", { id: snapshot.id, key, value }).catch(() => {
+          notes.push(`${snapshot.name || snapshot.id} 的设置项 ${key} 未能写入`);
+        });
+      }
+      touched += 1;
+    }
+    const missing = doc.plugins.length - touched;
+    if (missing > 0) notes.push(`有 ${missing} 个来源本机未安装且没有源码，已跳过`);
+    if (touched) applied.push("plugins");
+  }
+  return { applied, notes };
+}
+
+/** 把设置文档和插件源码一起推到仓库。 */
+export async function pushToRepo(url: string, doc: SettingsDoc, plugins: InstalledPlugin[]) {
+  const files = [{ name: SYNC_FILE, content: JSON.stringify(doc, null, 2) }];
+  if (doc.scope.includes("plugins")) {
+    const bundle = await collectPluginBundle(plugins);
+    files.push({ name: PLUGINS_FILE, content: JSON.stringify(bundle, null, 1) });
+  }
+  return invoke<{ cloned: boolean; branch?: string | null; commit?: string | null }>("settings_git_push", {
+    url,
+    files,
+    message: `HGhub 设置同步 ${new Date().toLocaleString("zh-CN")}`,
+  });
+}
+
+/** 从仓库拉取设置文档，并顺带取出插件源码。 */
+export async function pullFromRepo(url: string): Promise<{ doc: SettingsDoc; codes: Record<string, string> } | null> {
+  const text = await invoke<string | null>("settings_git_pull", { url, file: SYNC_FILE });
+  if (!text) return null;
+  const doc = parseSettingsDoc(text);
+  let codes: Record<string, string> = {};
+  if (doc.scope?.includes("plugins")) {
+    const bundle = await invoke<string | null>("settings_git_pull", { url, file: PLUGINS_FILE }).catch(() => null);
+    codes = parsePluginBundle(bundle);
+  }
+  return { doc, codes };
+}
+
+export function docFileName(): string {
+  const stamp = new Date().toISOString().slice(0, 10);
+  return `HGhub-settings-${stamp}.json`;
+}
+
+export async function saveDocToFile(doc: SettingsDoc): Promise<boolean> {
+  return invoke<boolean>("save_text_file", {
+    suggestedName: docFileName(),
+    content: JSON.stringify(doc, null, 2),
+    filterName: "HGhub 全局设置",
+    filterExts: ["json"],
+  });
+}
+
+export async function pickDocFromFile(): Promise<string | null> {
+  return invoke<string | null>("pick_text_file", {
+    filterName: "HGhub 全局设置",
+    filterExts: ["json"],
+  });
+}

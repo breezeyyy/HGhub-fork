@@ -1,0 +1,103 @@
+/* 插件分组：筛选胶囊 + 整组操作条。沿用 plugins.css 的 hpp- 前缀与主题变量。 */
+
+.hpp-groups { margin: 0 0 12px; }
+
+.hpp-group-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+
+.hpp-group-chips button {
+  display: inline-flex; align-items: center; gap: 5px;
+  font-size: 11px; line-height: 1; padding: 6px 11px; border-radius: 999px;
+  border: 1px solid rgba(136, 136, 136, .22); background: transparent; color: var(--p-mut);
+  cursor: pointer; transition: background .15s, border-color .15s;
+}
+.hpp-group-chips button:hover { background: var(--p-hover); }
+.hpp-group-chips button small { font-size: 10px; opacity: .45; }
+.hpp-group-chips button[aria-pressed="true"] {
+  background: var(--p-primary); border-color: var(--p-primary); color: var(--p-on-primary);
+}
+.hpp-group-chips button[aria-pressed="true"] small { opacity: .7; }
+
+/* 激活项在 hover / 聚焦时保持同一种实心样式，不要变成「蓝框灰底」 */
+.hpp-group-chips button[aria-pressed="true"]:hover,
+.hpp-group-chips button[aria-pressed="true"]:focus-visible {
+  background: var(--p-primary); border-color: var(--p-primary); color: var(--p-on-primary);
+}
+/* 长按拖拽排序：抓起时缩小变淡，悬停目标虚线框 + 交换符号 */
+.hpp-group-chips [data-chip-id] { touch-action: none; cursor: grab; }
+.hpp-group-chips button.is-dragging { cursor: grabbing; opacity: .35; transform: scale(.96); }
+.hpp-group-chips button.is-drop-target {
+  outline: 2px dashed var(--p-primary); outline-offset: 2px;
+  background: var(--p-tint); color: var(--p-on);
+}
+.hpp-group-chips button.is-drop-target::after { content: "⇄"; margin-left: 4px; color: var(--p-primary); }
+.hpp-group-hint { color: var(--p-dim); font-size: 10px; margin-left: 2px; }
+
+.hpp-group-add { border-style: dashed !important; opacity: .75; }
+.hpp-group-add:hover { opacity: 1; }
+
+.hpp-group-chip.editing { display: inline-flex; }
+
+.hpp-group-input {
+  width: 118px; font-size: 11px; padding: 6px 11px; border-radius: 999px;
+  border: 1px solid var(--p-primary); background: transparent; color: inherit; outline: none;
+}
+
+.hpp-group-actions {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  margin-top: 8px; padding: 8px 12px; font-size: 11px;
+  border: 1px solid rgba(136, 136, 136, .14); border-radius: 8px; background: rgba(136, 136, 136, .06);
+}
+.hpp-group-actions-name { font-size: 12px; font-weight: 600; }
+.hpp-group-actions > small { opacity: .45; }
+
+.hpp-group-actions-buttons { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+.hpp-group-actions-buttons button {
+  font-size: 11px; padding: 5px 10px; border-radius: 6px; cursor: pointer;
+  border: 1px solid rgba(136, 136, 136, .25); background: transparent; color: var(--p-mut);
+}
+.hpp-group-actions-buttons button:hover:not(:disabled) { background: var(--p-hover); }
+.hpp-group-actions-buttons button:disabled { opacity: .4; cursor: default; }
+.hpp-group-actions-buttons button.danger { color: var(--p-danger); border-color: rgba(223, 98, 98, .3); }
+
+/* ---- 分类页：按分组筛选片源 ---- */
+
+.source-group-chips { margin: 0; padding: 0 16px 8px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+.source-group-chips::-webkit-scrollbar { display: none; }
+.source-group-chips button { flex: 0 0 auto; }
+
+.category-source-tools { flex: 0 0 auto; }
+
+/* 片源类型角标：影视 / 直播 / 图文 / 信息流 */
+.source-kind {
+  margin-left: 6px; padding: 1px 5px; border-radius: 4px;
+  font-size: 9px; font-weight: 500; line-height: 1.5;
+  background: rgba(136, 136, 136, .18); color: var(--p-mut);
+}
+.hpp-provider-tabs button[aria-pressed="true"] .source-kind { background: rgba(0, 0, 0, .2); color: inherit; }
+
+/* 右键归组菜单 */
+.source-menu-backdrop { position: fixed; inset: 0; z-index: 90; }
+.source-menu {
+  position: fixed; z-index: 91; min-width: 200px; max-height: 280px; overflow-y: auto;
+  padding: 6px; border-radius: 9px; font-size: 12.5px;
+  background: var(--p-s2); border: 1px solid rgba(136, 136, 136, .22);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, .38);
+}
+.source-menu p {
+  margin: 4px 8px 8px; font-size: 11.5px; color: var(--p-mut); opacity: .75;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.source-menu button {
+  display: block; width: 100%; text-align: left; padding: 7px 9px; border-radius: 6px;
+  background: transparent; border: 0; color: var(--p-on); cursor: pointer; font-size: 12.5px;
+}
+.source-menu button:hover { background: var(--p-hover); }
+.source-menu button[aria-checked="true"] { color: var(--p-primary); font-weight: 600; }
+.source-menu small { display: block; padding: 6px 8px; color: var(--p-mut); opacity: .8; font-size: 11px; }
+
+@media (max-width: 720px) {
+  .hpp-group-chips { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; scrollbar-width: none; }
+  .hpp-group-chips::-webkit-scrollbar { display: none; }
+  .hpp-group-chips button { flex: 0 0 auto; }
+  .hpp-group-actions-buttons { margin-left: 0; width: 100%; }
+}

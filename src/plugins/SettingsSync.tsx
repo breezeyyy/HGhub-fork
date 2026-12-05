@@ -1,0 +1,345 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { Toggle } from "../components/ui";
+import { ICheck, IDownload, ILink, IRestore, IClose, IRefresh } from "../icons";
+import { useHost } from "./HostContext";
+import { pluginError } from "./client";
+import { APP_VERSION, isMobile } from "../environment";
+import {
+  SYNC_FILE,
+  SYNC_ITEMS,
+  UNSYNCED_ITEMS,
+  applySettings,
+  availableInDoc,
+  collectSettings,
+  parseSettingsDoc,
+  pickDocFromFile,
+  pullFromRepo,
+  pushToRepo,
+  readRepo,
+  readScope,
+  saveDocToFile,
+  writeRepo,
+  writeScope,
+  type RepoConfig,
+  type SettingsDoc,
+  type SyncKey,
+} from "./settingsTransfer";
+
+type Pending = { doc: SettingsDoc; source: string; codes: Record<string, string> };
+type GitStatus = {
+  cloned: boolean;
+  branch?: string | null;
+  commit?: string | null;
+  commit_at?: string | null;
+};
+
+const LABEL: Record<SyncKey, string> = Object.fromEntries(
+  SYNC_ITEMS.map((item) => [item.key, item.label]),
+) as Record<SyncKey, string>;
+
+function stamp(ms?: number | string | null) {
+  if (!ms) return "从未同步";
+  const d = new Date(ms);
+  if (Number.isNaN(d.getTime())) return "从未同步";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+export default function SettingsSync() {
+  const host = useHost();
+  const [scope, setScope] = useState<SyncKey[]>(readScope);
+  const [repo, setRepo] = useState<RepoConfig>(readRepo);
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const [status, setStatus] = useState("");
+  const [pending, setPending] = useState<Pending | null>(null);
+  const [git, setGit] = useState<GitStatus | null>(null);
+  const [showSkipped, setShowSkipped] = useState(false);
+  const plugins = useRef(host.plugins);
+  plugins.current = host.plugins;
+  const library = useRef(host.library);
+  library.current = host.library;
+
+  useEffect(() => {
+    writeRepo(repo);
+  }, [repo]);
+  useEffect(() => {
+    writeScope(scope);
+  }, [scope]);
+
+  useEffect(() => {
+    const url = repo.url.trim();
+    if (!url) {
+      setGit(null);
+      return;
+    }
+    let live = true;
+    // 输入过程中不要每个字符都去问一次仓库状态
+    const timer = window.setTimeout(() => {
+      void invoke<GitStatus>("settings_git_status", { url })
+        .then((value) => {
+          if (live) setGit(value);
+        })
+        .catch(() => {
+          if (live) setGit(null);
+        });
+    }, 600);
+    return () => {
+      live = false;
+      window.clearTimeout(timer);
+    };
+  }, [repo.url]);
+
+  const toggle = (key: SyncKey) =>
+    setScope((old) => (old.includes(key) ? old.filter((k) => k !== key) : [...old, key]));
+
+  const run = async (tag: string, task: () => Promise<string>) => {
+    if (busy) return;
+    setBusy(tag);
+    setError("");
+    setStatus("");
+    try {
+      setStatus(await task());
+    } catch (e) {
+      setError(e instanceof Error ? e.message : pluginError(e));
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const pushDoc = async () => {
+    const doc = await collectSettings(scope, plugins.current, library.current);
+    const result = await pushToRepo(repo.url.trim(), doc, plugins.current);
+    setGit(result as GitStatus);
+    setRepo((old) => ({ ...old, lastSyncAt: Date.now(), lastPushAt: doc.exportedAt }));
+    return `已上传 · ${stamp(Date.now())}`;
+  };
+
+  const exportFile = () =>
+    run("export", async () => {
+      if (!scope.length) throw new Error("请先选择至少一项要导出的内容");
+      const doc = await collectSettings(scope, plugins.current, library.current);
+      const saved = await saveDocToFile(doc);
+      return saved ? `已导出 ${scope.length} 项设置` : "";
+    });
+
+  const importFile = () =>
+    run("import", async () => {
+      const text = await pickDocFromFile();
+      if (!text) return "";
+      const doc = parseSettingsDoc(text);
+      if (!availableInDoc(doc).length) throw new Error("设置文档里没有可应用的内容");
+      setPending({ doc, source: "本地文件", codes: {} });
+      return "";
+    });
+
+  const push = () =>
+    run("push", async () => {
+      if (!repo.url.trim()) throw new Error("请先填写仓库 URL");
+      if (!scope.length) throw new Error("请先选择至少一项要同步的内容");
+      return pushDoc();
+    });
+
+  const pull = () =>
+    run("pull", async () => {
+      if (!repo.url.trim()) throw new Error("请先填写仓库 URL");
+      const pulled = await pullFromRepo(repo.url.trim());
+      if (!pulled) throw new Error(`仓库里还没有 ${SYNC_FILE}，先在这台设备上传一次`);
+      if (!availableInDoc(pulled.doc).length) throw new Error("仓库里的设置文档没有可应用的内容");
+      setPending({ ...pulled, source: "仓库" });
+      return "";
+    });
+
+  const syncNow = () =>
+    run("sync", async () => {
+      if (!repo.url.trim()) throw new Error("请先填写仓库 URL");
+      if (!scope.length) throw new Error("请先选择至少一项要同步的内容");
+      const remote = await pullFromRepo(repo.url.trim()).catch(() => null);
+      // 远端比本机上次推上去的更新，说明另一台设备改过，先让用户确认再覆盖
+      if (remote && remote.doc.exportedAt > (repo.lastPushAt || 0)) {
+        setPending({ ...remote, source: "仓库" });
+        return "";
+      }
+      return pushDoc();
+    });
+
+  const confirmApply = () => {
+    if (!pending) return;
+    const target = pending;
+    setPending(null);
+    void run("apply", async () => {
+      const available = availableInDoc(target.doc);
+      const chosen = scope.filter((key) => available.includes(key));
+      if (!chosen.length) throw new Error("本次勾选的同步项在文档里不存在，未做改动");
+      const result = await applySettings(target.doc, chosen, plugins.current, library.current, target.codes);
+      const lines = [`已应用 ${result.applied.length} 项设置`];
+      if (result.notes.length) lines.push(result.notes.join("；"));
+      window.setTimeout(() => window.location.reload(), 700);
+      return `${lines.join(" · ")}，界面即将重新加载`;
+    });
+  };
+
+  const summary = useMemo(() => {
+    if (!pending) return [] as string[];
+    return availableInDoc(pending.doc).map((key) => LABEL[key]);
+  }, [pending]);
+
+  return (
+    <div className="refined-settings-group">
+      <h2 className="text-[10.5px] font-semibold text-dim tracking-wide px-1 mt-4 mb-1.5">设置同步</h2>
+      <section className="rounded-(--r-md) bg-s2 divide-y divide-s3">
+        <div className="px-3.5 py-3">
+          <div className="flex items-center gap-3">
+            <span className="shrink-0 w-8 h-8 rounded-full bg-s3 flex items-center justify-center text-primary">
+              <ILink size={16} />
+            </span>
+            <div className="flex-1 min-w-0">
+              <div className="text-[12.5px] text-on">仓库 URL</div>
+              <div className="text-[10.5px] text-mut">
+                只有你能读写的 Git 仓库，HTTPS 或 SSH 克隆地址都行。凭据由系统 Git 提供，HGhub 不保存任何凭据。
+              </div>
+            </div>
+          </div>
+          <input
+            className="settings-input mt-2"
+            aria-label="仓库 URL"
+            placeholder="git@gitee.com:you/HGhub-settings.git"
+            value={repo.url}
+            onChange={(e) => setRepo((old) => ({ ...old, url: e.target.value }))}
+            spellCheck={false}
+          />
+          <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[10.5px] text-mut">
+            <IRefresh size={12} />
+            <span>
+              {git?.cloned
+                ? `本地副本已就绪${git.branch ? ` · ${git.branch}` : ""}${git.commit ? ` · ${git.commit}` : ""}`
+                : "尚未克隆，首次同步会自动克隆"}
+            </span>
+            <span className="opacity-60">·</span>
+            <span>最近上传：{stamp(repo.lastSyncAt)}</span>
+          </div>
+        </div>
+
+        <div className="px-3.5 py-3">
+          <div className="flex items-center gap-3">
+            <div className="flex-1 min-w-0">
+              <div className="text-[12.5px] text-on">自动同步</div>
+              <div className="text-[10.5px] text-mut">启动时拉取一次，设置改动 30 秒后自动上传</div>
+            </div>
+            <Toggle
+              label="自动同步"
+              on={repo.auto}
+              onChange={(auto) => setRepo((old) => ({ ...old, auto }))}
+            />
+          </div>
+          <div className="mt-2 flex flex-wrap items-center gap-2 text-[12px] text-primary">
+            <button className="pressable disabled:opacity-50" disabled={!!busy} onClick={() => void syncNow()}>
+              {busy === "sync" ? "同步中…" : "立即同步"}
+            </button>
+            <span className="text-dim">|</span>
+            <button className="pressable disabled:opacity-50" disabled={!!busy} onClick={() => void push()}>
+              {busy === "push" ? "上传中…" : "仅上传"}
+            </button>
+            <span className="text-dim">|</span>
+            <button className="pressable disabled:opacity-50" disabled={!!busy} onClick={() => void pull()}>
+              {busy === "pull" ? "拉取中…" : "从仓库恢复"}
+            </button>
+          </div>
+        </div>
+
+        <div className="px-3.5 py-3">
+          <div className="flex items-center gap-3">
+            <span className="shrink-0 w-8 h-8 rounded-full bg-s3 flex items-center justify-center text-primary">
+              <IDownload size={16} />
+            </span>
+            <div className="flex-1 min-w-0">
+              <div className="text-[12.5px] text-on">导入 / 导出设置文件</div>
+              <div className="text-[10.5px] text-mut">不接仓库时也能带走设置；导入会覆盖本机对应项</div>
+            </div>
+            <div className="shrink-0 flex gap-2 text-[12px] text-primary">
+              <button className="pressable disabled:opacity-50" disabled={!!busy} onClick={() => void exportFile()}>
+                {busy === "export" ? "导出中…" : "导出"}
+              </button>
+              <button className="pressable disabled:opacity-50" disabled={!!busy} onClick={() => void importFile()}>
+                {busy === "import" ? "读取中…" : "导入"}
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <h2 className="text-[10.5px] font-semibold text-dim tracking-wide px-1 mt-4 mb-1.5">同步</h2>
+      <section className="rounded-(--r-md) bg-s2 divide-y divide-s3">
+        {SYNC_ITEMS.map((item) => (
+          <div className="flex items-center gap-3 px-3.5 py-3" key={item.key}>
+            <div className="flex-1 min-w-0">
+              <div className="text-[12.5px] text-on">{item.label}</div>
+              <div className="text-[10.5px] text-mut">{item.detail}</div>
+            </div>
+            <Toggle
+              label={`同步${item.label}`}
+              on={scope.includes(item.key)}
+              onChange={() => toggle(item.key)}
+            />
+          </div>
+        ))}
+        <div className="px-3.5 py-3">
+          <button
+            className="w-full text-left text-[12px] text-mut flex items-center gap-2"
+            onClick={() => setShowSkipped((v) => !v)}
+            aria-expanded={showSkipped}
+          >
+            <IRestore size={13} />
+            始终不同步
+          </button>
+          {showSkipped && (
+            <div className="mt-2 space-y-2">
+              {UNSYNCED_ITEMS.map((item) => (
+                <div key={item.label}>
+                  <div className="text-[11.5px] text-on flex items-center gap-1.5">
+                    <IClose size={11} className="text-dim" />
+                    {item.label}
+                  </div>
+                  <div className="text-[10.5px] text-mut pl-[18px]">{item.detail}</div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+        {status && (
+          <div className="px-3.5 py-2.5 text-[11px] text-primary flex items-center gap-1.5">
+            <ICheck size={12} />
+            {status}
+          </div>
+        )}
+        {error && <div className="px-3.5 py-2.5 text-[11px] text-danger break-all">{error}</div>}
+        {pending && (
+          <div className="px-3.5 py-3 bg-s3/40">
+            <div className="text-[12px] text-on">确认覆盖本机设置？</div>
+            <div className="text-[10.5px] text-mut mt-1">
+              来自{pending.source} · 导出时间 {stamp(pending.doc.exportedAt)} · 版本{" "}
+              {pending.doc.version || "未知"}
+            </div>
+            <div className="text-[10.5px] text-mut mt-1">包含：{summary.join("、")}</div>
+            <div className="text-[10.5px] text-danger mt-1">
+              只覆盖上面列出的项，其余设置保持不变；应用后界面会重新加载。
+            </div>
+            <div className="mt-2 flex gap-3 text-[12px] text-primary">
+              <button className="pressable disabled:opacity-50" disabled={!!busy} onClick={confirmApply}>
+                {busy === "apply" ? "应用中…" : "确认应用"}
+              </button>
+              <button className="pressable text-mut" onClick={() => setPending(null)}>
+                取消
+              </button>
+            </div>
+          </div>
+        )}
+      </section>
+      <p className="text-[10px] text-dim px-1 mt-1.5">
+        当前版本 {APP_VERSION} · 文档格式 hghub-settings-v1 · 仓库文件 {SYNC_FILE}
+        {isMobile ? " · 移动端需要系统提供 git 命令" : ""}
+      </p>
+    </div>
+  );
+}

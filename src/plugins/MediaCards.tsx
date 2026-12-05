@@ -1,0 +1,132 @@
+import { IPlayF } from "../icons";
+import { useEffect, useRef, useState } from "react";
+import type { ImageRef, MediaItem } from "./protocol";
+import { pluginCommand, releaseMedia } from "./client";
+import CardPreview from "./CardPreview";
+import { cardMinFor, cardRatioFor, coverFitFor, ratioCss, useHost } from "./HostContext";
+import { useStore } from "../store";
+
+const assetKey = (asset: ImageRef) => JSON.stringify(asset);
+
+/** 源返回的 type 大多是英文裸值（movie / tv），直接铺在标题下面很怪，这里转成中文。 */
+const TYPE_LABEL: Record<string, string> = {
+  movie: "电影", film: "电影", cinema: "电影",
+  tv: "剧集", series: "剧集", tvshow: "剧集", "tv show": "剧集", drama: "剧集", episode: "剧集",
+  anime: "动漫", animation: "动漫", cartoon: "动漫",
+  variety: "综艺", show: "综艺", talk: "脱口秀",
+  documentary: "纪录片", doc: "纪录片",
+  short: "短剧", shortplay: "短剧", microdrama: "短剧",
+  music: "音乐", mv: "MV",
+};
+/**
+ * 是否值得先播预览。列表里的 `episodeCount` 大多数是空的（实测 95 条里 83 条为空），
+ * 所以这里乐观一点：拿不准就先预览，`CardPreview` 拿到详情后确认是多集会交回详情页。
+ * 角标已经写了集数的明显是剧集，就不浪费一次请求了。
+ */
+export function mayPreview(item: MediaItem) {
+  if (item.episodeCount != null) return item.episodeCount <= 1;
+  if (typeof item.totalEpisodes === "number") return item.totalEpisodes <= 1;
+  if (item.badge && /集|话|話|episode/i.test(item.badge)) return false;
+  return true;
+}
+
+export function typeLabel(type?: string) {
+  if (!type) return "";
+  const key = type.trim().toLowerCase();
+  return TYPE_LABEL[key] || type.trim();
+}
+/** 卡片标题下面那行副信息：年份 · 类型 · 集数，缺什么省什么，绝不换行。 */
+export function metaLine(item: MediaItem) {
+  return [
+    item.year ? String(item.year) : "",
+    typeLabel(item.type),
+    item.episodeCount && item.episodeCount > 1 ? `${item.episodeCount} 集` : "",
+  ].filter(Boolean).join(" · ");
+}
+
+export function useAssetUrls(pluginId: string, assets: ImageRef[]) {
+  const [urls,setUrls]=useState<string[]>([]);
+  const encoded=JSON.stringify(assets);
+  const cache=useRef(new Map<string,string>()), sessions=useRef<string[]>([]);
+  // 换插件时旧会话失效，整体重置。
+  useEffect(()=>{
+    for(const id of sessions.current)releaseMedia(id);
+    sessions.current=[];cache.current.clear();setUrls([]);
+  },[pluginId]);
+  useEffect(()=>{
+    let disposed=false;
+    const list=JSON.parse(encoded) as ImageRef[];
+    const missing:ImageRef[]=[],queued=new Set<string>();
+    for(const asset of list){
+      const key=assetKey(asset);
+      if(cache.current.has(key)||queued.has(key))continue;
+      queued.add(key);missing.push(asset);
+    }
+    // 只把缓存里已有的 URL 映射出来：已加载的图片地址不变，React 不会重新请求，也就不会闪。
+    const apply=()=>{if(!disposed)setUrls(list.map(asset=>cache.current.get(assetKey(asset))||""));};
+    // 立刻按新列表重算一次：否则整批换内容时，新卡片会先拿到上一批按位置残留的地址，
+    // 看起来就是「旧图一张张被换成新图」。
+    apply();
+    if(!missing.length)return;
+    void (async()=>{
+      for(let start=0;start<missing.length;start+=200){
+        const chunk=missing.slice(start,start+200);
+        const result=await pluginCommand<{sessionId:string;urls:string[]}>("assets.prepare",{id:pluginId,assets:chunk});
+        if(disposed){releaseMedia(result.sessionId);return;}
+        sessions.current.push(result.sessionId);
+        chunk.forEach((asset,index)=>{const url=result.urls[index];if(url)cache.current.set(assetKey(asset),url);});
+        apply(); // 每批回来就增量补图，已有的不动
+      }
+    })().catch(()=>{});
+    return ()=>{disposed=true;};
+  },[pluginId,encoded]);
+  // 组件卸载才释放会话，避免中途重渲染把正在显示的图片打死。
+  useEffect(()=>()=>{for(const id of sessions.current)releaseMedia(id);sessions.current=[];},[]);
+  return urls;
+}
+export default function MediaCards({ pluginId, items, open, landscape=false }: {pluginId:string;items:MediaItem[];open:(item:MediaItem,play?:boolean)=>void;landscape?:boolean}) {
+  const assets=items.flatMap(i=>(landscape?i.backdrop||i.cover:i.cover)?[landscape?i.backdrop||i.cover!:i.cover!]:[]);
+  const urls=useAssetUrls(pluginId,assets);
+  /** 正在做封面预览的作品；允许多张同时播放，各自持有独立的播放会话。 */
+  const [previewing,setPreviewing]=useState<string[]>([]);
+  const host=useHost(),app=useStore();
+  const cardRatio=cardRatioFor(host.prefs,pluginId),ratio=ratioCss(cardRatio);
+  // 横版分区（banner / imageAspect=landscape）的容器被强制成 16:9，封面就还是铺满
+  const fit=landscape?"cover":coverFitFor(cardRatio);
+  const stopAll=()=>setPreviewing([]);
+  let n=0;
+  return <div className={`hpp-cards ${landscape?"hpp-landscape":""}`} style={{"--hg-card-ratio":ratio,"--hg-card-min":`${cardMinFor(app.cardSize,cardRatio)}px`} as React.CSSProperties}>{items.map((item,index)=>{
+    const cover=(landscape?item.backdrop||item.cover:item.cover)?urls[n++]:undefined;
+    const meta=metaLine(item);
+    const preview=previewing.includes(item.id);
+    // 单集作品：第一次点播预览，再点一次才进播放页；多集作品维持原来的详情页。
+    const click=()=>{
+      // 预览过的作品已经确认是单集，第二次点击直接起播，不用再走一遍详情页
+      if(preview){stopAll();open(item,true);return;}
+      if(mayPreview(item)){setPreviewing(old=>[...old,item.id]);return;}
+      stopAll();open(item);
+    };
+    return <button className="hpp-media-card" key={`${item.id}-${index}`} title={item.title} onClick={click} aria-label={preview?`${item.title} · 预览中，再次点击播放`:mayPreview(item)?`${item.title} · 点击预览，再点播放`:`${item.title}`}><div className="hpp-poster" data-fit={fit}>{cover?<>{fit==="contain"&&<img className="hg-cover-fill" src={cover} alt="" aria-hidden="true"/>}<img src={cover} alt="" loading="lazy" decoding="async"/></>:<span>{item.title.slice(0,2)}</span>}{item.badge&&<small>{item.badge}</small>}{preview&&<CardPreview pluginId={pluginId} mediaId={item.id} onNotSingle={()=>{setPreviewing(old=>old.filter(id=>id!==item.id));open(item);}}/>}</div><strong>{item.title}</strong>{meta?<p>{meta}</p>:null}</button>;
+  })}</div>;
+}
+
+export function RowCard({ v, onOpen, cover, ratio = "16 / 9" }: { v: MediaItem; onOpen: () => void; cover?: string; ratio?: string }) {
+  const fit = ratio.startsWith("16") ? "cover" : "contain";
+  return (
+    <button onClick={onOpen} className="legacy-row-card text-left pressable group" title={v.title}>
+      <div className="hg-cover-box relative w-full rounded-(--r-sm) overflow-hidden bg-s1 elev-1" style={{ aspectRatio: ratio }} data-fit={fit}>
+        {cover ? <>{fit === "contain" && <img src={cover} alt="" aria-hidden="true" loading="lazy" className="hg-cover-fill absolute inset-0 w-full h-full object-cover" />}<img src={cover} alt="" loading="lazy" className="absolute inset-0 w-full h-full object-cover" /></> : <span className="absolute inset-0 grid place-items-center text-mut">{v.title.slice(0,2)}</span>}
+        <div className="absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-t from-black/75 to-transparent" />
+        <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded-md text-[8.5px] font-bold brand-grad">
+          {v.badge || (v.status === "finished" ? "完结" : v.episodeCount ? `${v.episodeCount}集` : v.type || "")}
+        </span>
+        <span className="absolute bottom-1.5 right-1.5 flex items-center gap-0.5 text-[9px] font-semibold text-white/90 tsh"><IPlayF size={9} />{v.stats?.plays ?? ""}</span>
+      </div>
+      <div className="mt-1.5 font-medium text-on row-card-title">{v.title}</div>
+      <div className="text-[10px] text-mut clamp-1 mt-0.5 row-card-meta">{v.tags?.slice(0, 2).join(" · ")}</div>
+    </button>
+  );
+}
+
+
+export function MediaRow({pluginId,items,open}:{pluginId:string;items:MediaItem[];open:(item:MediaItem)=>void}) {const urls=useAssetUrls(pluginId,items.flatMap(i=>i.cover?[i.cover]:[]));const host=useHost();const ratio=ratioCss(cardRatioFor(host.prefs,pluginId));let index=0;return <>{items.map(item=><RowCard key={item.id} v={item} cover={item.cover?urls[index++]:undefined} onOpen={()=>open(item)} ratio={ratio}/>)}</>;}

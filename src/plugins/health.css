@@ -1,0 +1,64 @@
+/* 插件健康检查面板：复用 plugins.css 的 hpp- 前缀与主题变量，独立成文件避免影响既有排版 */
+
+.hpp-health { display: flex; flex-direction: column; gap: 12px; padding: 4px 0 28px; }
+
+.hpp-health-bar { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.hpp-health-bar h2 { margin: 0 0 6px; font-size: 15px; }
+.hpp-health-bar p { margin: 0; font-size: 12px; line-height: 1.6; opacity: .55; max-width: 46ch; }
+.hpp-health-bar button { flex: 0 0 auto; }
+
+.hpp-health-summary { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 2px 0 4px; }
+.hpp-health-summary small { font-size: 11px; opacity: .45; }
+
+.hpp-health-chip {
+  font-size: 11px; line-height: 1; padding: 5px 10px; border-radius: 999px;
+  border: 1px solid rgba(136, 136, 136, .22); background: rgba(136, 136, 136, .07); opacity: .9;
+}
+.hpp-health-chip.ok { color: var(--p-success); border-color: rgba(126, 231, 135, .28); background: rgba(126, 231, 135, .1); }
+.hpp-health-chip.warn { color: var(--color-amber); border-color: rgba(255, 193, 94, .3); background: rgba(255, 193, 94, .1); }
+.hpp-health-chip.fail { color: var(--p-danger); border-color: rgba(223, 98, 98, .3); background: rgba(223, 98, 98, .1); }
+.hpp-health-chip.pending { color: var(--p-mut); }
+
+.hpp-health-retry-all {
+  margin-left: auto; font-size: 11px; padding: 6px 12px; border-radius: 7px;
+  border: 1px solid rgba(136, 136, 136, .25); background: transparent; color: var(--p-sec); cursor: pointer;
+}
+.hpp-health-retry-all:hover { background: var(--p-hover); }
+
+.hpp-health-table { display: flex; flex-direction: column; border: 1px solid rgba(136, 136, 136, .16); border-radius: 10px; overflow: hidden; }
+
+.hpp-health-row {
+  display: grid;
+  grid-template-columns: minmax(150px, 1.5fr) 62px 84px 46px minmax(130px, 1.7fr) 68px 56px;
+  align-items: center; gap: 10px;
+  padding: 10px 14px; font-size: 12px;
+  border-bottom: 1px solid rgba(136, 136, 136, .1);
+}
+.hpp-health-row:last-child { border-bottom: 0; }
+.hpp-health-row.head { font-size: 11px; opacity: .45; padding: 8px 14px; background: rgba(136, 136, 136, .05); }
+.hpp-health-row.fail { background: rgba(223, 98, 98, .055); }
+.hpp-health-row.warn { background: rgba(255, 193, 94, .05); }
+.hpp-health-row.pending { opacity: .6; }
+
+.hpp-health-name { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.hpp-health-name b { font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hpp-health-name small { font-size: 10px; opacity: .4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.hpp-health-line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .75; }
+.hpp-health-row.fail .hpp-health-line,
+.hpp-health-row.warn .hpp-health-line { color: var(--p-danger); opacity: .9; }
+.hpp-health-row.warn .hpp-health-line { color: var(--color-amber); }
+
+.hpp-health-row button {
+  font-size: 11px; padding: 4px 10px; border-radius: 6px; cursor: pointer;
+  border: 1px solid rgba(136, 136, 136, .25); background: transparent; color: var(--p-sec);
+}
+.hpp-health-row button:hover { background: var(--p-hover); }
+
+@media (max-width: 720px) {
+  .hpp-health-row { grid-template-columns: minmax(0, 1.6fr) 72px minmax(0, 1.4fr) 48px; padding: 9px 11px; }
+  .hpp-health-row > span:nth-child(2),
+  .hpp-health-row > span:nth-child(4),
+  .hpp-health-row > span:nth-child(6) { display: none; }
+  .hpp-health-bar p { max-width: none; }
+}

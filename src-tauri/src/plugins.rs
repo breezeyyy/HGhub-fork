@@ -193,6 +193,7 @@ pub async fn hpp_manage(
     action: String,
     params: Value,
 ) -> Result<Value> {
+    let started = std::time::Instant::now();
     let manager = host
         .ready
         .get_or_try_init(|| async {
@@ -216,5 +217,20 @@ pub async fn hpp_manage(
             Ok::<_, hghub_hpp::PluginError>(Arc::new(manager))
         })
         .await?;
-    hghub_hpp::ipc::dispatch(manager, action, params).await
+    let opened = started.elapsed().as_millis();
+    let label = action.clone();
+    let result = hghub_hpp::ipc::dispatch(manager, action, params).await;
+    // 启动阶段最容易卡在这一层：插件一多，插件列表和首批内容请求会互相排队。
+    // 只记慢的，正常操作不刷日志。
+    let spent = started.elapsed().as_millis();
+    if spent >= 300 {
+        use tauri::Manager;
+        if let Ok(dir) = app.path().app_data_dir() {
+            let _ = crate::logging::append_debug(
+                &dir,
+                &format!("[perf] {label} {spent}ms（其中打开插件目录 {opened}ms）"),
+            );
+        }
+    }
+    result
 }

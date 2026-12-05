@@ -466,6 +466,30 @@ input[type="range"].hg-range::-webkit-slider-thumb { -webkit-appearance: none; w
   -webkit-appearance: none; appearance: none; position: absolute; inset: 0;
   width: 100%; height: 19px; background: transparent; margin: 0; cursor: pointer; opacity: 0;
 }
+/* 悬浮预览：进度条上方浮一块缩略图 + 时间，位置跟着鼠标走，两端自动内收不出界 */
+.desktop-seek-preview {
+  position: absolute; bottom: calc(100% + 8px); z-index: 30;
+  width: 168px; transform: translateX(-50%);
+  border-radius: 8px; overflow: hidden; pointer-events: none;
+  background: rgba(12,15,19,.94); border: 1px solid rgba(255,255,255,.12);
+  box-shadow: 0 10px 30px rgba(0,0,0,.55);
+}
+.desktop-seek-preview-frame {
+  display: flex; align-items: center; justify-content: center;
+  width: 100%; min-height: 94px; background: rgba(255,255,255,.05);
+}
+.desktop-seek-preview-frame img { display: block; width: 100%; max-height: 168px; object-fit: cover; }
+.desktop-seek-preview-frame span {
+  width: 16px; height: 16px; border-radius: 50%;
+  border: 2px solid rgba(255,255,255,.22); border-top-color: var(--p-primary);
+  animation: hg-seek-spin .7s linear infinite;
+}
+.desktop-seek-preview b {
+  display: block; padding: 3px 0 4px; text-align: center;
+  font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; color: #e8eef6;
+}
+@keyframes hg-seek-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .desktop-seek-preview-frame span { animation: none; } }
 
 /* —— 右侧停靠面板 —— */
 .desktop-dock {

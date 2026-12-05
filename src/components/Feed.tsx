@@ -835,6 +835,7 @@ export default function Feed({media, position, active=true, preparing=false, err
           visible={active && (!isDesktop || !idle || paused || !!panel)}
           seekEnabled={active && !controlsLocked}
           seekKey={playKey}
+          preview={media ? { url: media.url, format: media.format } : null}
           nextDisabled={!onNextEpisode}
           nextTitle="下一集"
           onToggle={() => videoRef.current?.toggle()}

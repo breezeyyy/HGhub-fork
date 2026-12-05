@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { onPluginAuthFailure, onPluginAuthSuccess, pluginCommand, pluginError, type InstalledPlugin } from "./client";
+import { onPluginAuthFailure, onPluginAuthSuccess, pluginCommand, pluginError, reportTiming, type InstalledPlugin } from "./client";
 import type { MediaItem } from "./protocol";
 import { clearMetadataCache } from './metadataCache';
 import { emptyUpdateState, pendingUpdates, tickPluginUpdates, type UpdateState } from "./updateClient";
@@ -97,7 +97,12 @@ export function HostProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => { try { localStorage.setItem("hpp.preferences", JSON.stringify(prefs)); } catch { setError("无法保存显示偏好"); } }, [prefs]);
   const refreshLibrary = useCallback(async () => { setLibrary(await pluginCommand<LibraryEntry[]>("library.list")); }, []);
   const reload = useCallback(async () => {
-    try { setPlugins(await pluginCommand<InstalledPlugin[]>("list")); setError(""); }
+    const started = performance.now();
+    try {
+      const list = await pluginCommand<InstalledPlugin[]>("list");
+      setPlugins(list); setError("");
+      reportTiming("perf", `插件列表 ${Math.round(performance.now() - started)}ms / ${list.length} 个`);
+    }
     catch (e) { setError(pluginError(e)); } finally { setReady(true); }
   }, []);
   useEffect(() => {

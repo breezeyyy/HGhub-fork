@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { IChevronDown, IChevronUp, IClose, IGrid, IRefresh, Logo } from "../icons";
 import { useHost } from "./HostContext";
-import { pluginError, type InstalledPlugin } from "./client";
+import { pluginError, reportTiming, type InstalledPlugin } from "./client";
 import type { Category, MediaItem, Page, Section } from "./protocol";
 import { usePluginRequests } from "./usePluginRequests";
 import PluginMediaDetail from "./PluginMediaDetail";
@@ -12,6 +12,13 @@ import { readMetadata } from './metadataCache';
 
 type QueueItem = { plugin: InstalledPlugin; item: MediaItem };
 type SourcePage = { method: string; args: Record<string, unknown>; cursor?: string; done: boolean; seen: Set<string> };
+/** 首屏留痕：只在本次运行第一次拿到内容时写一行，方便复盘启动耗时。 */
+let firstContentLogged = false;
+const logFirstContent = () => {
+  if (firstContentLogged) return;
+  firstContentLogged = true;
+  reportTiming("perf", `首页首屏内容 ${Math.round(performance.now())}ms`);
+};
 const shuffle = <T,>(items: T[]) => {
   const result = [...items];
   for (let i = result.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [result[i], result[j]] = [result[j], result[i]]; }
@@ -42,52 +49,64 @@ function HomePlayback({ open, manage, settings, active = true }: { open: OpenMed
   const [queue, setQueue] = useState<QueueItem[]>([]), [index, setIndex] = useState(0), [busy, setBusy] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({}), [round, setRound] = useState(0);
   const pages = useRef(new Map<string, SourcePage>()), generation = useRef(0), loading = useRef(false), ids = useRef(new Set<string>());
+  const appended = useRef(false), advanceRef = useRef(false);
   const [more, setMore] = useState(false);
+  /** 单个片源拉一页，返回是否新增了内容。 */
+  const fetchSource = async (plugin: InstalledPlugin, epoch: number) => {
+    const id = plugin.meta.id;
+    let state = pages.current.get(id);
+    if (state?.done) return false;
+    try {
+      if (!state) {
+        const method = plugin.methods.includes("feed.list") ? "feed.list" : plugin.methods.includes("home.getSections") ? "home.getSections" : "catalog.list";
+        const args: Record<string, unknown> = {};
+        if (method === "catalog.list") {
+          const categories = await request<Category[]>("call", { id, method: "catalog.getCategories", args: {} });
+          const category = shuffle(categories)[0];
+          args.categoryId = category?.children?.[0]?.id || category?.id;
+          if (!args.categoryId) { if (epoch === generation.current) pages.current.set(id, { method, args, done: true, seen: new Set() }); return false; }
+        }
+        state = { method, args, done: false, seen: new Set() };
+      }
+      if (epoch !== generation.current) return false;
+      const result = await request<Page<MediaItem> | Page<Section>>("call", { id, method: state.method, args: { ...state.args, cursor: state.cursor, limit: 20 } });
+      if (epoch !== generation.current) return false;
+      if (state.cursor) state.seen.add(state.cursor);
+      state.done = !result.next || state.seen.has(result.next);
+      state.cursor = result.next || undefined;
+      pages.current.set(id, state);
+      setErrors(old => { const next = { ...old }; delete next[id]; return next; });
+      const items = state.method === "home.getSections" ? (result as Page<Section>).items.flatMap(s => s.items) : (result as Page<MediaItem>).items;
+      const added = shuffle(items).filter(item => {
+        const key = JSON.stringify([id, item.id]);
+        if (ids.current.has(key)) return false;
+        ids.current.add(key); return true;
+      }).map(item => ({ plugin, item }));
+      if (added.length) {
+        setQueue(old => [...old, ...added]);
+        if (advanceRef.current && !appended.current) setIndex(queue.length);
+        appended.current = true;
+        logFirstContent();
+      }
+      return added.length > 0;
+    } catch (e) {
+      if (epoch === generation.current) setErrors(old => ({ ...old, [id]: `${plugin.meta.name}：${pluginError(e)}` }));
+      return false;
+    }
+  };
   const load = async (advance = false) => {
     if (loading.current) return;
     loading.current = true; setBusy(true);
     const epoch = generation.current;
-    let appended = false;
-    await Promise.all(shuffle(chosen).map(async plugin => {
-      const id = plugin.meta.id;
-      let state = pages.current.get(id);
-      if (state?.done) return [];
-      try {
-        if (!state) {
-          const method = plugin.methods.includes("feed.list") ? "feed.list" : plugin.methods.includes("home.getSections") ? "home.getSections" : "catalog.list";
-          const args: Record<string, unknown> = {};
-          if (method === "catalog.list") {
-            const categories = await request<Category[]>("call", { id, method: "catalog.getCategories", args: {} });
-            const category = shuffle(categories)[0];
-            args.categoryId = category?.children?.[0]?.id || category?.id;
-            if (!args.categoryId) { if (epoch === generation.current) pages.current.set(id, { method, args, done: true, seen: new Set() }); return []; }
-          }
-          state = { method, args, done: false, seen: new Set() };
-        }
-        if (epoch !== generation.current) return [];
-        const result = await request<Page<MediaItem> | Page<Section>>("call", { id, method: state.method, args: { ...state.args, cursor: state.cursor, limit: 20 } });
-        if (epoch !== generation.current) return [];
-        if (state.cursor) state.seen.add(state.cursor);
-        state.done = !result.next || state.seen.has(result.next);
-        state.cursor = result.next || undefined;
-        pages.current.set(id, state);
-        setErrors(old => { const next = { ...old }; delete next[id]; return next; });
-        const items = state.method === "home.getSections" ? (result as Page<Section>).items.flatMap(s => s.items) : (result as Page<MediaItem>).items;
-        const added = shuffle(items).filter(item => {
-          const key = JSON.stringify([id, item.id]);
-          if (ids.current.has(key)) return false;
-          ids.current.add(key); return true;
-        }).map(item => ({ plugin, item }));
-        if (added.length) {
-          setQueue(old => [...old, ...added]);
-          if (advance && !appended) setIndex(queue.length);
-          appended = true;
-        }
-      } catch (e) {
-        if (epoch === generation.current) setErrors(old => ({ ...old, [id]: `${plugin.meta.name}：${pluginError(e)}` }));
-        return [];
-      }
-    }));
+    appended.current = false; advanceRef.current = advance;
+    // 首屏优先：源多的时候（几十个）一次性全发出去会互相抢网络和 CPU，
+    // 第一屏反而要等七八秒。先只放前 6 个，拿到内容后再放剩下的。
+    const ordered = shuffle(chosen);
+    const head = ordered.slice(0, 6), rest = ordered.slice(6);
+    const run = async (plugin: InstalledPlugin) => { await fetchSource(plugin, epoch); };
+    await Promise.all(head.map(run));
+    if (epoch !== generation.current) return;
+    if (rest.length) await Promise.all(rest.map(run));
     if (epoch !== generation.current) return;
     setMore(chosen.some(p => !pages.current.get(p.meta.id)?.done));
     loading.current = false; setBusy(false);

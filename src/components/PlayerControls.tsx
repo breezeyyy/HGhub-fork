@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { fmtTime } from "../format";
 import { useSeekInput } from "../useSeekInput";
+import { useSeekThumbnail, type SeekPreviewSource } from "./SeekPreview";
 import { IPip, IHeart, IHeartF, IList, IMore, ICheck, ICompress, IExpand, ILockF, INext, IPauseF, IPlayF, IVol, IVolMute, IRotate } from "../icons";
 
 type Props = {
@@ -32,18 +33,21 @@ type Props = {
   onTheater?: () => void;
   onFullscreen: () => void;
   onNext?: () => void; onPrevious?: () => void;
+  /** 悬浮预览的取帧来源；不传就只有时间提示，不抓画面。 */
+  preview?: SeekPreviewSource | null;
 };
 
 const clock = (s: number) => fmtTime(Math.max(0, s || 0)).padStart(5, "0");
 
 export default function PlayerControls({
   favorite=false, onFavorite, mobile=false, onEpisodes, onMore, paused, time, duration, buffered = 0, rate, muted, volume, theater = false, fullscreen = false,
-  visible = true, seekEnabled = true, seekKey, nextDisabled = false, nextTitle = "下一个", onToggle, onSeek, onSeekInteraction, onRate, onMute, onVolume, onPip, onLock, rotation = 0, onRotate, onTheater, onFullscreen, onNext, onPrevious,
+  visible = true, seekEnabled = true, seekKey, nextDisabled = false, nextTitle = "下一个", onToggle, onSeek, onSeekInteraction, onRate, onMute, onVolume, onPip, onLock, rotation = 0, onRotate, onTheater, onFullscreen, onNext, onPrevious, preview = null,
 }: Props) {
   const [speedOpen, setSpeedOpen] = useState(false);
   const boxRef = useRef<HTMLDivElement>(null);
   const seek = useSeekInput({ time, duration, enabled: seekEnabled, resetKey: seekKey, onInteraction: onSeekInteraction,
     onSeek: (target, input) => onSeek(target, `desktop_${input}`) });
+  const thumb = useSeekThumbnail(mobile ? null : preview, duration);
   const pct = duration ? Math.min(100, (seek.time / duration) * 100) : 0;
 
   useEffect(() => {
@@ -57,12 +61,26 @@ export default function PlayerControls({
     <div ref={boxRef} className={`desktop-controls ${mobile?"hg-mobile-controls":""} ${fullscreen ? "is-fullscreen" : ""} ${visible ? "" : "is-hidden"}`}
       onPointerDown={(e) => e.stopPropagation()}>
       {!mobile&&<div className="hg-player-times"><span>{clock(seek.time)}</span><span>{clock(duration)}</span></div>}
-      <div className={`desktop-seek ${seekEnabled ? "is-seekable" : ""}`}>
+      <div className={`desktop-seek ${seekEnabled ? "is-seekable" : ""}`}
+        onPointerMove={(e) => {
+          if (!seekEnabled || mobile) return;
+          const rect = e.currentTarget.getBoundingClientRect();
+          if (rect.width) thumb.move(Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width)));
+        }}
+        onPointerLeave={() => thumb.leave()}>
         <div className="desktop-seek-track">
           <span className="desktop-seek-buffer" style={{ width: `${Math.min(1, buffered) * 100}%` }} />
           <span className="desktop-seek-played" style={{ width: `${pct}%` }} />
         </div>
         <input aria-label="播放进度" type="range" {...seek.inputProps} />
+        {thumb.hover && !mobile && (
+          <div className="desktop-seek-preview" style={{ left: `clamp(85px, ${thumb.hover.ratio * 100}%, calc(100% - 85px))` }}>
+            <div className="desktop-seek-preview-frame">
+              {thumb.hover.image ? <img src={thumb.hover.image} alt="" /> : <span aria-hidden="true" />}
+            </div>
+            <b>{fmtTime(thumb.hover.time)}</b>
+          </div>
+        )}
       </div>
 
       {mobile ? <div className="hg-mobile-control-row">{onRotate&&<button aria-label={`旋转画面，当前 ${rotation}°`} onClick={onRotate}><IRotate size={22}/></button>}<button aria-label="锁定播放控制" onClick={onLock}><ILockF size={22}/></button><button aria-label="全屏" onClick={onFullscreen}><IExpand size={24}/></button></div> : <div className="desktop-control-row">

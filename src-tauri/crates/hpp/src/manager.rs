@@ -419,7 +419,10 @@ impl PluginManager {
         for p in all {
             let mut p = p.lock().await;
             if p.entry.enabled && p.worker.is_none() && p.error.is_none() {
-                if let Err(error) = self.initialize(&mut p, true).await {
+                // 启动时只把引擎跑起来，不做 full 初始化：full 会调用插件自己的
+                // endpoints.list 去刷线路，那一步会发网络请求。插件一多（几十个），
+                // 串行跑下来界面要空等七八秒。线路留给真正用到它的地方去刷。
+                if let Err(error) = self.initialize(&mut p, false).await {
                     p.error = Some(error);
                 }
             }

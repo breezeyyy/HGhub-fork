@@ -65,6 +65,10 @@ export async function pluginCommand<T>(action: string, params: Record<string, un
   }
 }
 export function openPluginLink(url: string) { return invoke<void>("open_url", { url }); }
+/** 启动链路留痕：写进 debug.log，排查「打开要等很久」时用来对时间线。 */
+export function reportTiming(kind: string, message: string) {
+  void invoke("debug_log", { msg: `[${kind}] ${message}` }).catch(() => {});
+}
 export function pluginError(error: unknown): string {
   if (error && typeof error === "object" && "message" in error) return String(error.message);
   return typeof error === "string" ? error : "插件操作失败";

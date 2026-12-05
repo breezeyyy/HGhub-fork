@@ -66,6 +66,9 @@ export default function PluginMediaDetail({ plugin, mediaId, onBack, manage, act
     if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
     if (isMobile) void setMobileOrientation(false).catch(() => {});
     setDetailOpen(false); setFullPlayback(false); app.setFs(false); app.setClean(false); app.setTheater(false);
+    // 必须和上面的状态同批收掉「播放中」：只靠 effect 清理会多渲染一帧，
+    // 那一帧侧栏还没挂载，看起来就是「先回到上一页、侧栏再突然展开」。
+    app.setWatching(false);
     if (!homePreview) onBack?.();
   };
   const leaveRef = useRef(leavePlayback); leaveRef.current = leavePlayback;

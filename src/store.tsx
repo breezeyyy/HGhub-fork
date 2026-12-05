@@ -37,13 +37,18 @@ function useApplication() {
   }, [startPage, cardSize]);
   useEffect(() => { void invoke<{strict_security:boolean}>("app_boot").then(v => { setStrict(v.strict_security); setSecurityReady(true); }).catch(() => setError("无法读取网络设置")); }, []);
   const setStrictSecurity = useCallback(async (strict: boolean) => { setPending(true); try { setStrict(await invoke<boolean>("security_set", { strict })); } finally { setPending(false); } }, []);
-  const setTab = useCallback((tab: Tab) => { setTabRaw(tab); setStack([]); forwardStack.current = []; }, []);
+  /* 切页/出栈时同步收掉播放态。留给播放页卸载时的 effect 清理会晚一帧：
+     那一帧里侧栏还没挂载，用户会看到「先回到上一页、侧栏再突然弹出来」。 */
+  const leavePlaybackState = () => { setWatching(false); setTheater(false); setClean(false); };
+  const setTab = useCallback((tab: Tab) => { setTabRaw(tab); setStack([]); forwardStack.current = []; setWatching(false); setTheater(false); setClean(false); }, []);
   const push = useCallback((p: PageInput) => { forwardStack.current = []; setStack(old => [...old, { ...p, key: crypto.randomUUID() }]); }, []);
   const replace = useCallback((p: PageInput) => { forwardStack.current = []; setStack(old => [...old.slice(0, -1), { ...p, key: crypto.randomUUID() }]); }, []);
   const pop = useCallback(() => {
     const old = stackRef.current;
     if (!old.length) return;
-    forwardStack.current = [...forwardStack.current, old[old.length - 1]];
+    const last = old[old.length - 1];
+    forwardStack.current = [...forwardStack.current, last];
+    if (last.kind === "media") leavePlaybackState();
     setStack(old.slice(0, -1));
   }, []);
   const forward = useCallback(() => {

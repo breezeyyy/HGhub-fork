@@ -11,6 +11,9 @@ import { invoke } from "@tauri-apps/api/core";
 function report(kind: string, msg: string) {
   invoke("debug_log", { msg: `[${kind}] ${msg}` }).catch(() => {});
 }
+/* 启动留痕：这一行能写进 debug.log，就说明前端脚本确实执行了。
+   排查「窗口起来了但一片空白」时，用它和 Rust 侧的 [boot] 记录对齐时间线。 */
+report("boot", "前端脚本已执行");
 window.addEventListener("error", (e) => {
   report("error", `${e.message} @ ${e.filename}:${e.lineno}:${e.colno}`);
 });

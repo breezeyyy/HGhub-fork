@@ -19,8 +19,17 @@ pub fn set_orientation(landscape: bool) -> Result<(), String> {
     Err("当前平台不支持原生屏幕方向切换".into())
 }
 
+/// 前端挂载成功后会调一次 app_boot。Rust 侧用它判断「页面到底起没起来」，
+/// 起不来时由启动看门狗兜底重载（见 lib.rs 的 spawn_boot_watchdog）。
+static BOOTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn booted() -> bool {
+    BOOTED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 #[tauri::command]
 pub fn app_boot() -> Value {
+    BOOTED.store(true, std::sync::atomic::Ordering::Relaxed);
     json!({"strict_security":crate::network_policy::strict_security()})
 }
 #[tauri::command]

@@ -36,10 +36,13 @@ function Scope({kind,plugins}:{kind:"home"|"search";plugins:InstalledPlugin[]}) 
     return {id,label,values:list.map(p=>p.meta.id)};
   });
   return <div className="hpp-scope">
-    <div className="refined-scope-segments" aria-label="搜索范围"><span>搜索范围</span>{([["all","综合"],["single","单个来源"],["multiple","多个来源"]] as const).map(([value,label])=><button key={value} aria-pressed={mode===value} onClick={()=>update(value,ids.length?ids:plugins.slice(0,1).map(p=>p.meta.id))}>{label}</button>)}</div>
-    {!!groups.length&&<div className="hpp-scope-groups" aria-label="按分组选择来源">{groupChips.map(chip=><button key={chip.id} disabled={!chip.values.length}
-      aria-pressed={!!chip.values.length&&chip.values.length===ids.length&&chip.values.every(id=>ids.includes(id))}
-      onClick={()=>update(chip.values.length===1?"single":"multiple",chip.values)}>{chip.label}<small>{chip.values.length}</small></button>)}</div>}
+    {/* 「搜索范围」和分组胶囊共用一行；片源列表（可能很多）仍然单独占下面的行 */}
+    <div className="refined-scope-line">
+      <div className="refined-scope-segments" aria-label="搜索范围"><span>搜索范围</span>{([["all","综合"],["single","单个来源"],["multiple","多个来源"]] as const).map(([value,label])=><button key={value} aria-pressed={mode===value} onClick={()=>update(value,ids.length?ids:plugins.slice(0,1).map(p=>p.meta.id))}>{label}</button>)}</div>
+      {!!groups.length&&<div className="hpp-scope-groups" aria-label="按分组选择来源">{groupChips.map(chip=><button key={chip.id} disabled={!chip.values.length}
+        aria-pressed={!!chip.values.length&&chip.values.length===ids.length&&chip.values.every(id=>ids.includes(id))}
+        onClick={()=>update(chip.values.length===1?"single":"multiple",chip.values)}>{chip.label}<small>{chip.values.length}</small></button>)}</div>}
+    </div>
     <label className="refined-scope-select">{kind==="home"?"首页来源":"搜索范围"}<select aria-label={kind==="home"?"首页来源":"搜索范围"} value={mode} onChange={e=>update(e.target.value,ids.length?ids:plugins.slice(0,1).map(p=>p.meta.id))}><option value="all">综合</option><option value="single">单个插件</option><option value="multiple">多个插件</option></select></label>
     {mode!=="all"&&plugins.map(p=>{const checked=ids.includes(p.meta.id);return <label key={p.meta.id} className={checked?"hpp-scope-option is-checked":"hpp-scope-option"}><input type={mode==="single"?"radio":"checkbox"} name={`${kind}-scope`} checked={checked} onChange={e=>update(mode,mode==="single"?[p.meta.id]:e.target.checked?[...ids,p.meta.id]:ids.filter(id=>id!==p.meta.id))}/>{p.meta.name}</label>;})}
   </div>;

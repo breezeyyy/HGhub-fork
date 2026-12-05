@@ -67,7 +67,8 @@
 .refined-search .legacy-search-tabs button.selected {background:var(--p-tint);color:var(--p-primary)}
 .refined-search .legacy-search-grid {grid-template-columns:repeat(auto-fill,minmax(min(var(--hg-card-min,220px),40vw),1fr));gap:26px 20px}
 .refined-search .legacy-search-poster {box-shadow:none;background:transparent;border:0}
-.refined-search .legacy-search-poster>div:first-child {aspect-ratio:2/3;border-radius:var(--r-md)}
+/* 封面比例交给 --hg-card-ratio（这里以前写死 2/3，导致搜索结果永远不跟随卡片设置） */
+.refined-search .legacy-search-poster>div:first-child {border-radius:var(--r-md)}
 .refined-search .legacy-search-poster>div:last-child {padding:8px 0}
 .refined-search .legacy-search-poster:hover {background:var(--p-s2)}
 .refined-search .legacy-search-poster .brand-grad {background:var(--p-primary);color:var(--p-on-primary);box-shadow:none}
@@ -203,6 +204,20 @@
 .refined-page .hpp-provider-tabs button::after {display:none}
 .refined-page .hpp-provider-tabs button {border-bottom:0}
 .refined-page .refined-scope-segments {display:flex;align-items:center;gap:4px}
+/* 「搜索范围」+ 分组胶囊占一整行；片源选项（可能很多）仍然从下一行开始 */
+.refined-page .refined-scope-line {display:flex;align-items:center;gap:10px;flex:0 0 100%;min-width:0}
+/* 分组胶囊以前是 width:100% 独占一行，这里改成可收缩 + 横向滚动 */
+.refined-page .refined-scope-line .hpp-scope-groups {
+  width:auto;
+  /* flex-basis 必须是 0：按内容宽度算的话胶囊会被挤到下一行（换行先于收缩） */
+  flex:1 1 0;
+  min-width:0;
+  flex-wrap:nowrap;
+  overflow-x:auto;
+  scrollbar-width:none;
+}
+.refined-page .refined-scope-line .hpp-scope-groups::-webkit-scrollbar {display:none}
+.refined-page .refined-scope-line .hpp-scope-groups>button {flex:0 0 auto}
 .refined-scope-segments>span {font-size:12px;color:var(--p-dim);margin-right:8px}
 .refined-scope-segments>button {padding:7px 12px;font-size:13px;border-radius:var(--r-sm);background:var(--p-s2)}
 .refined-scope-segments>button[aria-pressed=true] {background:var(--p-tint);color:var(--p-primary)}

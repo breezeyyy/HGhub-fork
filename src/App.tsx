@@ -27,6 +27,7 @@ import { CategorySourceTree } from "./plugins/CategorySourceTree";
 import { ALL_CHIP, UNGROUPED, groupOf, orderedChipIds } from "./plugins/groups";
 import { addPluginListener, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { stopAllPreviews } from "./plugins/previewBus";
 export default function App() { return <HostProvider><SettingsAutoSync/><Application/></HostProvider>; }
 function Application() {
   const app=useStore(),host=useHost(),[collapsed,setCollapsed]=useState(false),top=app.stack[app.stack.length-1];
@@ -54,7 +55,9 @@ function Application() {
   const catGroups=host.prefs.groups;
   const catCounts={all:catSources.length,ungrouped:catSources.filter(p=>!groupOf(catGroups,p.meta.id)).length,byGroup:Object.fromEntries(catGroups.map(g=>[g.id,catSources.filter(p=>g.pluginIds.includes(p.meta.id)).length]))};
   const manage=(focusId?:string)=>{host.clearAuth();app.push({kind:"plugins",focusId});};
-  const open=(pluginId:string,mediaId:string,autoPlay?:boolean)=>app.push({kind:"media",pluginId,mediaId,autoPlay});
+  /* 进播放页之前先让所有卡片预览停播：每张预览占一个媒体会话，宿主上限 64 个，
+     不收手的话播放器拿不到会话，会以「媒体会话数量超限」拒绝起播（手机端表现为点了播不了）。 */
+  const open=(pluginId:string,mediaId:string,autoPlay?:boolean)=>{stopAllPreviews();app.push({kind:"media",pluginId,mediaId,autoPlay});};
   useEffect(()=>{const fn=(e:KeyboardEvent)=>{
     const target=e.target as HTMLElement;
     if(e.defaultPrevented||document.querySelector("dialog[open]")||target.closest("input,textarea,select,[contenteditable=true],[role=dialog]"))return;

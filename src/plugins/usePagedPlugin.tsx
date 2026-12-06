@@ -24,8 +24,12 @@ export function usePagedPlugin<T extends { id: string }>({ plugin, method, args 
       const oldItems = cursor === undefined ? [] : current.current?.items || [], ids = new Set(oldItems.map(i => i.id));
       const items = [...oldItems, ...result.items.filter(item => { if (ids.has(item.id)) return false; ids.add(item.id); return true; })];
       const repeated = result.next !== undefined && result.next !== null && consumed.current.has(result.next);
+      /* 翻页翻回来全是已有的条目：说明这个源的分页游标在空转（常见于「过滤后没有命中」的源）。
+         以前只看游标是否重复，游标每次都变就永远停不下来，滚到底会一直请求。 */
+      const stalled = cursor !== undefined && items.length === oldItems.length;
       if (repeated) setWarning("来源返回了重复分页游标，已停止继续加载。");
-      current.current = { ...result, items, next: repeated ? null : result.next }; setPage(current.current);
+      else if (stalled) setWarning("来源没有返回新内容，已停止继续加载。");
+      current.current = { ...result, items, next: repeated || stalled ? null : result.next }; setPage(current.current);
     } catch (e) { if (n === epoch.current && (e as { code?: string }).code !== "CANCELLED") setError(pluginError(e)); }
     finally { if (n === epoch.current) { lock.current = false; setBusy(false); } }
   };

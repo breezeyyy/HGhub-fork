@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { IHeartF, IPlayF } from "../icons";
 import { mayPreview, useAssetUrls } from "./MediaCards";
 import CardPreview from "./CardPreview";
+import { STOP_PREVIEWS } from "./previewBus";
 import { cardMinFor, cardRatioFor, coverFitFor, ratioCss, useHost } from "./HostContext";
 import { useStore } from "../store";
 import type { SearchHit } from "./searchModel";
@@ -10,9 +11,10 @@ const count = (n: number) => n >= 10000 ? `${(n / 10000).toFixed(1).replace(/\.0
 type Poster = { hit: SearchHit; group: SearchHit[]; index: number };
 
 // Reuses the historical WaterfallCard presentation; each plugin prepares its own protected images in a batch.
-function SourcePosters({ pluginId, posters, name, open, previewing, activate }: {
+const SourcePosters = memo(function SourcePosters({ pluginId, posters, name, open, previewing, activate, drop }: {
   pluginId: string; posters: Poster[]; name: string; open: (group: SearchHit[], play?: boolean) => void;
   previewing: string[]; activate: (v: SearchHit["item"], group: SearchHit[], play?: boolean) => void;
+  drop: (id: string) => void;
 }) {
   const urls = useAssetUrls(pluginId, posters.flatMap(p => p.hit.item.cover ? [p.hit.item.cover] : []));
   const host = useHost();
@@ -33,7 +35,7 @@ function SourcePosters({ pluginId, posters, name, open, previewing, activate }: 
 
       {badge && <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded-md text-[9px] font-bold brand-grad elev-1">{badge}</span>}
       {plays !== undefined && <span className="absolute top-1.5 right-1.5 flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-black/45 backdrop-blur-sm text-[9px] font-semibold text-white/90"><IPlayF size={9}/>{count(plays)}</span>}
-      {preview && <CardPreview pluginId={pluginId} mediaId={v.id} onNotSingle={() => activate(v, group, false)} />}
+      {preview && <CardPreview pluginId={pluginId} mediaId={v.id} onNotSingle={() => activate(v, group, false)} onFail={() => drop(v.id)} />}
       </div>
       <div className="px-1 pb-2 pt-1.5">
         <div className="font-semibold text-on search-result-title" title={v.title}>{v.title}</div>
@@ -46,18 +48,26 @@ function SourcePosters({ pluginId, posters, name, open, previewing, activate }: 
       </div>
     </button>;
   })}</>;
-}
+});
 
-export default function SearchPosters({ groups, names, open, viewMode = "grid" }: { viewMode?: "grid" | "detail"; groups: SearchHit[][]; names: Record<string, string>; open: (group: SearchHit[], play?: boolean) => void }) {
+export default function SearchPosters({ groups, names, open, viewMode = "grid" }: { viewMode?: "grid" | "detail" | "mobile"; groups: SearchHit[][]; names: Record<string, string>; open: (group: SearchHit[], play?: boolean) => void }) {
   // 搜索结果卡片也支持「点一次静音预览、再点一次播放」，多张可同时预览。
   // 判定复用分类页的 mayPreview：源里 episodeCount 大多为空，只有明确多集的才跳过预览。
   const [previewing, setPreviewing] = useState<string[]>([]);
   const host = useHost(), app = useStore();
+  /* 进播放页之前先把卡片上的静音预览全部停掉：预览各自占着一个媒体会话，
+     不停就进播放页，宿主侧会以「媒体会话数量超限」拒绝起播。 */
+  useEffect(() => {
+    const stop = () => setPreviewing([]);
+    window.addEventListener(STOP_PREVIEWS, stop);
+    return () => window.removeEventListener(STOP_PREVIEWS, stop);
+  }, []);
   const activate = (v: SearchHit["item"], group: SearchHit[], play = true) => {
     if (previewing.includes(v.id)) { setPreviewing([]); open(group, play); return; }
     if (mayPreview(v)) { setPreviewing(old => [...old, v.id]); return; }
     setPreviewing([]); open(group);
   };
+  const drop = (id: string) => setPreviewing(old => old.filter(x => x !== id));
   const batches = new Map<string, Poster[]>();
   groups.forEach((group, index) => {
     const hit = group.find(h => h.item.cover) || group[0];
@@ -66,10 +76,12 @@ export default function SearchPosters({ groups, names, open, viewMode = "grid" }
   // 每个源单独一层网格，列宽按「这个源自己的封面比例」算。以前整页统一用全局比例
   // （默认 16:9 → 356px），2:3 的源也被铺成 356px，竖版卡片就比分类页大一圈。
   // 分组不会打乱顺序：groups 本来就是按源依次合并出来的。
+  // data-ratio 让移动端能按比例切列数：竖版每行 2 个，横版每行 1 个。
   return <div className={`refined-results-stack refined-results-${viewMode}`}>{[...batches].map(([pluginId, posters]) => {
-    const min = cardMinFor(app.cardSize, cardRatioFor(host.prefs, pluginId));
-    return <div key={pluginId} className="legacy-search-grid" style={{ "--hg-card-min": `${min}px` } as React.CSSProperties}>
-      <SourcePosters pluginId={pluginId} posters={posters} name={names[pluginId]} open={open} previewing={previewing} activate={activate}/>
+    const ratio = cardRatioFor(host.prefs, pluginId);
+    const min = cardMinFor(app.cardSize, ratio);
+    return <div key={pluginId} className="legacy-search-grid" data-ratio={ratio} style={{ "--hg-card-min": `${min}px` } as React.CSSProperties}>
+      <SourcePosters pluginId={pluginId} posters={posters} name={names[pluginId]} open={open} previewing={previewing} activate={activate} drop={drop}/>
     </div>;
   })}</div>;
 }

@@ -528,18 +528,11 @@
 .refined-mobile .refined-source-row {padding:8px 12px;min-height:56px}
 .refined-mobile .refined-source-row strong {font-size:15px}
 .refined-mobile .refined-view-toggle {display:none}
-.refined-mobile.refined-search .legacy-search-grid {display:grid;grid-template-columns:1fr;gap:0;background:var(--p-s1);padding:4px;border-radius:16px}
-.refined-mobile.refined-search .legacy-search-poster {display:flex;gap:12px;padding:10px 12px;align-items:flex-start;border-radius:12px;border:0}
-.refined-mobile.refined-search .legacy-search-poster+.legacy-search-poster {border-top:1px solid var(--surface-border)}
-.refined-mobile.refined-search .legacy-search-poster>div:first-child {width:56px;flex-shrink:0;border-radius:12px;aspect-ratio:2/3}
-.refined-mobile.refined-search .legacy-search-poster>div:last-child {flex:1;min-width:0;padding:2px 0}
-.refined-mobile.refined-search .legacy-search-poster>div:last-child>div:first-child {font-size:15px;font-weight:500}
 .search-result-meta,.search-result-badges {display:none}
 .refined-results-detail .search-result-meta,.refined-mobile .search-result-meta {display:block;font-size:12.5px;line-height:18px;color:var(--p-dim);margin:3px 0 0}
 .refined-results-detail .search-result-badges,.refined-mobile .search-result-badges {display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 .search-result-badges span {font-size:11px;line-height:18px;padding:0 6px;border-radius:4px;background:var(--p-s3);color:var(--p-mut)}
 .search-result-badges span+span {background:var(--p-tint);color:var(--p-primary)}
-.refined-mobile.refined-search .legacy-search-poster>div:first-child>span:not(:first-child),.refined-mobile .search-result-meta+.flex {display:none}
 .refined-mobile.legacy-settings>div:first-child>div:last-child {padding:calc(var(--sat,0px) + 12px) 12px 12px}
 .refined-mobile.legacy-settings>div:nth-child(2) {padding:0 16px 28px}
 .refined-mobile .refined-settings-grid {display:block}
@@ -678,3 +671,178 @@
 /* 分类目录与分区卡片的占位块：尺寸和真实元素对齐，数据到达时不会跳 */
 .category-dir-skeleton {display:block;height:34px;margin:6px 0;border-radius:8px}
 .category-preview-head-skeleton {height:36px;width:58%;margin-bottom:10px;border-radius:8px}
+
+/* ── 手机端「左源右内容」分栏（搜索页 / 分类页共用） ───────────────────
+   手机屏幕窄，把源列表放在左侧竖排，点一下换源，右侧只显示这个源的内容。
+   两侧各自滚动，切源时右侧回到顶部。 */
+.mobile-split {display:flex;flex:1;min-height:0;gap:4px}
+.hpp-category-page .mobile-split {padding:0 10px}
+.mobile-source-rail {
+  flex:0 0 clamp(80px,22vw,112px);min-width:0;
+  display:flex;flex-direction:column;gap:2px;
+  overflow-y:auto;overflow-x:hidden;
+  padding:2px 2px 18px 0;
+  border-right:1px solid var(--surface-border, #8882);
+  -webkit-overflow-scrolling:touch;
+}
+.mobile-split-body {flex:1;min-width:0;min-height:0;overflow-y:auto;overflow-x:hidden;padding:2px 0 24px;-webkit-overflow-scrolling:touch}
+/* 两侧各自滚动，滚动条只留一条 3px 的细线示意，宽度全留给内容 */
+.mobile-source-rail, .mobile-split-body {scrollbar-width:thin;scrollbar-color:var(--surface-border, #8883) transparent}
+.mobile-source-rail::-webkit-scrollbar, .mobile-split-body::-webkit-scrollbar {width:3px;height:0}
+.mobile-source-rail::-webkit-scrollbar-track, .mobile-split-body::-webkit-scrollbar-track {background:transparent}
+.mobile-source-rail::-webkit-scrollbar-thumb, .mobile-split-body::-webkit-scrollbar-thumb {
+  background:var(--surface-border, #8883);border-radius:3px;
+}
+/* 分栏时外层不再滚动，交给两侧各自滚 */
+.refined-search-scroll.has-split {overflow:hidden;display:flex;flex-direction:column;padding-left:10px;padding-right:10px}
+
+.mobile-source-rail>button,
+.mobile-category-tree .rail-group>button {
+  display:flex;flex-direction:column;align-items:flex-start;gap:1px;
+  min-width:0;width:100%;
+  padding:7px 8px;border-radius:9px;background:transparent;
+  color:var(--p-mut);font-size:11.5px;line-height:1.3;text-align:left;
+  justify-content:flex-start;
+}
+.mobile-source-rail>button:hover,
+.mobile-category-tree .rail-group>button:hover {background:var(--p-s2)}
+.mobile-source-rail .rail-name {
+  width:100%;min-width:0;
+  display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;
+  overflow:hidden;word-break:break-word;
+}
+.mobile-source-rail small {flex:0 0 auto;font-size:9.5px;color:var(--p-dim);font-variant-numeric:tabular-nums}
+.mobile-source-rail button.on {background:var(--p-tint);color:var(--p-primary);font-weight:600}
+
+/* 分类树：源下面挂分类，子分类再缩进一层 */
+.mobile-category-tree .rail-group {display:flex;flex-direction:column;gap:1px}
+.mobile-category-tree .rail-children {
+  display:flex;flex-direction:column;gap:1px;
+  margin:0 0 6px 11px;padding-left:5px;
+  border-left:1px solid var(--surface-border, #8882);
+}
+.mobile-category-tree .rail-children button {
+  display:block;width:100%;text-align:left;
+  padding:5px 5px;border-radius:6px;background:transparent;
+  color:var(--p-mut);font-size:11px;line-height:1.3;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+.mobile-category-tree .rail-children button.is-child {font-size:10.5px;color:var(--p-dim);padding-left:9px}
+.mobile-category-tree .rail-children button.on {background:var(--p-tint);color:var(--p-primary);font-weight:600}
+
+/* ── 手机端卡片规格 ──────────────────────────────────────────────
+   竖版（3:4 / 2:3）每行 2 个，横版（16:9）每行 1 个；标题在封面下方。
+   横版标题不截断、自动换行；竖版保持 2 行省略。 */
+.hpp-category-page.refined-mobile .hpp-cards,
+.refined-search.refined-mobile .refined-results-mobile .legacy-search-grid {
+  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:14px 8px;padding:0;background:transparent;border-radius:0;
+}
+.hpp-category-page.refined-mobile .hpp-cards[data-ratio="16:9"],
+.refined-search.refined-mobile .refined-results-mobile .legacy-search-grid[data-ratio="16:9"] {
+  grid-template-columns:minmax(0,1fr);gap:16px;
+}
+/* 分区预览条里的 .hpp-cards 是 display:contents（网格在 .hpp-preview-strip 上），别被上面改掉 */
+.hpp-category-page.refined-mobile .hpp-preview-strip .hpp-cards {display:contents}
+
+.refined-search.refined-mobile .refined-results-mobile {gap:14px}
+/* 手机端搜索卡片：封面在上、标题在下，不再是小图 + 右侧详情 */
+.refined-search.refined-mobile .refined-results-mobile .legacy-search-poster {
+  display:block;padding:0;border:0;border-radius:0;background:transparent;
+  box-shadow:none;
+}
+.refined-search.refined-mobile .refined-results-mobile .legacy-search-poster>div:first-child {
+  width:100%;flex:none;border-radius:var(--r-md);
+  aspect-ratio:var(--hg-card-ratio, 16 / 9);
+}
+.refined-search.refined-mobile .refined-results-mobile .legacy-search-poster>div:last-child {
+  flex:none;min-width:0;padding:6px 2px 0;
+}
+/* 只留标题：作者、点赞、来源角标在窄卡片里挤成一团 */
+.refined-search.refined-mobile .refined-results-mobile .legacy-search-poster>div:last-child>*:not(.search-result-title) {display:none}
+
+/* 横版标题全部展开，不截成两行 */
+.hpp-category-page.refined-mobile .hpp-cards[data-ratio="16:9"] .hpp-media-card strong,
+.refined-search.refined-mobile .refined-results-mobile .legacy-search-grid[data-ratio="16:9"] .search-result-title {
+  display:block;height:auto;overflow:visible;white-space:normal;
+  -webkit-line-clamp:unset;line-clamp:unset;
+}
+/* 竖版标题继续两行省略 */
+.hpp-category-page.refined-mobile .hpp-cards[data-ratio="3:4"] .hpp-media-card strong,
+.hpp-category-page.refined-mobile .hpp-cards[data-ratio="2:3"] .hpp-media-card strong,
+.refined-search.refined-mobile .refined-results-mobile .legacy-search-grid[data-ratio="3:4"] .search-result-title,
+.refined-search.refined-mobile .refined-results-mobile .legacy-search-grid[data-ratio="2:3"] .search-result-title {
+  display:-webkit-box;height:2.7em;overflow:hidden;
+  -webkit-line-clamp:2;line-clamp:2;-webkit-box-orient:vertical;
+}
+
+/* ── 手机端播放历史：横版大卡片，一行一个 ────────────────────────────
+   以前是 48px 小图 + 右侧文字的行式列表，封面基本看不清。改成整行 16:9 封面，
+   标题放到封面下方并且不截断（片名长也全部显示）。 */
+.refined-mobile .library-history {
+  display:flex;flex-direction:column;gap:16px;
+  padding:0;background:transparent;border-radius:0;
+}
+.refined-mobile .library-history .hpp-local-entry {
+  position:relative;padding:0;min-height:0;border-radius:var(--r-md);
+  background:transparent;
+}
+.refined-mobile .library-history .hpp-local-entry+.hpp-local-entry {border-top:0}
+.refined-mobile .library-history .hpp-library-cover {
+  display:block;width:100%;text-align:left;padding:0;background:transparent;
+}
+.refined-mobile .library-history .hpp-poster {
+  position:relative;left:auto;top:auto;width:100%;
+  aspect-ratio:16 / 9;border-radius:var(--r-md);overflow:hidden;
+}
+.refined-mobile .library-history .hpp-poster small {
+  display:block;left:8px;right:auto;top:8px;
+  background:#00000073;backdrop-filter:blur(4px);
+}
+.refined-mobile .library-history .hpp-poster progress {
+  position:absolute;left:0;right:0;bottom:0;width:100%;height:3px;
+  appearance:none;-webkit-appearance:none;border:0;background:#0006;
+}
+.refined-mobile .library-history .hpp-poster progress::-webkit-progress-bar {background:#ffffff2e}
+.refined-mobile .library-history .hpp-poster progress::-webkit-progress-value {background:var(--p-primary)}
+/* 标题：不截断、自动换行 */
+.refined-mobile .library-history .hpp-local-entry h3 {
+  display:block;height:auto;overflow:visible;white-space:normal;
+  -webkit-line-clamp:unset;line-clamp:unset;
+  font-size:13.5px;line-height:1.4;margin-top:8px;padding-right:0;
+  word-break:break-word;
+}
+.refined-mobile .library-history .hpp-local-entry p {
+  font-size:11px;color:var(--p-mut);margin-top:3px;padding-right:0;
+  white-space:normal;
+}
+/* 「•••」浮在封面右上角，不再压在标题行上 */
+.refined-mobile .library-history .hpp-local-entry details {position:absolute;right:8px;top:8px;z-index:3}
+.refined-mobile .library-history .hpp-local-entry summary {
+  position:static;top:auto;right:auto;
+  width:28px;height:28px;min-height:0;padding:0;
+  display:grid;place-items:center;
+  border-radius:50%;background:#00000073;color:#fff;
+  font-size:11px;letter-spacing:0;
+  backdrop-filter:blur(4px);
+}
+.refined-mobile .library-history .hpp-local-entry details[open] {
+  position:absolute;right:8px;top:8px;left:auto;
+  min-width:172px;max-width:calc(100% - 16px);
+  padding:10px;border-radius:10px;
+  background:var(--p-s1);box-shadow:0 8px 24px #0005;
+}
+.refined-mobile .library-history .hpp-local-entry details[open] summary {
+  position:absolute;right:6px;top:6px;width:24px;height:24px;background:var(--p-s3);color:var(--p-on);
+}
+/* 多选时的「选择」勾选框浮在封面左上角 */
+.refined-mobile .library-history .hpp-local-entry .history-selection {
+  position:absolute;left:8px;top:8px;z-index:3;
+  display:flex;align-items:center;gap:4px;
+  padding:3px 8px;border-radius:999px;
+  background:#00000073;color:#fff;font-size:11px;
+  backdrop-filter:blur(4px);
+}
+.refined-mobile .library-history .hpp-local-entry .history-selection input {
+  width:15px;height:15px;margin:0;
+}

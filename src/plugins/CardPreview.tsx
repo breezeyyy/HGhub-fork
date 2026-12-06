@@ -5,12 +5,16 @@ import { pluginCommand, releaseMedia, type PreparedMedia } from "./client";
 import { readMetadata } from "./metadataCache";
 import { useHost } from "./HostContext";
 import { hlsPlaybackPath } from "./mediaCapabilities";
+import { STOP_PREVIEWS } from "./previewBus";
+import { isMobile } from "../environment";
 import type { MediaDetail } from "./protocol";
 
-/** 每段预览的时长（毫秒）。 */
-const SEGMENT_MS = 1500;
+/** 每段预览的时长（毫秒）。手机上跳段要重新拉流，段太短会一直在「缓冲→播放→缓冲」。 */
+const SEGMENT_MS = isMobile ? 5000 : 1500;
 /** 段数上限，避免长片循环太久。 */
-const MAX_SEGMENTS = 14;
+const MAX_SEGMENTS = isMobile ? 5 : 14;
+/** 跳段后多久还没出画面就放弃这一跳，继续顺着播，避免卡在缓冲上不动。 */
+const SEEK_TIMEOUT_MS = 2500;
 
 /**
  * 把片长切成几段随机的起点：避开片头 10%（通常是台标/黑场），
@@ -37,11 +41,14 @@ export default function CardPreview({
   pluginId,
   mediaId,
   onNotSingle,
+  onFail,
 }: {
   pluginId: string;
   mediaId: string;
   /** 详情显示不是单集（或拿不到可播地址）时，交回给卡片走原来的详情页。 */
   onNotSingle: () => void;
+  /** 预览本身播不出来（解码失败、拉流失败）时只收起预览，**不要**跳播放页。 */
+  onFail?: () => void;
 }) {
   const host = useHost();
   const plugin = host.plugins.find((p) => p.meta.id === pluginId);
@@ -60,12 +67,18 @@ export default function CardPreview({
   }, [phase]);
   const failed = useRef(onNotSingle);
   failed.current = onNotSingle;
+  /* 「详情不是单集」和「预览播不出来」是两回事：
+     前者该交给详情页，后者只是这个源在这台设备上放不了，跳进播放页同样放不了，
+     还会把用户困在播放页里（手机上看到的就是「媒体会话数量超限」）。 */
+  const broken = useRef<() => void>(() => {});
+  broken.current = onFail || (() => {});
 
   useEffect(() => {
     let disposed = false;
     let session: string | null = null;
     let hls: Hls | null = null;
     let timer: number | null = null;
+    let seekTimer: number | null = null;
     const requestIds: string[] = [];
 
     const call = async <T,>(action: string, params: Record<string, unknown>): Promise<T> => {
@@ -76,12 +89,17 @@ export default function CardPreview({
 
     const stop = () => {
       if (timer !== null) { window.clearInterval(timer); timer = null; }
+      if (seekTimer !== null) { window.clearTimeout(seekTimer); seekTimer = null; }
       const video = videoRef.current;
       if (video) { video.pause(); video.removeAttribute("src"); video.load(); }
       observerRef.current?.disconnect(); observerRef.current = null;
       hls?.destroy(); hls = null;
       if (session) { releaseMedia(session); session = null; }
     };
+
+    /* 进播放页前所有预览一起收手：预览占着媒体会话，不收的话播放器会被拒。 */
+    const onStopAll = () => { stop(); setPhase("loading"); };
+    window.addEventListener(STOP_PREVIEWS, onStopAll);
 
     void (async () => {
       try {
@@ -126,7 +144,7 @@ export default function CardPreview({
           });
           hls = engine;
           engine.on(Hls.Events.ERROR, (_, data) => {
-            if (data.fatal && !disposed) failed.current();
+            if (data.fatal && !disposed) broken.current();
           });
           engine.loadSource(prepared.url);
           engine.attachMedia(video);
@@ -152,12 +170,30 @@ export default function CardPreview({
         observerRef.current = observer;
         observer?.observe(host!);
 
-        const advance = () => {
-          if (!offsets || disposed) return;
-          index = (index + 1) % offsets.length;
-          segmentStart = performance.now();
-          try { video.currentTime = offsets[index]; } catch { /* 不支持跳转时保持连续播放 */ }
+        /* 跳段要重新拉流：跳过去到出画面之间的时间是空的。以前按固定间隔跳，
+           网慢的时候会「跳→缓冲→刚出画面又跳」，看起来就是一段一卡。
+           现在等 seeked 再重新计时，超时就放弃这一跳顺着播，不会连续卡在同一处。 */
+        let seeking = false;
+        const jumpTo = (target: number) => {
+          if (disposed) return;
+          seeking = true;
+          const done = () => {
+            if (!seeking) return;
+            seeking = false;
+            if (seekTimer !== null) { window.clearTimeout(seekTimer); seekTimer = null; }
+            segmentStart = performance.now();
+            void video.play().catch(() => {});
+          };
+          video.addEventListener("seeked", done, { once: true });
+          seekTimer = window.setTimeout(done, SEEK_TIMEOUT_MS);
+          try { video.currentTime = target; } catch { /* 不支持跳转时保持连续播放 */ done(); }
           void video.play().catch(() => {});
+        };
+
+        const advance = () => {
+          if (!offsets || disposed || seeking) return;
+          index = (index + 1) % offsets.length;
+          jumpTo(offsets[index]);
         };
 
         const start = () => {
@@ -174,19 +210,17 @@ export default function CardPreview({
             return;
           }
           index = 0;
-          segmentStart = performance.now();
-          try { video.currentTime = offsets[0]; } catch { /* 同上 */ }
-          void video.play().catch(() => {});
+          jumpTo(offsets[0]);
           setPhase("playing");
           if (timer !== null) window.clearInterval(timer);
           timer = window.setInterval(() => {
-            if (disposed || video.paused) return;
+            if (disposed || video.paused || seeking) return;
             if (performance.now() - segmentStart >= SEGMENT_MS) advance();
           }, 250);
         };
 
         video.addEventListener("loadedmetadata", start, { once: true });
-        video.addEventListener("error", () => { if (!disposed) failed.current(); }, { once: true });
+        video.addEventListener("error", () => { if (!disposed) broken.current(); }, { once: true });
         // 元数据可能已经就绪（progressive 源很快），这里兜一次
         if (video.readyState >= 1) start();
       } catch {
@@ -196,6 +230,7 @@ export default function CardPreview({
 
     return () => {
       disposed = true;
+      window.removeEventListener(STOP_PREVIEWS, onStopAll);
       for (const requestId of requestIds) void pluginCommand("cancel", { requestId }).catch(() => {});
       stop();
     };

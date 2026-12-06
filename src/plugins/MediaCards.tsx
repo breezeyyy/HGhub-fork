@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ImageRef, MediaItem } from "./protocol";
 import { pluginCommand, releaseMedia } from "./client";
 import CardPreview from "./CardPreview";
+import { STOP_PREVIEWS } from "./previewBus";
 import { cardMinFor, cardRatioFor, coverFitFor, ratioCss, useHost } from "./HostContext";
 import { useStore } from "../store";
 
@@ -107,8 +108,14 @@ export default function MediaCards({ pluginId, items, open, landscape=false }: {
   // 横版分区（banner / imageAspect=landscape）的容器被强制成 16:9，封面就还是铺满
   const fit=landscape?"cover":coverFitFor(cardRatio);
   const stopAll=()=>setPreviewing([]);
+  // 进播放页前统一停预览，释放媒体会话（否则播放器会报「媒体会话数量超限」）
+  useEffect(()=>{
+    const stop=()=>setPreviewing([]);
+    window.addEventListener(STOP_PREVIEWS,stop);
+    return()=>window.removeEventListener(STOP_PREVIEWS,stop);
+  },[]);
   let n=0;
-  return <div className={`hpp-cards ${landscape?"hpp-landscape":""}`} style={{"--hg-card-ratio":ratio,"--hg-card-min":`${cardMinFor(app.cardSize,cardRatio)}px`} as React.CSSProperties}>{items.map((item,index)=>{
+  return <div className={`hpp-cards ${landscape?"hpp-landscape":""}`} data-ratio={cardRatio} style={{"--hg-card-ratio":ratio,"--hg-card-min":`${cardMinFor(app.cardSize,cardRatio)}px`} as React.CSSProperties}>{items.map((item,index)=>{
     const cover=(landscape?item.backdrop||item.cover:item.cover)?urls[n++]:undefined;
     const meta=metaLine(item);
     const preview=previewing.includes(item.id);
@@ -119,7 +126,7 @@ export default function MediaCards({ pluginId, items, open, landscape=false }: {
       if(mayPreview(item)){setPreviewing(old=>[...old,item.id]);return;}
       stopAll();open(item);
     };
-    return <button className="hpp-media-card" key={`${item.id}-${index}`} title={item.title} onClick={click} aria-label={preview?`${item.title} · 预览中，再次点击播放`:mayPreview(item)?`${item.title} · 点击预览，再点播放`:`${item.title}`}><div className="hpp-poster" data-fit={fit}>{cover?<>{fit==="contain"&&<CoverImage src={cover} title={item.title} className="hg-cover-fill" fill/>}<CoverImage src={cover} title={item.title}/></>:<span>{item.title.slice(0,2)}</span>}{item.badge&&<small>{item.badge}</small>}{preview&&<CardPreview pluginId={pluginId} mediaId={item.id} onNotSingle={()=>{setPreviewing(old=>old.filter(id=>id!==item.id));open(item);}}/>}</div><strong>{item.title}</strong>{meta?<p>{meta}</p>:null}</button>;
+    return <button className="hpp-media-card" key={`${item.id}-${index}`} title={item.title} onClick={click} aria-label={preview?`${item.title} · 预览中，再次点击播放`:mayPreview(item)?`${item.title} · 点击预览，再点播放`:`${item.title}`}><div className="hpp-poster" data-fit={fit}>{cover?<>{fit==="contain"&&<CoverImage src={cover} title={item.title} className="hg-cover-fill" fill/>}<CoverImage src={cover} title={item.title}/></>:<span>{item.title.slice(0,2)}</span>}{item.badge&&<small>{item.badge}</small>}{preview&&<CardPreview pluginId={pluginId} mediaId={item.id} onNotSingle={()=>{setPreviewing(old=>old.filter(id=>id!==item.id));open(item);}} onFail={()=>setPreviewing(old=>old.filter(id=>id!==item.id))}/>}</div><strong>{item.title}</strong>{meta?<p>{meta}</p>:null}</button>;
   })}</div>;
 }
 

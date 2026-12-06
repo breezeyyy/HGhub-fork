@@ -13,7 +13,7 @@ export const CARD_RATIOS: CardRatio[] = ["16:9", "3:4", "2:3"];
 export const CARD_RATIO_LABEL: Record<CardRatio, string> = {
   "16:9": "16:9 横版",
   "3:4": "3:4 竖版",
-  "2:3": "2:3 竖版（海报原生比例）",
+  "2:3": "2:3 竖版",
 };
 /** 转成 CSS 能直接用的写法（`16 / 9`）。 */
 export const ratioCss = (ratio: CardRatio) =>

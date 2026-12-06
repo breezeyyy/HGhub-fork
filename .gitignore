@@ -52,3 +52,6 @@ docs/API.md
 
 # 本地验证脚手架（临时 HTML / 截图 / 量测脚本）
 /tmp-verify/
+
+# 构建产物（安卓 APK 等）
+/artifacts/

@@ -25,7 +25,7 @@ export const SYNC_ITEMS: SyncItem[] = [
   {
     key: "appearance",
     label: "外观和主题",
-    detail: "深浅色、卡片大小、启动页、启动静音与音量",
+    detail: "深浅色、启动页、启动静音与音量",
     on: true,
   },
   {
@@ -69,6 +69,10 @@ export const SYNC_ITEMS: SyncItem[] = [
 /** 始终不同步的内容，用于在界面上解释「为什么没同步」。 */
 export const UNSYNCED_ITEMS: { label: string; detail: string }[] = [
   {
+    label: "卡片大小",
+    detail: "手机和电脑屏幕不同，各自保留合适的卡片大小，不跟着设置同步覆盖",
+  },
+  {
     label: "登录 Cookie 与插件存储",
     detail: "cookies.json / storage.json 含账号凭据与令牌，提交到仓库等于把密码写进历史",
   },
@@ -95,7 +99,6 @@ const APP_KEYS = [
   "hpp.startMuted",
   "hpp.volume",
   "hpp.startPage",
-  "hpp.cardSize",
 ] as const;
 const PREFS_KEY = "hpp.preferences";
 const HISTORY_KEY = "hpp.searchHistory";
@@ -112,8 +115,10 @@ const REPO_URL_BACKUP_KEY = "hpp.settings.repo.url";
 export const SYNC_FILE = "hghub-settings.json";
 
 export interface RepoConfig {
-  /** Git 克隆地址：HTTPS 或 SSH 都行，凭据交给系统 Git。 */
+  /** Git 仓库地址：HTTPS 或 SSH 形式都行，统一走 HTTPS REST API。 */
   url: string;
+  /** 个人访问令牌（PAT）。只存本机，不写进仓库。 */
+  token: string;
   /** 自动同步：启动时拉取，设置改动 30 秒后推送。 */
   auto: boolean;
   /** 最近一次成功上传的时间 */
@@ -127,12 +132,13 @@ function parseRepo(raw: string | null): RepoConfig {
     const value = JSON.parse(raw || "{}");
     return {
       url: typeof value.url === "string" ? value.url : "",
+      token: typeof value.token === "string" ? value.token : "",
       auto: value.auto === true,
       lastSyncAt: typeof value.lastSyncAt === "number" ? value.lastSyncAt : undefined,
       lastPushAt: typeof value.lastPushAt === "number" ? value.lastPushAt : undefined,
     };
   } catch {
-    return { url: "", auto: false };
+    return { url: "", token: "", auto: false };
   }
 }
 
@@ -144,7 +150,7 @@ export function readRepo(): RepoConfig {
     const backup = parseRepo(localStorage.getItem(REPO_URL_BACKUP_KEY));
     return backup.url ? { ...primary, url: backup.url } : primary;
   } catch {
-    return { url: "", auto: false };
+    return { url: "", token: "", auto: false };
   }
 }
 
@@ -293,11 +299,17 @@ function writeLocal(key: string, value: unknown) {
   localStorage.setItem(key, JSON.stringify(value));
 }
 
-/** 把当前设备的设置收集成一份文档。 */
+/** 把当前设备的设置收集成一份文档。
+ *
+ * `withCode` 为真时把插件源码内联进文档——只在导出成单个 JSON 文件时用。
+ * 仓库同步不内联：源码另外写进 `hghub-plugins.json`，主文档保持小而可读，
+ * 插件没改动时也不会产生新的提交。
+ */
 export async function collectSettings(
   scope: SyncKey[],
   plugins: InstalledPlugin[],
   library: LibraryEntry[] = [],
+  withCode = false,
 ): Promise<SettingsDoc> {
   const doc: SettingsDoc = {
     format: SETTINGS_FORMAT,
@@ -353,6 +365,16 @@ export async function collectSettings(
         enabled: plugin.enabled,
         settings: settings ?? {},
       });
+    }
+    /* 导出成文件时把插件源码一起写进文档：单个 JSON 没有第二个插件包文件，
+       不带上源码，换设备导入时本机没有的源就装不回来。 */
+    if (withCode) {
+      const bundle = await collectPluginBundle(plugins);
+      const codes = parsePluginBundle(JSON.stringify(bundle));
+      for (const snapshot of snapshots) {
+        const code = codes[snapshot.id];
+        if (code) snapshot.code = code;
+      }
     }
     doc.plugins = snapshots;
   }
@@ -485,7 +507,7 @@ export async function applySettings(
       let plugin = local.get(snapshot.id);
       // 本机没有这个来源：带着源码一起装回来
       if (!plugin) {
-        const code = codes[snapshot.id];
+        const code = codes[snapshot.id] || snapshot.code;
         if (!code) {
           notes.push(`${snapshot.name || snapshot.id} 本机未安装，同步文件里也没有它的源码`);
           continue;
@@ -530,7 +552,7 @@ export async function applySettings(
 }
 
 /** 把设置文档和插件源码一起推到仓库。 */
-export async function pushToRepo(url: string, doc: SettingsDoc, plugins: InstalledPlugin[]) {
+export async function pushToRepo(url: string, token: string, doc: SettingsDoc, plugins: InstalledPlugin[]) {
   const files = [{ name: SYNC_FILE, content: JSON.stringify(doc, null, 2) }];
   if (doc.scope.includes("plugins")) {
     const bundle = await collectPluginBundle(plugins);
@@ -538,22 +560,36 @@ export async function pushToRepo(url: string, doc: SettingsDoc, plugins: Install
   }
   return invoke<{ cloned: boolean; branch?: string | null; commit?: string | null }>("settings_git_push", {
     url,
+    token,
     files,
     message: `HGhub 设置同步 ${new Date().toLocaleString("zh-CN")}`,
   });
 }
 
 /** 从仓库拉取设置文档，并顺带取出插件源码。 */
-export async function pullFromRepo(url: string): Promise<{ doc: SettingsDoc; codes: Record<string, string> } | null> {
-  const text = await invoke<string | null>("settings_git_pull", { url, file: SYNC_FILE });
+export async function pullFromRepo(url: string, token: string): Promise<{ doc: SettingsDoc; codes: Record<string, string> } | null> {
+  const text = await invoke<string | null>("settings_git_pull", { url, token, file: SYNC_FILE });
   if (!text) return null;
   const doc = parseSettingsDoc(text);
   let codes: Record<string, string> = {};
   if (doc.scope?.includes("plugins")) {
-    const bundle = await invoke<string | null>("settings_git_pull", { url, file: PLUGINS_FILE }).catch(() => null);
+    const bundle = await invoke<string | null>("settings_git_pull", { url, token, file: PLUGINS_FILE }).catch(() => null);
     codes = parsePluginBundle(bundle);
   }
   return { doc, codes };
+}
+
+/** 查询远端仓库状态，用于「最近一次提交」显示。没有令牌时返回 null。 */
+export async function repoStatus(
+  url: string,
+  token: string,
+): Promise<{ cloned: boolean; branch?: string | null; commit?: string | null } | null> {
+  if (!url.trim() || !token.trim()) return null;
+  try {
+    return await invoke("settings_git_status", { url, token });
+  } catch {
+    return null;
+  }
 }
 
 export function docFileName(): string {

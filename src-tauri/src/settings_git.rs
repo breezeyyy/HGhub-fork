@@ -1,11 +1,12 @@
-//! 设置仓库同步：把设置文档提交到用户自己的 Git 仓库。
+//! 设置仓库同步：通过各 Git 平台的 HTTPS REST API 读写设置文档。
 //!
-//! 凭据完全交给系统 Git（SSH key、credential manager、`gh auth` 等都算），
-//! 应用只负责写文件、commit、push、pull，**不保存任何密码或令牌**。
-//! 所有命令都在应用数据目录下的独立工作副本里执行，不会碰用户的其它仓库。
+//! 不再调用系统 git 二进制，也不依赖 SSH key / credential manager —— 那套东西
+//! 手机上都没有，导致移动端同步完全不可用。现在统一走 HTTP + 个人访问令牌（PAT），
+//! 桌面和手机共用同一条路径。令牌由用户在设置页填写，只存在本机应用数据目录，
+//! 不会写进仓库，也不进日志。
+use base64::Engine;
 use serde::{Deserialize, Serialize};
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::PathBuf;
 
 #[derive(Deserialize)]
 pub struct SyncFile {
@@ -15,26 +16,14 @@ pub struct SyncFile {
 
 #[derive(Serialize)]
 pub struct GitStatus {
-    /// 本地是否已经克隆过这个仓库
+    /// 仓库可访问（API 能读到内容）
     cloned: bool,
-    /// 当前分支（空仓库时可能是 None）
+    /// 使用的分支
     branch: Option<String>,
     /// 最近一次提交的短哈希与标题
     commit: Option<String>,
     /// 最近一次提交时间（ISO 8601）
     commit_at: Option<String>,
-}
-
-fn workdir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-    use tauri::Manager;
-    let dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| format!("无法定位应用数据目录：{e}"))?
-        .join("hpp")
-        .join("settings-repo");
-    std::fs::create_dir_all(&dir).map_err(|e| format!("无法创建同步目录：{e}"))?;
-    Ok(dir)
 }
 
 fn config_file(app: &tauri::AppHandle) -> Result<PathBuf, String> {
@@ -48,12 +37,11 @@ fn config_file(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(dir.join("settings-repo.json"))
 }
 
-/// 仓库配置（地址、自动同步开关）的另一份副本。
+/// 仓库配置（地址、令牌、自动同步开关）的应用数据目录副本。
 ///
-/// 前端把它存在 localStorage 里，而 localStorage 是 WebView2 的 leveldb：
-/// 异常退出会在日志尾部留下半条记录，下次启动恢复时 leveldb 会把校验失败之后的
-/// 记录整段丢弃，地址就「自己消失」了。这里在应用数据目录留一份纯文本副本，
-/// localStorage 读不到地址时用它兜底。
+/// localStorage 是 WebView2 的 leveldb：异常退出会在日志尾部留下半条记录，
+/// 下次启动恢复时会把校验失败之后的记录整段丢弃，地址和令牌就「自己消失」了。
+/// 这里留一份纯文本副本兜底。
 #[tauri::command]
 pub fn settings_repo_read(app: tauri::AppHandle) -> Option<String> {
     std::fs::read_to_string(config_file(&app).ok()?).ok()
@@ -65,228 +53,309 @@ pub fn settings_repo_write(app: tauri::AppHandle, json: String) -> Result<(), St
         .map_err(|e| format!("无法保存仓库配置：{e}"))
 }
 
-/// 执行一条 git 命令。任何交互式凭据提示都直接失败，避免界面卡死。
-///
-/// Windows 上从 GUI 程序直接拉起控制台程序（git.exe）会先弹一个黑框再关掉，
-/// 一次同步要跑十几条 git 命令，用户就会看到十几个窗口闪过去。
-/// 这里统一用 CREATE_NO_WINDOW 起进程，全程静默。
-fn run(dir: &Path, args: &[&str]) -> Result<String, String> {
-    #[cfg(windows)]
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let mut command = Command::new("git");
-    command
-        .args(args)
-        .current_dir(dir)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_ASKPASS", "echo")
-        .env("GIT_PAGER", "cat");
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(CREATE_NO_WINDOW);
+/// 一个 Git 托管平台的 REST API 形态。contents API 在 GitCode / GitHub / Gitee
+/// 三家都是同构的（GET 读、PUT 写、内容 base64），只是域名与鉴权头不同。
+#[derive(Clone, Copy, PartialEq)]
+enum Provider {
+    GitCode,
+    Github,
+    Gitee,
+}
+
+impl Provider {
+    fn api_base(self) -> &'static str {
+        match self {
+            Provider::GitCode => "https://api.gitcode.com/api/v5",
+            Provider::Github => "https://api.github.com",
+            Provider::Gitee => "https://gitee.com/api/v5",
+        }
     }
-    let output = command
-        .output()
-        .map_err(|e| {
-            if e.kind() == std::io::ErrorKind::NotFound {
-                "未找到 git 命令，请先安装 Git 并确保它在 PATH 中".to_string()
-            } else {
-                format!("无法执行 git：{e}")
-            }
-        })?;
-    if !output.status.success() {
-        let raw = String::from_utf8_lossy(&output.stderr);
-        let detail = raw
-            .lines()
-            .map(str::trim)
-            .filter(|line| !line.is_empty() && !line.starts_with("hint:"))
-            .next_back()
+    /// Gitee 的 contents API 用 query 传令牌，另外两家走 Authorization 头。
+    fn auth_in_query(self) -> bool {
+        self == Provider::Gitee
+    }
+    fn apply_auth(self, request: reqwest::RequestBuilder, token: &str) -> reqwest::RequestBuilder {
+        if self.auth_in_query() {
+            request.query(&[("access_token", token)])
+        } else {
+            request.header("Authorization", format!("Bearer {token}"))
+        }
+    }
+}
+
+/// 从用户填的地址里拆出平台、owner、repo。
+/// 同时接受 `https://host/owner/repo.git`、`git@host:owner/repo.git` 和裸 `owner/repo`。
+fn parse_repo(url: &str) -> Result<(Provider, String, String), String> {
+    let raw = url.trim().trim_end_matches('/');
+    if raw.is_empty() {
+        return Err("请先填写仓库地址".into());
+    }
+    let (host, path) = if let Some(rest) = raw.strip_prefix("https://").or_else(|| raw.strip_prefix("http://")) {
+        let (h, p) = rest.split_once('/').ok_or("仓库地址格式不对，应形如 https://gitcode.com/用户名/仓库名")?;
+        (h.to_ascii_lowercase(), p.to_string())
+    } else if let Some(rest) = raw.strip_prefix("git@") {
+        let (h, p) = rest.split_once(':').ok_or("仓库地址格式不对，应形如 git@gitcode.com:用户名/仓库名.git")?;
+        (h.to_ascii_lowercase(), p.to_string())
+    } else {
+        let parts = raw.split('/').collect::<Vec<_>>();
+        if parts.len() != 2 {
+            return Err("仓库地址格式不对，应形如 用户名/仓库名".into());
+        }
+        (String::new(), raw.to_string())
+    };
+    let path = path.strip_suffix(".git").unwrap_or(&path);
+    let mut parts = path.split('/').filter(|p| !p.is_empty());
+    let owner = parts.next().ok_or("仓库地址缺少用户名")?.to_string();
+    let repo = parts.next().ok_or("仓库地址缺少仓库名")?.to_string();
+    if parts.next().is_some() {
+        return Err("仓库地址只支持「用户名/仓库名」两级路径".into());
+    }
+    let provider = if host.contains("gitcode.com") || host.is_empty() {
+        Provider::GitCode
+    } else if host.contains("github.com") {
+        Provider::Github
+    } else if host.contains("gitee.com") {
+        Provider::Gitee
+    } else {
+        return Err(format!("暂不支持 {host}，请使用 GitCode / GitHub / Gitee 仓库"));
+    };
+    Ok((provider, owner, repo))
+}
+
+fn client() -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(25))
+        .build()
+        .map_err(|e| format!("无法创建网络客户端：{e}"))
+}
+
+fn error_for(status: reqwest::StatusCode, body: &str, action: &str) -> String {
+    let detail = serde_json::from_str::<serde_json::Value>(body)
+        .ok()
+        .and_then(|v| v["message"].as_str().map(str::to_string))
+        .unwrap_or_else(|| body.trim().chars().take(120).collect());
+    // 平台的原始报错往往很长（GitCode 会附上一整段 API 文档说明），截断后更适合直接显示
+    let detail = detail.trim().chars().take(120).collect::<String>();
+    match status.as_u16() {
+        401 | 403 => format!("{action}失败：令牌无效或没有仓库权限（{detail}）"),
+        404 => format!("{action}失败：仓库不存在或路径不对（{detail}）"),
+        409 => format!("{action}失败：仓库有冲突（{detail}）"),
+        _ => format!("{action}失败（HTTP {}）：{detail}", status.as_u16()),
+    }
+}
+
+async fn check(response: reqwest::Response, action: &str) -> Result<reqwest::Response, String> {
+    let status = response.status();
+    if status.is_success() {
+        return Ok(response);
+    }
+    let body = response.text().await.unwrap_or_default();
+    Err(error_for(status, &body, action))
+}
+
+/// 读取一个文件，返回 (内容, blob sha, 所属分支)。文件不存在返回 Ok(None)。
+///
+/// 分支探测顺序：main → master → 不带 ref（走仓库默认分支）。GitCode 的 contents
+/// 接口对 `ref` 的处理与 GitHub 不完全一致，带 ref 读不到时补一次不带 ref 的请求。
+async fn read_file(
+    provider: Provider,
+    owner: &str,
+    repo: &str,
+    name: &str,
+    token: &str,
+) -> Result<Option<(String, String, String)>, String> {
+    let http = client()?;
+    let url = format!(
+        "{}/repos/{owner}/{repo}/contents/{name}",
+        provider.api_base()
+    );
+    for branch in ["main", "master", ""] {
+        let mut request = http.get(&url);
+        if !branch.is_empty() {
+            request = request.query(&[("ref", branch)]);
+        }
+        let response = provider
+            .apply_auth(request, token)
+            .send()
+            .await
+            .map_err(|e| format!("读取仓库失败：{e}"))?;
+        if response.status() == reqwest::StatusCode::NOT_FOUND {
+            continue;
+        }
+        let response = check(response, "读取仓库").await?;
+        let value: serde_json::Value = response
+            .json()
+            .await
+            .map_err(|e| format!("解析仓库响应失败：{e}"))?;
+        // contents API 返回 base64，部分平台会带换行；sha 有的在顶层、有的在 content 里
+        let encoded = value["content"].as_str().unwrap_or("").replace('\n', "");
+        let content = base64::engine::general_purpose::STANDARD
+            .decode(&encoded)
+            .map_err(|_| "仓库文件内容不是有效的 base64".to_string())?;
+        let content = String::from_utf8(content).map_err(|_| "仓库文件不是 UTF-8 文本".to_string())?;
+        let sha = value["sha"]
+            .as_str()
+            .or_else(|| value["content"]["sha"].as_str())
             .unwrap_or("")
             .to_string();
-        let verb = args.first().copied().unwrap_or("git");
-        return Err(if detail.is_empty() {
-            format!("git {verb} 失败")
-        } else {
-            format!("git {verb} 失败：{detail}")
-        });
+        let branch = if branch.is_empty() { "main".to_string() } else { branch.to_string() };
+        return Ok(Some((content, sha, branch)));
     }
-    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+    Ok(None)
 }
 
-fn has_commit(dir: &Path) -> bool {
-    run(dir, &["rev-parse", "--verify", "HEAD"]).is_ok()
-}
-
-fn clear(dir: &Path) -> Result<(), String> {
-    for entry in std::fs::read_dir(dir).map_err(|e| format!("无法读取同步目录：{e}"))? {
-        let entry = entry.map_err(|e| format!("无法读取同步目录：{e}"))?;
-        let path = entry.path();
-        let removed = if path.is_dir() {
-            std::fs::remove_dir_all(&path)
-        } else {
-            std::fs::remove_file(&path)
-        };
-        removed.map_err(|e| format!("无法清理同步目录：{e}"))?;
+/// 写入一个文件。已存在时带上 sha，API 会生成一次提交。
+///
+/// GitHub / Gitee 新建与更新都用 PUT；GitCode 新建要 POST、更新用 PUT，
+/// 所以 PUT 没成功时再补一次 POST（两者都失败时按 POST 的报错提示）。
+async fn write_file(
+    provider: Provider,
+    owner: &str,
+    repo: &str,
+    name: &str,
+    content: &str,
+    message: &str,
+    token: &str,
+) -> Result<String, String> {
+    let http = client()?;
+    let existing = read_file(provider, owner, repo, name, token).await?;
+    let branch = existing
+        .as_ref()
+        .map(|(_, _, b)| b.clone())
+        .unwrap_or_else(|| "main".to_string());
+    let mut body = serde_json::json!({
+        "message": message,
+        "content": base64::engine::general_purpose::STANDARD.encode(content.as_bytes()),
+        "branch": branch,
+    });
+    if let Some((_, sha, _)) = existing {
+        body["sha"] = serde_json::Value::String(sha);
     }
-    Ok(())
-}
-
-/// 保证工作副本存在，并且 origin 指向当前填写的地址。
-fn ensure(dir: &Path, url: &str) -> Result<(), String> {
-    let url = url.trim();
-    if dir.join(".git").exists() {
-        let current = run(dir, &["remote", "get-url", "origin"]).unwrap_or_default();
-        if current != url {
-            run(dir, &["remote", "set-url", "origin", url])?;
-        }
-        return Ok(());
+    let url = format!("{}/repos/{owner}/{repo}/contents/{name}", provider.api_base());
+    let mut response = provider
+        .apply_auth(http.put(&url).json(&body), token)
+        .send()
+        .await
+        .map_err(|e| format!("上传设置失败：{e}"))?;
+    if matches!(response.status().as_u16(), 400 | 404 | 405 | 422) {
+        response = provider
+            .apply_auth(http.post(&url).json(&body), token)
+            .send()
+            .await
+            .map_err(|e| format!("上传设置失败：{e}"))?;
     }
-    clear(dir)?;
-    // 空仓库 clone 也会成功（只是没有提交），所以这里不需要额外兜底。
-    run(dir, &["clone", "--quiet", url, "."])
-        .map_err(|e| format!("无法克隆仓库，请确认地址与访问权限：{e}"))?;
-    Ok(())
+    check(response, "上传设置").await?;
+    Ok(branch)
 }
 
-fn status_of(dir: &Path) -> GitStatus {
-    let cloned = dir.join(".git").exists();
-    if !cloned {
-        return GitStatus { cloned: false, branch: None, commit: None, commit_at: None };
-    }
-    let branch = run(dir, &["rev-parse", "--abbrev-ref", "HEAD"]).ok().filter(|b| b != "HEAD");
-    let commit = run(dir, &["log", "-1", "--format=%h %s"]).ok().filter(|s| !s.is_empty());
-    let commit_at = run(dir, &["log", "-1", "--format=%cI"]).ok().filter(|s| !s.is_empty());
-    GitStatus { cloned, branch, commit, commit_at }
+/// 查询最近一次提交，用于界面显示「最近一次提交」。
+async fn latest_commit(
+    provider: Provider,
+    owner: &str,
+    repo: &str,
+    token: &str,
+) -> (Option<String>, Option<String>) {
+    let http = match client() {
+        Ok(v) => v,
+        Err(_) => return (None, None),
+    };
+    let url = format!("{}/repos/{owner}/{repo}/commits", provider.api_base());
+    let request = http.get(&url).query(&[("per_page", "1")]);
+    let Ok(response) = provider.apply_auth(request, token).send().await else {
+        return (None, None);
+    };
+    let Ok(value) = response.json::<serde_json::Value>().await else {
+        return (None, None);
+    };
+    let item = value.get(0);
+    let commit = item.and_then(|v| v["sha"].as_str()).map(|sha| sha.chars().take(7).collect::<String>());
+    let at = item
+        .and_then(|v| v["commit"]["committer"]["date"].as_str())
+        .map(str::to_string);
+    (commit, at)
 }
 
-fn branch_of(dir: &Path) -> String {
-    run(dir, &["rev-parse", "--abbrev-ref", "HEAD"])
-        .ok()
-        .filter(|b| !b.is_empty() && b != "HEAD")
-        .unwrap_or_else(|| "master".to_string())
-}
-
-/// 把本地提交变基到远端分支上；远端分支还不存在时（首次推送）直接跳过。
-fn rebase_onto_remote(dir: &Path) -> Result<(), String> {
-    let branch = branch_of(dir);
-    let _ = run(dir, &["fetch", "--quiet", "origin"]);
-    let remote_ref = format!("refs/remotes/origin/{branch}");
-    if run(dir, &["rev-parse", "--verify", "--quiet", &remote_ref]).is_err() {
-        return Ok(());
-    }
-    let upstream = format!("origin/{branch}");
-    if let Err(error) = run(dir, &["rebase", "--autostash", &upstream]) {
-        let _ = run(dir, &["rebase", "--abort"]);
-        return Err(format!("仓库有冲突，已放弃本次同步：{error}"));
-    }
-    Ok(())
-}
-
-/// 用户没配置 git 身份时给一个兜底，避免「Please tell me who you are」直接卡死同步。
-fn commit_all(dir: &Path, message: &str) -> Result<(), String> {
-    if run(dir, &["commit", "--quiet", "-m", message]).is_ok() {
-        return Ok(());
-    }
-    run(
-        dir,
-        &[
-            "-c",
-            "user.name=HGhub",
-            "-c",
-            "user.email=hghub@localhost",
-            "commit",
-            "--quiet",
-            "-m",
-            message,
-        ],
-    )
-    .map(|_| ())
-    .map_err(|e| format!("提交失败：{e}"))
-}
-
-fn write_files(dir: &Path, files: &[SyncFile]) -> Result<(), String> {
-    for file in files {
-        // 只允许写工作副本里的普通文件名，避免被拼出 `../` 写到别处。
-        if file.name.is_empty()
-            || file.name.contains('/')
-            || file.name.contains('\\')
-            || file.name.contains("..")
-        {
-            return Err(format!("非法的文件名：{}", file.name));
-        }
-        std::fs::write(dir.join(&file.name), file.content.as_bytes())
-            .map_err(|e| format!("写入 {} 失败：{e}", file.name))?;
-    }
-    Ok(())
-}
-
-/// 把设置文档写进工作副本并推送。
+/// 把设置文档推到仓库。
 #[tauri::command]
 pub async fn settings_git_push(
-    app: tauri::AppHandle,
     url: String,
+    token: String,
     files: Vec<SyncFile>,
     message: String,
 ) -> Result<GitStatus, String> {
-    let dir = workdir(&app)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        ensure(&dir, &url)?;
-        write_files(&dir, &files)?;
-        run(&dir, &["add", "-A"])?;
-        // 内容没变化时 commit 会失败，这属于正常情况，不算错误。
-        if run(&dir, &["diff", "--cached", "--quiet"]).is_err() {
-            commit_all(&dir, &message)?;
-        }
-        if has_commit(&dir) {
-            rebase_onto_remote(&dir)?;
-        }
-        run(&dir, &["push", "--quiet", "-u", "origin", "HEAD"])
-            .map_err(|e| format!("推送失败，请检查仓库权限与分支保护：{e}"))?;
-        Ok(status_of(&dir))
-    })
-    .await
-    .map_err(|_| "同步线程异常退出".to_string())?
+    let (provider, owner, repo) = parse_repo(&url)?;
+    if token.trim().is_empty() {
+        return Err("请先填写访问令牌（PAT）".into());
+    }
+    if files.is_empty() {
+        return Err("没有要上传的文件".into());
+    }
+    let branch = write_file(
+        provider,
+        &owner,
+        &repo,
+        &files[0].name,
+        &files[0].content,
+        &message,
+        token.trim(),
+    )
+    .await?;
+    // 插件源码是附加文件，失败不回滚主文档（设置本体已经上传成功）
+    if let Some(bundle) = files.iter().find(|f| f.name != files[0].name) {
+        let _ = write_file(
+            provider,
+            &owner,
+            &repo,
+            &bundle.name,
+            &bundle.content,
+            &message,
+            token.trim(),
+        )
+        .await;
+    }
+    let (commit, commit_at) = latest_commit(provider, &owner, &repo, token.trim()).await;
+    Ok(GitStatus { cloned: true, branch: Some(branch), commit, commit_at })
 }
 
-/// 拉取仓库并读出指定文件。
+/// 从仓库拉取指定文件。
 #[tauri::command]
 pub async fn settings_git_pull(
-    app: tauri::AppHandle,
     url: String,
+    token: String,
     file: String,
 ) -> Result<Option<String>, String> {
-    let dir = workdir(&app)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        ensure(&dir, &url)?;
-        // 恢复设置时以仓库为准：fetch 后直接对齐到远端分支，避免把本机改动合进来。
-        let branch = branch_of(&dir);
-        let _ = run(&dir, &["fetch", "--quiet", "origin"]);
-        let remote_ref = format!("refs/remotes/origin/{branch}");
-        if run(&dir, &["rev-parse", "--verify", "--quiet", &remote_ref]).is_ok() {
-            run(&dir, &["reset", "--hard", &format!("origin/{branch}")])
-                .map_err(|e| format!("拉取失败：{e}"))?;
-        }
-        let path = dir.join(&file);
-        if !path.exists() {
-            return Ok(None);
-        }
-        std::fs::read_to_string(path)
-            .map(Some)
-            .map_err(|e| format!("读取仓库文件失败：{e}"))
-    })
-    .await
-    .map_err(|_| "同步线程异常退出".to_string())?
+    let (provider, owner, repo) = parse_repo(&url)?;
+    if token.trim().is_empty() {
+        return Err("请先填写访问令牌（PAT）".into());
+    }
+    if file.is_empty() || file.contains('/') || file.contains('\\') || file.contains("..") {
+        return Err("文件名非法".into());
+    }
+    Ok(read_file(provider, &owner, &repo, &file, token.trim())
+        .await?
+        .map(|(content, _, _)| content))
 }
 
-/// 只读查询工作副本状态，用于界面显示「最近一次提交」。
+/// 只读查询仓库状态，用于界面显示。
 #[tauri::command]
-pub async fn settings_git_status(app: tauri::AppHandle, url: String) -> Result<GitStatus, String> {
-    let dir = workdir(&app)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        // 只读查询，不做克隆等有副作用的操作。
-        let _ = &url;
-        Ok(status_of(&dir))
+pub async fn settings_git_status(
+    url: String,
+    token: String,
+) -> Result<GitStatus, String> {
+    let (provider, owner, repo) = parse_repo(&url)?;
+    if token.trim().is_empty() {
+        return Ok(GitStatus { cloned: false, branch: None, commit: None, commit_at: None });
+    }
+    let found = read_file(provider, &owner, &repo, "hghub-settings.json", token.trim()).await?;
+    let (commit, commit_at) = if found.is_some() {
+        latest_commit(provider, &owner, &repo, token.trim()).await
+    } else {
+        (None, None)
+    };
+    Ok(GitStatus {
+        cloned: found.is_some(),
+        branch: found.map(|(_, _, b)| b),
+        commit,
+        commit_at,
     })
-    .await
-    .map_err(|_| "同步线程异常退出".to_string())?
 }

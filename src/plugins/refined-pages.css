@@ -598,7 +598,10 @@
 .hpp-plugins-page .refined-plugin-list .hpp-plugin.is-drop-after::after {bottom:-2px}
 .refined-mobile.hpp-plugins-page .plugin-reorder-handle {flex-basis:44px;width:44px;margin-right:0}
 
-.settings-select {background:var(--p-s3);color:var(--p-on);border-radius:var(--r-sm);padding:7px 10px;font-size:13px}
+.settings-select {background:var(--p-s3);color:var(--p-on);border-radius:var(--r-sm);padding:7px 10px;font-size:13px;max-width:46vw}
+/* 卡片比例这类选项文字较长，限制宽度并允许收缩，移动端优先保住左侧说明文字 */
+.settings-select.is-ratio {max-width:118px;width:auto;flex-shrink:1;font-size:12px;padding:6px 8px}
+@media(max-width:600px){.settings-select.is-ratio {max-width:96px;font-size:11.5px}}
 /* 设置同步的仓库地址输入框：与 settings-select 同一套表面色，避免用浏览器默认白底 */
 .settings-input {background:var(--p-s3);color:var(--p-on);border-radius:var(--r-sm);padding:7px 10px;font-size:12.5px;min-width:0;width:100%;border:1px solid transparent;outline:none}
 .settings-input::placeholder {color:var(--p-dim)}

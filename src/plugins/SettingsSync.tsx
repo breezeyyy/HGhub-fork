@@ -1,10 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
 import { Toggle } from "../components/ui";
 import { ICheck, IDownload, ILink, IRestore, IClose, IRefresh } from "../icons";
 import { useHost } from "./HostContext";
 import { pluginError } from "./client";
-import { APP_VERSION, isMobile } from "../environment";
+import { APP_VERSION } from "../environment";
 import {
   SYNC_FILE,
   SYNC_ITEMS,
@@ -17,6 +16,7 @@ import {
   loadRepo,
   pullFromRepo,
   pushToRepo,
+  repoStatus,
   readRepo,
   readScope,
   saveDocToFile,
@@ -90,19 +90,15 @@ export default function SettingsSync() {
     let live = true;
     // 输入过程中不要每个字符都去问一次仓库状态
     const timer = window.setTimeout(() => {
-      void invoke<GitStatus>("settings_git_status", { url })
-        .then((value) => {
-          if (live) setGit(value);
-        })
-        .catch(() => {
-          if (live) setGit(null);
-        });
+      void repoStatus(url, repo.token.trim()).then((value) => {
+        if (live) setGit(value);
+      });
     }, 600);
     return () => {
       live = false;
       window.clearTimeout(timer);
     };
-  }, [repo.url]);
+  }, [repo.url, repo.token]);
 
   const toggle = (key: SyncKey) =>
     setScope((old) => (old.includes(key) ? old.filter((k) => k !== key) : [...old, key]));
@@ -123,7 +119,7 @@ export default function SettingsSync() {
 
   const pushDoc = async () => {
     const doc = await collectSettings(scope, plugins.current, library.current);
-    const result = await pushToRepo(repo.url.trim(), doc, plugins.current);
+    const result = await pushToRepo(repo.url.trim(), repo.token.trim(), doc, plugins.current);
     setGit(result as GitStatus);
     updateRepo({ lastSyncAt: Date.now(), lastPushAt: doc.exportedAt });
     return `已上传 · ${stamp(Date.now())}`;
@@ -132,7 +128,7 @@ export default function SettingsSync() {
   const exportFile = () =>
     run("export", async () => {
       if (!scope.length) throw new Error("请先选择至少一项要导出的内容");
-      const doc = await collectSettings(scope, plugins.current, library.current);
+      const doc = await collectSettings(scope, plugins.current, library.current, true);
       const saved = await saveDocToFile(doc);
       return saved ? `已导出 ${scope.length} 项设置` : "";
     });
@@ -157,7 +153,7 @@ export default function SettingsSync() {
   const pull = () =>
     run("pull", async () => {
       if (!repo.url.trim()) throw new Error("请先填写仓库 URL");
-      const pulled = await pullFromRepo(repo.url.trim());
+      const pulled = await pullFromRepo(repo.url.trim(), repo.token.trim());
       if (!pulled) throw new Error(`仓库里还没有 ${SYNC_FILE}，先在这台设备上传一次`);
       if (!availableInDoc(pulled.doc).length) throw new Error("仓库里的设置文档没有可应用的内容");
       setPending({ ...pulled, source: "仓库" });
@@ -168,7 +164,7 @@ export default function SettingsSync() {
     run("sync", async () => {
       if (!repo.url.trim()) throw new Error("请先填写仓库 URL");
       if (!scope.length) throw new Error("请先选择至少一项要同步的内容");
-      const remote = await pullFromRepo(repo.url.trim()).catch(() => null);
+      const remote = await pullFromRepo(repo.url.trim(), repo.token.trim()).catch(() => null);
       // 远端比本机上次推上去的更新，说明另一台设备改过，先让用户确认再覆盖
       if (remote && remote.doc.exportedAt > (repo.lastPushAt || 0)) {
         setPending({ ...remote, source: "仓库" });
@@ -210,24 +206,42 @@ export default function SettingsSync() {
             <div className="flex-1 min-w-0">
               <div className="text-[12.5px] text-on">仓库 URL</div>
               <div className="text-[10.5px] text-mut">
-                只有你能读写的 Git 仓库，HTTPS 或 SSH 克隆地址都行。凭据由系统 Git 提供，HGhub 不保存任何凭据。
+                支持 GitCode / GitHub / Gitee 的私有仓库。走 HTTPS API，手机和电脑通用，不依赖系统 Git。
               </div>
             </div>
           </div>
           <input
             className="settings-input mt-2"
             aria-label="仓库 URL"
-            placeholder="git@gitee.com:you/HGhub-settings.git"
+            placeholder="https://gitcode.com/you/HGhub-settings.git"
             value={repo.url}
             onChange={(e) => updateRepo({ url: e.target.value })}
             spellCheck={false}
           />
+          <div className="mt-2 flex-1 min-w-0">
+            <div className="text-[12.5px] text-on">访问令牌（PAT）</div>
+            <div className="text-[10.5px] text-mut">
+              在仓库平台的「个人访问令牌」页生成，勾选 repo 读写权限；只存本机，不会上传到仓库。
+            </div>
+          </div>
+          <input
+            className="settings-input mt-2"
+            type="password"
+            aria-label="访问令牌"
+            placeholder="粘贴个人访问令牌"
+            value={repo.token}
+            onChange={(e) => updateRepo({ token: e.target.value })}
+            spellCheck={false}
+            autoComplete="off"
+          />
           <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[10.5px] text-mut">
             <IRefresh size={12} />
             <span>
-              {git?.cloned
-                ? `本地副本已就绪${git.branch ? ` · ${git.branch}` : ""}${git.commit ? ` · ${git.commit}` : ""}`
-                : "尚未克隆，首次同步会自动克隆"}
+              {!repo.token.trim()
+                ? "填写令牌后自动检测仓库"
+                : git?.cloned
+                  ? `仓库可读写${git.branch ? ` · ${git.branch}` : ""}${git.commit ? ` · ${git.commit}` : ""}`
+                  : "仓库里还没有设置文件，上传一次即可"}
             </span>
             <span className="opacity-60">·</span>
             <span>最近上传：{stamp(repo.lastSyncAt)}</span>
@@ -351,7 +365,6 @@ export default function SettingsSync() {
       </section>
       <p className="text-[10px] text-dim px-1 mt-1.5">
         当前版本 {APP_VERSION} · 文档格式 hghub-settings-v1 · 仓库文件 {SYNC_FILE}
-        {isMobile ? " · 移动端需要系统提供 git 命令" : ""}
       </p>
     </div>
   );

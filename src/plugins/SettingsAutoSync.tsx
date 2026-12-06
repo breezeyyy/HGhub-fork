@@ -39,8 +39,8 @@ export default function SettingsAutoSync() {
         try {
           // 走带副本兜底的读取：leveldb 尾部损坏时 localStorage 里可能没有地址
           const repo = await loadRepo();
-          if (!repo.auto || !repo.url.trim() || !live) return;
-          const pulled = await pullFromRepo(repo.url.trim());
+          if (!repo.auto || !repo.url.trim() || !repo.token.trim() || !live) return;
+          const pulled = await pullFromRepo(repo.url.trim(), repo.token.trim());
           if (!pulled || !live) return;
           // 远端就是本机上次推上去的内容时什么都不做
           if (!pulled.doc.exportedAt || pulled.doc.exportedAt <= (repo.lastPushAt || 0)) return;
@@ -63,7 +63,6 @@ export default function SettingsAutoSync() {
   // 设置改动 30 秒后推送
   const signature = JSON.stringify([
     app.theme,
-    app.cardSize,
     app.startPage,
     app.muteOnStartup,
     app.volume,
@@ -82,7 +81,7 @@ export default function SettingsAutoSync() {
       return;
     }
     const repo = readRepo();
-    if (!repo.auto || !repo.url.trim()) return;
+    if (!repo.auto || !repo.url.trim() || !repo.token.trim()) return;
     const timer = window.setTimeout(() => {
       if (pushing.current) return;
       pushing.current = true;
@@ -91,7 +90,7 @@ export default function SettingsAutoSync() {
           const scope = readScope();
           if (!scope.length) return;
           const doc = await collectSettings(scope, plugins.current, library.current);
-          await pushToRepo(repo.url.trim(), doc, plugins.current);
+          await pushToRepo(repo.url.trim(), repo.token.trim(), doc, plugins.current);
           await saveRepo({ ...repo, lastSyncAt: Date.now(), lastPushAt: doc.exportedAt });
         } catch {
           /* 静默失败，手动同步时会给出原因 */

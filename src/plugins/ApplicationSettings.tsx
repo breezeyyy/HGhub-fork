@@ -43,7 +43,7 @@ export default function ApplicationSettings({ onBack }: { onBack: () => void }) 
       <Section title="外观"><Setting icon={app.theme==="dark"?<IMoon size={16}/>:<ISun size={16}/>} title="深色外观" description="切换应用的深色与浅色外观"><Toggle label="深色外观" on={app.theme==="dark"} onChange={on=>app.setTheme(on?"dark":"light")}/></Setting>
         <Setting icon={<IGrid size={16}/>} title="卡片大小" description={`${CARD_SIZE_LABEL[app.cardSize]} · 每行张数按窗口宽度自动排列`}><select className="settings-select" aria-label="卡片大小" value={app.cardSize} onChange={e=>app.setCardSize(Number(e.target.value))}>{CARD_SIZES.map(n=><option value={n} key={n}>{CARD_SIZE_LABEL[n]}</option>)}</select></Setting>
         <Setting icon={<IGrid size={16}/>} title="卡片比例" description="默认横版 16:9；竖版会完整显示海报不裁切，专门做竖版封面的源可以在插件设置里单独改">
-          <select className="settings-select" aria-label="卡片比例" value={host.prefs.cardRatio} onChange={e=>host.setPrefs({cardRatio:e.target.value as CardRatio})}>
+          <select className="settings-select is-ratio" aria-label="卡片比例" value={host.prefs.cardRatio} onChange={e=>host.setPrefs({cardRatio:e.target.value as CardRatio})}>
             {CARD_RATIOS.map(r=><option key={r} value={r}>{CARD_RATIO_LABEL[r]}</option>)}
           </select>
         </Setting>

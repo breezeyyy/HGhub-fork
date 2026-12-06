@@ -17,6 +17,8 @@ function useApplication() {
   const [tab, setTabRaw] = useState<Tab>(startPage), [stack, setStack] = useState<Page[]>([]);
   /** 分类页当前分组与片源，放在全局 store 里，方便桌面侧栏树和内容区共用。 */
   const [categoryGroup, setCategoryGroup] = useState<string | null>(null), [categorySource, setCategorySource] = useState("");
+  /** 检索页当前结果来源（"all" 或插件 ID），放在全局 store 里，桌面左侧树和内容区共用。 */
+  const [searchSource, setSearchSource] = useState("all");
   /** 前进栈：pop 时把出栈页面存起来，鼠标前进键 / Alt+→ 可以再走回去。 */
   const forwardStack = useRef<Page[]>([]), stackRef = useRef<Page[]>(stack);
   stackRef.current = stack;
@@ -59,7 +61,7 @@ function useApplication() {
     setStack(old => [...old, next]);
   }, []);
   const canForward = useCallback(() => forwardStack.current.length > 0, []);
-  return { watching, setWatching, platform, theme, setTheme, startPage, setStartPage, cardSize, setCardSize, tab, setTab, stack, push, replace, pop, forward, canForward, categoryGroup, setCategoryGroup, categorySource, setCategorySource, muteOnStartup, setMuteOnStartup, volume, setVolume, muted, setMuted, theater, setTheater, fs, setFs, clean, setClean, strictSecurity, strictSecurityReady, securityPending, setStrictSecurity, error };
+  return { watching, setWatching, platform, theme, setTheme, startPage, setStartPage, cardSize, setCardSize, tab, setTab, stack, push, replace, pop, forward, canForward, categoryGroup, setCategoryGroup, categorySource, setCategorySource, searchSource, setSearchSource, muteOnStartup, setMuteOnStartup, volume, setVolume, muted, setMuted, theater, setTheater, fs, setFs, clean, setClean, strictSecurity, strictSecurityReady, securityPending, setStrictSecurity, error };
 }
 const Context = createContext<ReturnType<typeof useApplication>>(null!);
 export const useStore = () => useContext(Context);

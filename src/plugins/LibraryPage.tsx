@@ -3,7 +3,8 @@ import { BrowseFrame, EmptySources, Notice, type OpenMedia } from "./BrowsePages
 import { useHost, libraryKey, type LibraryEntry } from "./HostContext";
 import { onPluginAuthFailure, onPluginAuthSuccess, pluginCommand, pluginError, type InstalledPlugin } from "./client";
 import { usePluginRequests } from "./usePluginRequests";
-import { useAssetUrls } from "./MediaCards";
+import { mayPreview, useAssetUrls } from "./MediaCards";
+import CardPreview from "./CardPreview";
 import type { UserProfile } from "./protocol";
 import CloudLibrary from "./CloudLibrary";
 import { isMobile } from "../environment";
@@ -67,21 +68,52 @@ export default function LibraryPage({ open, manage, settings }: { open: OpenMedi
 function LibraryCard({entry,open,history,fail,compact=false,selection}:{compact?:boolean;entry:LibraryEntry;open:OpenMedia;history:boolean;fail:(error:string)=>void;selection?:{checked:boolean;disabled:boolean;change:(checked:boolean)=>void}}) {
   const host=useHost(),plugin=host.sources.find(p=>p.meta.id===entry.pluginId),installed=host.plugins.find(p=>p.meta.id===entry.pluginId);
   const urls=useAssetUrls(entry.pluginId,plugin&&entry.item.cover?[entry.item.cover]:[]),progress=entry.lastProgress;
-  return <article className={"hpp-local-entry"+(compact?" library-tracking-card":"")}>{selection&&<label className="history-selection"><input type="checkbox" aria-label={"选择历史 · "+entry.item.title} checked={selection.checked} disabled={selection.disabled} onChange={e=>selection.change(e.target.checked)}/>选择</label>}<button className="hpp-library-cover" aria-label={history ? "继续观看" : "查看作品"} disabled={!plugin?.methods.includes("media.getDetail")} onClick={()=>open(entry.pluginId,entry.mediaId)}><div className="hpp-poster">{urls[0]?<img src={urls[0]} alt="" loading="lazy"/>:<span>{entry.item.title.slice(0,2)}</span>}{!compact&&<small>{!plugin?"来源不可用":entry.latestLabel|| (history?"继续观看":entry.tracking?"追更中":"已收藏")}</small>}{progress?.durationSec&&<progress max={progress.durationSec} value={progress.positionSec}/>}</div><h3>{entry.item.title}</h3></button><p className="hpp-muted">{installed?.meta.name||"来源已移除"}{history&&progress?` · 看到 ${Math.floor(progress.positionSec/60)}:${String(Math.floor(progress.positionSec%60)).padStart(2,"0")}`:""}</p>{compact&&<button className="primary library-continue" disabled={!plugin?.methods.includes("media.getDetail")} onClick={()=>open(entry.pluginId,entry.mediaId)}>{progress?"继续观看":"查看作品"}</button>}<details><summary aria-label={"管理作品 · "+entry.item.title}>•••</summary>{entry.favorite&&<button onClick={()=>void host.put(entry.pluginId,entry.item,{favorite:false}).catch(e=>fail(pluginError(e)))}>取消本地收藏</button>}<AssociatedSources entry={entry} open={open}/></details></article>;
-}
-function AssociatedSources({ entry, open }: { entry: LibraryEntry; open: OpenMedia }) {
-  const host = useHost(), request = usePluginRequests(), [expanded, setExpanded] = useState(false);
-  const [sources, setSources] = useState<LibraryEntry[]>([]), [error, setError] = useState("");
-  useEffect(() => {
-    if (!expanded) return;
-    let live = true;
-    void request<LibraryEntry[]>("library.sources.get", { pluginId: entry.pluginId, mediaId: entry.mediaId }).then(result => { if (live) setSources(result); }).catch(e => { if (live) setError(pluginError(e)); });
-    return () => { live = false; request.cancelAll(); };
-  }, [expanded, entry.pluginId, entry.mediaId, request]);
-  return <div><button aria-expanded={expanded} onClick={() => setExpanded(v => !v)}>关联来源</button>{expanded && <><Notice error={error}/>{sources.filter(e => host.prefs.mature || !host.plugins.find(p => p.meta.id === e.pluginId)?.meta.mature).map(source => {
-    const plugin = host.sources.find(p => p.meta.id === source.pluginId);
-    return <p key={libraryKey(source.pluginId, source.mediaId)}><button disabled={!plugin?.methods.includes("media.getDetail")} onClick={() => open(source.pluginId, source.mediaId)}>{source.item.title} · {plugin?.meta.name || source.pluginId}{plugin ? "" : " · 来源不可用"}</button></p>;
-  })}{!sources.length && !error && <p className="hpp-muted">尚未关联其他来源</p>}</>}</div>;
+  /* 和首页/分类页一样：点一次在封面上静音预览，再点一次才进播放页。
+     追更那种紧凑卡片不放预览，它们只是「有更新」的提示条。 */
+  const [previewing,setPreviewing]=useState(false),[menu,setMenu]=useState<{x:number;y:number}|null>(null);
+  const press=useRef<{timer:number|null;x:number;y:number;fired:boolean}>({timer:null,x:0,y:0,fired:false});
+  const canPreview=!compact&&mayPreview(entry.item);
+  const unfavorite=()=>{ if(entry.favorite)void host.put(entry.pluginId,entry.item,{favorite:false}).catch(e=>fail(pluginError(e))); };
+  const clearPress=()=>{ if(press.current.timer!==null){window.clearTimeout(press.current.timer);press.current.timer=null;} };
+  useEffect(()=>()=>clearPress(),[]);
+  useEffect(()=>{ if(!menu)return; const close=()=>setMenu(null); window.addEventListener("click",close); window.addEventListener("resize",close); return()=>{window.removeEventListener("click",close);window.removeEventListener("resize",close);}; },[menu]);
+  /* 手机端长按取消收藏：卡片本身要能滑动列表，所以按下后位移超过 8px 就当作滚动，不触发 */
+  const pressStart=(e:React.PointerEvent)=>{
+    if(!isMobile||!entry.favorite)return;
+    clearPress();
+    press.current={timer:null,x:e.clientX,y:e.clientY,fired:false};
+    press.current.timer=window.setTimeout(()=>{
+      press.current.timer=null;press.current.fired=true;
+      if(window.confirm(`取消收藏「${entry.item.title}」？`))unfavorite();
+    },550);
+  };
+  const pressMove=(e:React.PointerEvent)=>{
+    if(press.current.timer===null)return;
+    if(Math.hypot(e.clientX-press.current.x,e.clientY-press.current.y)>8)clearPress();
+  };
+  const activate=()=>{
+    if(press.current.fired){press.current.fired=false;return;}
+    if(previewing){setPreviewing(false);open(entry.pluginId,entry.mediaId);return;}
+    if(canPreview){setPreviewing(true);return;}
+    open(entry.pluginId,entry.mediaId);
+  };
+  const badge=!plugin?"来源不可用":entry.latestLabel||(history?"继续观看":entry.tracking?"追更中":"已收藏");
+  return <article className={"hpp-local-entry"+(compact?" library-tracking-card":"")}
+    onPointerDown={pressStart} onPointerMove={pressMove} onPointerUp={clearPress} onPointerCancel={clearPress} onPointerLeave={clearPress}
+    onContextMenu={e=>{ if(!entry.favorite)return; e.preventDefault(); setMenu({x:e.clientX,y:e.clientY}); }}>
+    {selection&&<label className="history-selection"><input type="checkbox" aria-label={"选择历史 · "+entry.item.title} checked={selection.checked} disabled={selection.disabled} onChange={e=>selection.change(e.target.checked)}/>选择</label>}
+    <button className="hpp-library-cover" aria-label={canPreview?(previewing?"预览中，再次点击播放":"点击预览片段"):(history?"继续观看":"查看作品")} disabled={!plugin?.methods.includes("media.getDetail")} onClick={activate}>
+      <div className="hpp-poster">{urls[0]?<img src={urls[0]} alt="" loading="lazy"/>:<span>{entry.item.title.slice(0,2)}</span>}{!compact&&<small>{badge}</small>}{progress?.durationSec&&<progress max={progress.durationSec} value={progress.positionSec}/>}
+        {previewing&&<CardPreview pluginId={entry.pluginId} mediaId={entry.mediaId} onNotSingle={()=>{setPreviewing(false);open(entry.pluginId,entry.mediaId);}} onFail={()=>setPreviewing(false)}/>}
+      </div>
+      <h3>{entry.item.title}</h3>
+    </button>
+    <p className="hpp-muted">{installed?.meta.name||"来源已移除"}{history&&progress?` · 看到 ${Math.floor(progress.positionSec/60)}:${String(Math.floor(progress.positionSec%60)).padStart(2,"0")}`:""}</p>
+    {compact&&<button className="primary library-continue" disabled={!plugin?.methods.includes("media.getDetail")} onClick={()=>open(entry.pluginId,entry.mediaId)}>{progress?"继续观看":"查看作品"}</button>}
+    {menu&&<div className="library-card-menu" style={{left:menu.x,top:menu.y}} onClick={e=>e.stopPropagation()}>
+      <button onClick={()=>{setMenu(null);unfavorite();}}>取消收藏</button>
+    </div>}
+  </article>;
 }
 function Account({ plugin: p, open, manage }: { plugin: InstalledPlugin; open: OpenMedia; manage: () => void }) {
   const request = usePluginRequests(), epoch = useRef(0);

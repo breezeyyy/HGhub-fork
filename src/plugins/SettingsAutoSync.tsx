@@ -15,6 +15,8 @@ import {
 
 /** 本会话是否已经因为自动同步重载过，避免两台设备互相拉取造成重载循环。 */
 const RELOAD_GUARD = "hghub.sync.autoApplied";
+/** 自动同步重载前记住当前页签，重载后回到原处，不要把人弹回启动页。 */
+const RESUME_TAB = "hghub.sync.resumeTab";
 
 /**
  * 自动同步：挂在应用根部，不依赖设置页是否打开。
@@ -46,8 +48,15 @@ export default function SettingsAutoSync() {
           if (!pulled.doc.exportedAt || pulled.doc.exportedAt <= (repo.lastPushAt || 0)) return;
           const chosen = availableInDoc(pulled.doc);
           if (!chosen.length) return;
-          await applySettings(pulled.doc, chosen, plugins.current, library.current, pulled.codes);
+          const result = await applySettings(pulled.doc, chosen, plugins.current, library.current, pulled.codes);
+          /* 关键：应用完必须把「远端这份文档就是本机现在的状态」记下来。
+             以前只记了 RELOAD_GUARD，lastPushAt 一直是 0，于是每次启动都会
+             重新判定「远端更新」→ 应用 → 重载，启动四五秒后整页刷新一次，
+             用户点去别的页也会被弹回启动页。 */
+          await saveRepo({ ...repo, lastPushAt: pulled.doc.exportedAt, lastSyncAt: Date.now() });
+          if (!result.applied.length) return;
           sessionStorage.setItem(RELOAD_GUARD, "1");
+          sessionStorage.setItem(RESUME_TAB, app.tab);
           window.location.reload();
         } catch {
           /* 自动同步失败保持静默，用户可以在设置页手动同步看具体报错 */

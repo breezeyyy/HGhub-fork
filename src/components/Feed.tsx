@@ -881,8 +881,9 @@ export default function Feed({media, position, active=true, preparing=false, err
         })}
       </div>
 
-      {/* 控制条自动隐藏后，底部留一条极细的进度线，不挡画面但能看进度 */}
-      {!preview && isDesktop && idle && !paused && !panel && !controlsLocked && !clean && <div className="hg-idle-progress" aria-hidden="true"><span style={{ width: `${Math.max(0, Math.min(1, barProgress)) * 100}%` }}/></div>}
+      {/* 控制条自动隐藏后，底部留一条极细的进度线，不挡画面但能看进度。
+          手机端全屏（沉浸态）同样需要：控制条一收就完全看不到进度了。 */}
+      {!preview && (isDesktop || fs) && idle && !paused && !panel && !controlsLocked && !clean && <div className="hg-idle-progress" aria-hidden="true"><span style={{ width: `${Math.max(0, Math.min(1, barProgress)) * 100}%` }}/></div>}
 
       {/* 桌面控制条 */}
       {!preview && (isDesktop || (!fs && !clean)) && (

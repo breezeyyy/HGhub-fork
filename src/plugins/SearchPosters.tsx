@@ -1,4 +1,4 @@
-import { memo, useEffect, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { IHeartF, IPlayF } from "../icons";
 import { mayPreview, useAssetUrls } from "./MediaCards";
 import CardPreview from "./CardPreview";
@@ -50,7 +50,7 @@ const SourcePosters = memo(function SourcePosters({ pluginId, posters, name, ope
   })}</>;
 });
 
-export default function SearchPosters({ groups, names, open, viewMode = "grid" }: { viewMode?: "grid" | "detail" | "mobile"; groups: SearchHit[][]; names: Record<string, string>; open: (group: SearchHit[], play?: boolean) => void }) {
+export default function SearchPosters({ groups, names, open, viewMode = "grid", resetKey = 0 }: { viewMode?: "grid" | "detail" | "mobile"; groups: SearchHit[][]; names: Record<string, string>; open: (group: SearchHit[], play?: boolean) => void; resetKey?: number }) {
   // 搜索结果卡片也支持「点一次静音预览、再点一次播放」，多张可同时预览。
   // 判定复用分类页的 mayPreview：源里 episodeCount 大多为空，只有明确多集的才跳过预览。
   const [previewing, setPreviewing] = useState<string[]>([]);
@@ -73,11 +73,17 @@ export default function SearchPosters({ groups, names, open, viewMode = "grid" }
     const hit = group.find(h => h.item.cover) || group[0];
     batches.set(hit.pluginId, [...batches.get(hit.pluginId) || [], { hit, group, index }]);
   });
+  /* 各来源的结果是陆续回来的。如果按「当前已有的批次」直接渲染，晚到的源会插到
+     中间，整页卡片跟着重排，看起来一直在刷新。这里记住每个源第一次出现的顺序，
+     新来源一律追加到末尾，页面只会往下长。 */
+  const orderRef = useRef<string[]>([]), keyRef = useRef(resetKey);
+  if (keyRef.current !== resetKey) { keyRef.current = resetKey; orderRef.current = []; }
+  for (const id of batches.keys()) if (!orderRef.current.includes(id)) orderRef.current.push(id);
+  const ordered = [...batches].sort((a, b) => orderRef.current.indexOf(a[0]) - orderRef.current.indexOf(b[0]));
   // 每个源单独一层网格，列宽按「这个源自己的封面比例」算。以前整页统一用全局比例
   // （默认 16:9 → 356px），2:3 的源也被铺成 356px，竖版卡片就比分类页大一圈。
-  // 分组不会打乱顺序：groups 本来就是按源依次合并出来的。
   // data-ratio 让移动端能按比例切列数：竖版每行 2 个，横版每行 1 个。
-  return <div className={`refined-results-stack refined-results-${viewMode}`}>{[...batches].map(([pluginId, posters]) => {
+  return <div className={`refined-results-stack refined-results-${viewMode}`}>{ordered.map(([pluginId, posters]) => {
     const ratio = cardRatioFor(host.prefs, pluginId);
     const min = cardMinFor(app.cardSize, ratio);
     return <div key={pluginId} className="legacy-search-grid" data-ratio={ratio} style={{ "--hg-card-min": `${min}px` } as React.CSSProperties}>

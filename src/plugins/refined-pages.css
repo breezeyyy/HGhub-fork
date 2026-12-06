@@ -776,49 +776,49 @@
   -webkit-line-clamp:2;line-clamp:2;-webkit-box-orient:vertical;
 }
 
-/* ── 手机端播放历史：横版大卡片，一行一个 ────────────────────────────
+/* ── 手机端片库（收藏 / 观看历史共用同一套布局）──────────────────────
    以前是 48px 小图 + 右侧文字的行式列表，封面基本看不清。改成整行 16:9 封面，
-   标题放到封面下方并且不截断（片名长也全部显示）。 */
-.refined-mobile .library-history {
+   标题放到封面下方并且不截断（片名长也全部显示）。收藏页用同一套，两个页面看起来一致。 */
+.refined-mobile .hpp-local-library {
   display:flex;flex-direction:column;gap:16px;
   padding:0;background:transparent;border-radius:0;
 }
-.refined-mobile .library-history .hpp-local-entry {
+.refined-mobile .hpp-local-library .hpp-local-entry {
   position:relative;padding:0;min-height:0;border-radius:var(--r-md);
   background:transparent;
 }
-.refined-mobile .library-history .hpp-local-entry+.hpp-local-entry {border-top:0}
-.refined-mobile .library-history .hpp-library-cover {
+.refined-mobile .hpp-local-library .hpp-local-entry+.hpp-local-entry {border-top:0}
+.refined-mobile .hpp-local-library .hpp-library-cover {
   display:block;width:100%;text-align:left;padding:0;background:transparent;
 }
-.refined-mobile .library-history .hpp-poster {
+.refined-mobile .hpp-local-library .hpp-poster {
   position:relative;left:auto;top:auto;width:100%;
   aspect-ratio:16 / 9;border-radius:var(--r-md);overflow:hidden;
 }
-.refined-mobile .library-history .hpp-poster small {
+.refined-mobile .hpp-local-library .hpp-poster small {
   display:block;left:8px;right:auto;top:8px;
   background:#00000073;backdrop-filter:blur(4px);
 }
-.refined-mobile .library-history .hpp-poster progress {
+.refined-mobile .hpp-local-library .hpp-poster progress {
   position:absolute;left:0;right:0;bottom:0;width:100%;height:3px;
   appearance:none;-webkit-appearance:none;border:0;background:#0006;
 }
-.refined-mobile .library-history .hpp-poster progress::-webkit-progress-bar {background:#ffffff2e}
-.refined-mobile .library-history .hpp-poster progress::-webkit-progress-value {background:var(--p-primary)}
+.refined-mobile .hpp-local-library .hpp-poster progress::-webkit-progress-bar {background:#ffffff2e}
+.refined-mobile .hpp-local-library .hpp-poster progress::-webkit-progress-value {background:var(--p-primary)}
 /* 标题：不截断、自动换行 */
-.refined-mobile .library-history .hpp-local-entry h3 {
+.refined-mobile .hpp-local-library .hpp-local-entry h3 {
   display:block;height:auto;overflow:visible;white-space:normal;
   -webkit-line-clamp:unset;line-clamp:unset;
   font-size:13.5px;line-height:1.4;margin-top:8px;padding-right:0;
   word-break:break-word;
 }
-.refined-mobile .library-history .hpp-local-entry p {
+.refined-mobile .hpp-local-library .hpp-local-entry p {
   font-size:11px;color:var(--p-mut);margin-top:3px;padding-right:0;
   white-space:normal;
 }
 /* 「•••」浮在封面右上角，不再压在标题行上 */
-.refined-mobile .library-history .hpp-local-entry details {position:absolute;right:8px;top:8px;z-index:3}
-.refined-mobile .library-history .hpp-local-entry summary {
+.refined-mobile .hpp-local-library .hpp-local-entry details {position:absolute;right:8px;top:8px;z-index:3}
+.refined-mobile .hpp-local-library .hpp-local-entry summary {
   position:static;top:auto;right:auto;
   width:28px;height:28px;min-height:0;padding:0;
   display:grid;place-items:center;
@@ -826,23 +826,56 @@
   font-size:11px;letter-spacing:0;
   backdrop-filter:blur(4px);
 }
-.refined-mobile .library-history .hpp-local-entry details[open] {
+.refined-mobile .hpp-local-library .hpp-local-entry details[open] {
   position:absolute;right:8px;top:8px;left:auto;
   min-width:172px;max-width:calc(100% - 16px);
   padding:10px;border-radius:10px;
   background:var(--p-s1);box-shadow:0 8px 24px #0005;
 }
-.refined-mobile .library-history .hpp-local-entry details[open] summary {
+.refined-mobile .hpp-local-library .hpp-local-entry details[open] summary {
   position:absolute;right:6px;top:6px;width:24px;height:24px;background:var(--p-s3);color:var(--p-on);
 }
 /* 多选时的「选择」勾选框浮在封面左上角 */
-.refined-mobile .library-history .hpp-local-entry .history-selection {
+.refined-mobile .hpp-local-library .hpp-local-entry .history-selection {
   position:absolute;left:8px;top:8px;z-index:3;
   display:flex;align-items:center;gap:4px;
   padding:3px 8px;border-radius:999px;
   background:#00000073;color:#fff;font-size:11px;
   backdrop-filter:blur(4px);
 }
-.refined-mobile .library-history .hpp-local-entry .history-selection input {
+.refined-mobile .hpp-local-library .hpp-local-entry .history-selection input {
   width:15px;height:15px;margin:0;
 }
+
+/* 「已选 N 个来源」：放在分组这一行末尾靠右，点开才展开片源勾选，省下的高度留给卡片 */
+.refined-page .refined-scope-trigger {
+  flex:0 0 auto;margin-left:auto;
+  display:inline-flex;align-items:center;gap:4px;
+  padding:6px 10px;border-radius:999px;
+  background:var(--p-s2);color:var(--p-mut);
+  font-size:12px;white-space:nowrap;
+}
+.refined-page .refined-scope-trigger:hover {background:var(--p-s3);color:var(--p-on)}
+.refined-page .refined-scope-trigger svg {transition:transform .16s}
+.refined-page .refined-scope-trigger svg.is-open {transform:rotate(90deg)}
+.refined-scope-options {display:flex;flex-wrap:wrap;gap:6px 10px;width:100%;margin-top:8px}
+/* 检索页左侧的「结果来源」树：复用分类树的样式，只补一下计数和省略 */
+.search-source-tree .category-tree-source small {margin-left:auto;font-size:10.5px;color:var(--p-dim);flex:0 0 auto}
+.search-source-tree .category-tree-name {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* 桌面端右键菜单：取消收藏 */
+.library-card-menu {
+  position:fixed;z-index:80;
+  min-width:132px;padding:4px;
+  background:var(--p-s1);border:1px solid var(--surface-border, #8883);
+  border-radius:10px;box-shadow:0 10px 28px #0006;
+}
+.library-card-menu button {
+  display:block;width:100%;text-align:left;
+  padding:8px 10px;border-radius:6px;background:transparent;
+  color:var(--p-on);font-size:12.5px;
+}
+.library-card-menu button:hover {background:var(--p-s3)}
+/* 热门搜索：每个来源一块，并排铺开，一次能看到好几个来源的热词 */
+.refined-trending-grid {display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px;margin-top:20px}
+.refined-mobile .refined-trending-grid {grid-template-columns:minmax(0,1fr);gap:10px;margin-top:12px}

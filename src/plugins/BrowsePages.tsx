@@ -14,6 +14,7 @@ import { SourceGroupFilter } from "./SourceGroups";
 import { useStore } from "../store";
 import { ALL_CHIP, UNGROUPED, groupOf, orderedChipIds, orderedSources } from "./groups";
 import { useCardColumns } from "./useCardColumns";
+import { publishSearchSources, useSearchSources } from "./searchSources";
 
 // Cache fulfilled metadata only. A view owns its in-flight request and may cancel it.
 const categoryTrees = new Map<string, { revision: string; tree: Category[] }>();
@@ -24,7 +25,7 @@ export function BrowseFrame({title,children,tools}:{title:string;children:React.
 }
 export function Notice({error}:{error:string}){return error?<p role="alert" className="hpp-error">{error}</p>:null;}
 export function EmptySources({manage}:{manage:()=>void}) {return <div className="hpp-empty"><h2>从一个插件开始</h2><p>导入你选择的数据源，发现影视、短剧与更多内容。</p><button className="primary" onClick={manage}>管理插件</button></div>;}
-function Scope({kind,plugins}:{kind:"home"|"search";plugins:InstalledPlugin[]}) {
+function Scope({kind,plugins,open=false,toggle}:{kind:"home"|"search";plugins:InstalledPlugin[];open?:boolean;toggle?:()=>void}) {
   const {prefs,setPrefs}=useHost(),mode=kind==="home"?prefs.homeMode:prefs.searchMode,ids=kind==="home"?prefs.homeIds:prefs.searchIds;
   const update=(mode:string,ids:string[])=>setPrefs(kind==="home"?{homeMode:mode as typeof prefs.homeMode,homeIds:ids}:{searchMode:mode as typeof prefs.searchMode,searchIds:ids});
   const groups=prefs.groups;
@@ -41,9 +42,12 @@ function Scope({kind,plugins}:{kind:"home"|"search";plugins:InstalledPlugin[]}) 
       {!!groups.length&&<div className="hpp-scope-groups" aria-label="按分组选择来源">{groupChips.map(chip=><button key={chip.id} disabled={!chip.values.length}
         aria-pressed={!!chip.values.length&&chip.values.length===ids.length&&chip.values.every(id=>ids.includes(id))}
         onClick={()=>update(chip.values.length===1?"single":"multiple",chip.values)}>{chip.label}<small>{chip.values.length}</small></button>)}</div>}
+      {toggle&&<button type="button" className="refined-scope-trigger" aria-expanded={open} onClick={toggle}>已选 {ids.length} 个来源<IChevR size={14} className={open?"is-open":""}/></button>}
     </div>
-    <label className="refined-scope-select">{kind==="home"?"首页来源":"搜索范围"}<select aria-label={kind==="home"?"首页来源":"搜索范围"} value={mode} onChange={e=>update(e.target.value,ids.length?ids:plugins.slice(0,1).map(p=>p.meta.id))}><option value="all">综合</option><option value="single">单个插件</option><option value="multiple">多个插件</option></select></label>
-    {mode!=="all"&&plugins.map(p=>{const checked=ids.includes(p.meta.id);return <label key={p.meta.id} className={checked?"hpp-scope-option is-checked":"hpp-scope-option"}><input type={mode==="single"?"radio":"checkbox"} name={`${kind}-scope`} checked={checked} onChange={e=>update(mode,mode==="single"?[p.meta.id]:e.target.checked?[...ids,p.meta.id]:ids.filter(id=>id!==p.meta.id))}/>{p.meta.name}</label>;})}
+    {open&&<>
+      <label className="refined-scope-select">{kind==="home"?"首页来源":"搜索范围"}<select aria-label={kind==="home"?"首页来源":"搜索范围"} value={mode} onChange={e=>update(e.target.value,ids.length?ids:plugins.slice(0,1).map(p=>p.meta.id))}><option value="all">综合</option><option value="single">单个插件</option><option value="multiple">多个插件</option></select></label>
+      {mode!=="all"&&<div className="refined-scope-options">{plugins.map(p=>{const checked=ids.includes(p.meta.id);return <label key={p.meta.id} className={checked?"hpp-scope-option is-checked":"hpp-scope-option"}><input type={mode==="single"?"radio":"checkbox"} name={`${kind}-scope`} checked={checked} onChange={e=>update(mode,mode==="single"?[p.meta.id]:e.target.checked?[...ids,p.meta.id]:ids.filter(id=>id!==p.meta.id))}/>{p.meta.name}</label>;})}</div>}
+    </>}
   </div>;
 }
 export function PluginRecommendations({plugin,open,openSection,onBack}:{plugin:InstalledPlugin;open:OpenMedia;openSection:OpenSection;onBack:()=>void}) {
@@ -223,14 +227,45 @@ function CategorySource({plugin:p,open,initialCategory,title,hideTree}:{plugin:I
     {!switching&&<PageLoadMore next={list.page?.next} busy={list.busy} error={list.error} more={list.more}/>}
   </div>;
 }
+/**
+ * 桌面端检索页左侧树：把「全部 / 各来源」放在原来分类树的位置。
+ * 数据由 `PluginSearch` 通过 `searchSources` 这个外部 store 发布过来。
+ */
+export function SearchSourceTree() {
+  const app = useStore();
+  const { nodes, total } = useSearchSources();
+  const active = app.searchSource;
+  return <aside className="category-source-tree search-source-tree" aria-label="检索结果来源">
+    <div className="category-tree-heading">检索结果来源 <small>{total} 条</small></div>
+    <nav className="category-tree-nav">
+      <div className="category-tree-node">
+        <button className={`category-tree-group${active === "all" ? " is-active" : ""}`} aria-pressed={active === "all"} onClick={() => app.setSearchSource("all")}>
+          <span>全部</span><small>{total}</small>
+        </button>
+      </div>
+      {nodes.map(node => <div className="category-tree-node" key={node.id}>
+        <button className={`category-tree-source${active === node.id ? " is-selected" : ""}`} aria-pressed={active === node.id}
+          onClick={() => app.setSearchSource(node.id)} title={node.name}>
+          <span className="category-tree-glyph">{node.name.slice(0, 1)}</span>
+          <span className="category-tree-name">{node.name}</span>
+          <small>{node.state === "busy" ? "…" : node.state === "error" ? "失败" : node.count}</small>
+        </button>
+      </div>)}
+      {!nodes.length && <p className="category-tree-empty">还没有检索结果</p>}
+    </nav>
+  </aside>;
+}
+
 export function PluginSearch({open,manage}:{open:OpenMedia;manage:()=>void}) {
-  const {sources,prefs}=useHost(),request=usePluginRequests(),metadata=usePluginRequests(),suggestRequest=usePluginRequests(),[query,setQuery]=useState(""),[submitted,setSubmitted]=useState(""),[pages,setPages]=useState<Record<string,Page<MediaItem>>>({}),[errors,setErrors]=useState<Record<string,string>>({}),[busy,setBusy]=useState<Record<string,boolean>>({}),[tab,setTab]=useState("all"),[choice,setChoice]=useState<SearchHit[]|null>(null),[suggest,setSuggest]=useState<string[]>([]),[trending,setTrending]=useState<Record<string,string[]>>({}),[filters,setFilters]=useState<Filter[]>([]),[values,setValues]=useState<Record<string,string[]>>({}),epoch=useRef(0);
+  const app=useStore(),{sources,prefs}=useHost(),request=usePluginRequests(),metadata=usePluginRequests(),suggestRequest=usePluginRequests(),[query,setQuery]=useState(""),[submitted,setSubmitted]=useState(""),[pages,setPages]=useState<Record<string,Page<MediaItem>>>({}),[errors,setErrors]=useState<Record<string,string>>({}),[busy,setBusy]=useState<Record<string,boolean>>({}),[choice,setChoice]=useState<SearchHit[]|null>(null),[suggest,setSuggest]=useState<string[]>([]),[trending,setTrending]=useState<Record<string,string[]>>({}),[filters,setFilters]=useState<Filter[]>([]),[values,setValues]=useState<Record<string,string[]>>({}),epoch=useRef(0);
+  /* 结果来源放在全局 store（桌面左侧树与内容区共用），这里只读 */
+  const tab=app.searchSource,setTab=app.setSearchSource;
   const locks=useRef(new Map<string,number>()), consumed=useRef(new Map<string,Set<string>>()), failedCursors=useRef(new Map<string,string|undefined>()), searchFilters=useRef<Record<string,string[]>>({});
   /** 每个源已经收下的条目 id。用来判断「翻页翻回来是不是全重复」。 */
   const seenIds=useRef(new Map<string,Set<string>>());
   const [warnings,setWarnings]=useState<Record<string,string>>({});
   const [viewMode,setViewMode]=useState<"grid"|"detail">("grid");
-  const [showScope,setShowScope]=useState(false),inputRef=useRef<HTMLInputElement>(null);
+  const [showScope,setShowScope]=useState(false),[runId,setRunId]=useState(0),inputRef=useRef<HTMLInputElement>(null);
   const [history,setHistory]=useState<string[]>(()=>{try{const saved=JSON.parse(localStorage.getItem("hpp.searchHistory")||"[]");return Array.isArray(saved)?[...new Set<string>(saved.filter((v:unknown):v is string=>typeof v==="string"&&!!v.trim()))].slice(0,20):[];}catch{return [];}});
   useEffect(()=>{try{localStorage.setItem("hpp.searchHistory",JSON.stringify(history));}catch{/* Search remains usable if storage is unavailable. */}},[history]);
   useEffect(()=>{if(!/Android|iPhone|iPad/i.test(navigator.userAgent))inputRef.current?.focus();},[]);
@@ -264,7 +299,7 @@ export function PluginSearch({open,manage}:{open:OpenMedia;manage:()=>void}) {
     }catch(e){if(n===epoch.current&&(e as {code?:string}).code!=="CANCELLED")setErrors(old=>({...old,[p.meta.id]:pluginError(e)}));}
     finally{if(locks.current.get(p.meta.id)===n)locks.current.delete(p.meta.id);if(n===epoch.current)setBusy(old=>({...old,[p.meta.id]:false}));}
   };
-  const search=(q=query)=>{q=q.trim();if(!q||!chosen.length)return;setQuery(q);setHistory(old=>[q,...old.filter(h=>h!==q)].slice(0,20));request.cancelAll();const n=++epoch.current;locks.current.clear();consumed.current.clear();seenIds.current.clear();failedCursors.current.clear();searchFilters.current=values;setSubmitted(q);setPages({});setErrors({});setWarnings({});setBusy({});setChoice(null);setSuggest([]);for(const p of chosen)void load(p,q,n);};
+  const search=(q=query)=>{q=q.trim();if(!q||!chosen.length)return;setQuery(q);setHistory(old=>[q,...old.filter(h=>h!==q)].slice(0,20));request.cancelAll();const n=++epoch.current;locks.current.clear();consumed.current.clear();seenIds.current.clear();failedCursors.current.clear();searchFilters.current=values;setSubmitted(q);setPages({});setErrors({});setWarnings({});setBusy({});setChoice(null);setSuggest([]);setTab("all");setRunId(v=>v+1);for(const p of chosen)void load(p,q,n);};
   useEffect(()=>{if(submitted)search(submitted);},[JSON.stringify(values),ids,submitted]);
   const hits=chosen.flatMap(p=>(pages[p.meta.id]?.items||[]).map(item=>({pluginId:p.meta.id,item}))),groups=mergeSearch(hits);
   const visibleGroups=tab==="all"?groups:hits.filter(h=>h.pluginId===tab).map(h=>[h]);
@@ -278,10 +313,20 @@ export function PluginSearch({open,manage}:{open:OpenMedia;manage:()=>void}) {
   const activeSources=effectiveTab==="all"?resultSources:resultSources.filter(p=>p.meta.id===effectiveTab);
   const loading=activeSources.some(p=>busy[p.meta.id]);
   const failing=activeSources.filter(p=>!!errors[p.meta.id]);
+  /* 把「哪些源有结果 / 还在搜 / 报错」发布给桌面左侧树（兄弟节点，拿不到这里的 state） */
+  const sourceSig=resultSources.map(p=>`${p.meta.id}:${pages[p.meta.id]?.items.length||0}:${busy[p.meta.id]?1:0}:${errors[p.meta.id]?1:0}`).join("|")+"#"+groups.length;
+  useEffect(()=>{
+    publishSearchSources(resultSources.map(p=>({
+      id:p.meta.id,name:p.meta.name,count:pages[p.meta.id]?.items.length||0,
+      state:errors[p.meta.id]?"error":busy[p.meta.id]?"busy":"ok",
+    })),groups.length);
+  },[sourceSig]);
   /* 换源/换关键词后右侧回到顶部，否则会停在上一批的滚动位置。 */
   const bodyRef=useRef<HTMLDivElement>(null);
   useEffect(()=>{bodyRef.current?.scrollTo({top:0});},[effectiveTab,submitted]);
-  const clear=()=>{request.cancelAll();suggestRequest.cancelAll();epoch.current++;setQuery("");setSubmitted("");setPages({});setErrors({});setWarnings({});setBusy({});setChoice(null);setSuggest([]);inputRef.current?.focus();};
+  /* 左侧树换源时把「选择内容来源」的浮层收起来 */
+  useEffect(()=>{setChoice(null);},[tab]);
+  const clear=()=>{request.cancelAll();suggestRequest.cancelAll();epoch.current++;setQuery("");setSubmitted("");setPages({});setErrors({});setWarnings({});setBusy({});setChoice(null);setSuggest([]);setTab("all");inputRef.current?.focus();};
   const openGroup=(group:SearchHit[],play?:boolean)=>group.length>1?setChoice(group):open(group[0].pluginId,group[0].item.id,play??group[0].item.episodeCount===1);
   return <div className={"refined-page refined-search legacy-search-page absolute inset-0 bg-bg flex flex-col"+(isMobile?" refined-mobile":"")}>
     <header className="refined-search-heading"><h1>聚合搜索</h1><span>{chosen.length} 个参与搜索的来源</span></header>
@@ -296,18 +341,18 @@ export function PluginSearch({open,manage}:{open:OpenMedia;manage:()=>void}) {
     </div>
     {isMobile&&<button className="search-scope-trigger" aria-expanded={showScope} onClick={()=>setShowScope(v=>!v)}><ISettings size={15}/><span>搜索范围</span><strong>{prefs.searchMode==="all"?"综合 · 全部 "+chosen.length+" 个来源":"已选 "+chosen.length+" 个来源"}</strong><IChevR size={14}/></button>}
     <div className={"refined-search-scroll flex-1 min-h-0 scroll-y px-4 pb-6"+(isMobile&&submitted?" has-split":"")}>
-      <div className={`legacy-search-options refined-scope ${showScope?"is-open":""}`}><Scope kind="search" plugins={available}/><FilterControls filters={filters} values={values} change={setValues}/><button onClick={manage} className="text-primary text-xs pressable">管理插件</button></div>
+      <div className={`legacy-search-options refined-scope ${showScope?"is-open":""}`}><Scope kind="search" plugins={available} open={showScope} toggle={()=>setShowScope(v=>!v)}/><FilterControls filters={filters} values={values} change={setValues}/><button onClick={manage} className="text-primary text-xs pressable">管理插件</button></div>
       {!!suggest.length&&query!==submitted&&<div className="flex flex-wrap gap-2 mb-3" aria-label="搜索建议">{suggest.map(s=><button className="px-3 h-8 rounded-(--r-ctl) bg-s3 text-xs text-on pressable" key={s} onClick={()=>search(s)}>{s}</button>)}</div>}
       {!submitted?<div className="refined-search-idle"><div className="refined-search-recents">
         {!!history.length&&<section className="mt-1 a-rise" aria-label="搜索历史">
           <div className="flex items-center justify-between"><span className="text-[13px] font-bold text-on">搜索历史</span><button onClick={()=>setHistory([])} className="text-[11px] text-dim pressable">清空</button></div>
           <div className="flex flex-wrap gap-2 mt-2.5">{history.map(h=><button key={h} onClick={()=>search(h)} className="px-3.5 h-8 rounded-(--r-ctl) bg-s3 text-[12px] text-on/80 pressable">{h}</button>)}</div>
         </section>}
-        {chosen.filter(p=>trending[p.meta.id]?.length).map(p=><section key={p.meta.id} className="mt-5 rounded-(--r-md) bg-s2 p-3.5 a-rise"><div className="flex items-center justify-between gap-2"><span className="flex items-center gap-1.5 text-[13px] font-semibold text-on/90"><IFireF size={15} className="text-primary"/>热门搜索</span><span className="text-[11px] text-mut">{p.meta.name}</span></div><div className="flex flex-wrap gap-2 mt-3">{trending[p.meta.id].map(s=><button key={s} onClick={()=>search(s)} className="px-3 h-7 rounded-(--r-ctl) bg-s3 text-[12px] text-on/85 pressable">{s}</button>)}</div></section>)}
+        <div className="refined-trending-grid">{chosen.filter(p=>trending[p.meta.id]?.length).map(p=><section key={p.meta.id} className="rounded-(--r-md) bg-s2 p-3.5 a-rise"><div className="flex items-center justify-between gap-2"><span className="flex items-center gap-1.5 text-[13px] font-semibold text-on/90"><IFireF size={15} className="text-primary"/>热门搜索</span><span className="text-[11px] text-mut">{p.meta.name}</span></div><div className="flex flex-wrap gap-2 mt-3">{trending[p.meta.id].map(s=><button key={s} onClick={()=>search(s)} className="px-3 h-7 rounded-(--r-ctl) bg-s3 text-[12px] text-on/85 pressable">{s}</button>)}</div></section>)}</div>
         </div><aside className="refined-search-sources"><div className="refined-section-heading"><h2>参与搜索的来源</h2><button onClick={manage}>管理插件<IChevR size={14}/></button></div><div className="refined-source-list">{chosen.map(p=><div className="refined-source-row" key={p.meta.id}><span className="refined-glyph">{p.meta.name.slice(0,1)}</span><span><strong>{p.meta.name}</strong><small>v{p.meta.version}</small></span><span className="refined-source-check">✓</span></div>)}</div>
         {!available.length?<EmptySources manage={manage}/>:<p className="text-[11.5px] text-dim leading-relaxed mt-6">{chosen.length?"输入关键词后按回车搜索，也可以点搜索历史或热门词直接查看。":"请在右上角选择搜索片源。"}</p>}
       </aside></div>:<>
-        {!isMobile&&resultSources.length>1&&<nav className="legacy-search-tabs flex gap-2 overflow-x-auto pb-2" aria-label="搜索结果来源"><button aria-pressed={effectiveTab==="all"} className={effectiveTab==="all"?"selected":""} onClick={()=>{setTab("all");setChoice(null);}}>全部</button>{resultSources.map(p=><button key={p.meta.id} aria-pressed={effectiveTab===p.meta.id} className={effectiveTab===p.meta.id?"selected":""} onClick={()=>{setTab(p.meta.id);setChoice(null);}}>{p.meta.name}{busy[p.meta.id]?" · 加载中":errors[p.meta.id]?" · 失败":` · ${pages[p.meta.id]?.items.length||0}`}</button>)}</nav>}
+        {/* 桌面端来源列表在左侧树里（SearchSourceTree），这里只留手机端的竖排源列表 */}
         <div className={isMobile?"mobile-split":"contents"}>
           {/* 手机屏幕窄，源列表竖排在左侧，点一下换源，右侧只显示这个源的卡片 */}
           {isMobile&&resultSources.length>1&&<nav className="mobile-source-rail" aria-label="搜索结果来源">
@@ -317,7 +362,7 @@ export function PluginSearch({open,manage}:{open:OpenMedia;manage:()=>void}) {
           <div className={isMobile?"mobile-split-body":""} ref={bodyRef}>
             <div className="refined-results-toolbar"><div className="text-[11.5px] text-mut mt-1 mb-2.5" aria-live="polite">「{submitted}」共 <span className="text-primary font-bold">{visibleGroups.length}</span> 条结果{loading?" · 搜索中…":""}</div><div className="refined-view-toggle" aria-label="结果显示方式"><button aria-pressed={viewMode==="grid"} onClick={()=>setViewMode("grid")}>海报网格</button><button aria-pressed={viewMode==="detail"} onClick={()=>setViewMode("detail")}>详细卡片</button></div></div>
             {choice?<div className="hpp-source-choice legacy-search-options"><div className="flex items-center justify-between mb-3"><h2 className="text-sm font-bold">选择内容来源</h2><button onClick={()=>setChoice(null)} className="text-primary text-xs">返回搜索</button></div>{choice.map(h=><button className="block w-full text-left p-3 mb-2 bg-s3 rounded-(--r-ctl) text-xs" key={h.pluginId+h.item.id} onClick={()=>open(h.pluginId,h.item.id,h.item.episodeCount===1)}>{sources.find(p=>p.meta.id===h.pluginId)?.meta.name} · {h.item.title}</button>)}</div>:
-              <SearchPosters viewMode={isMobile?"mobile":viewMode} groups={visibleGroups} names={Object.fromEntries(sources.map(p=>[p.meta.id,p.meta.name]))} open={openGroup}/>}
+              <SearchPosters viewMode={isMobile?"mobile":viewMode} resetKey={runId} groups={visibleGroups} names={Object.fromEntries(sources.map(p=>[p.meta.id,p.meta.name]))} open={openGroup}/>}
             {!visibleGroups.length&&!failing.length&&(loading?<div className="flex justify-center py-12"><div className="w-8 h-8 spinner" aria-label="正在搜索"/></div>:<div className="py-12 text-center text-mut"><ISearch size={26} className="mx-auto mb-3"/><p className="text-sm">没有找到相关内容</p><p className="text-xs text-dim mt-2">换个关键词或片源试试</p></div>)}
             {activeSources.map(p=><section key={p.meta.id}><Notice error={errors[p.meta.id]||warnings[p.meta.id]||""}/>{errors[p.meta.id]&&<button className="text-primary text-xs py-3" onClick={()=>void load(p,submitted,epoch.current,failedCursors.current.get(p.meta.id))}>{effectiveTab==="all"?`重试 ${p.meta.name}`:"重试搜索"}</button>}{!!pages[p.meta.id]?.next&&<PageLoadMore next={pages[p.meta.id].next} busy={!!busy[p.meta.id]} error={errors[p.meta.id]||""} more={()=>void load(p,submitted,epoch.current,pages[p.meta.id].next||undefined)} label={`加载更多 · ${p.meta.name}`}/>}</section>)}
           </div>

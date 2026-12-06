@@ -5,7 +5,7 @@ import { DesktopRail, DesktopTitleBar } from "./components/DesktopChrome";
 import ResizeHandles from "./components/ResizeHandles";
 import Plugins from "./pages/Plugins";
 import { HostProvider, useHost } from "./plugins/HostContext";
-import { BrowseFrame, PluginRecommendations, PluginCategory, PluginSearch } from "./plugins/BrowsePages";
+import { BrowseFrame, PluginRecommendations, PluginCategory, PluginSearch, SearchSourceTree } from "./plugins/BrowsePages";
 import PluginMediaDetail from "./plugins/PluginMediaDetail";
 import LibraryPage from "./plugins/LibraryPage";
 import ApplicationSettings from "./plugins/ApplicationSettings";
@@ -46,6 +46,13 @@ function Application() {
     bind("nav:forward",()=>fwdRef.current());
     return()=>{alive=false;for(const un of unlisten)un();};
   },[]);
+  // 自动同步重载后回到重载前的页签，别把人弹回启动页
+  useEffect(()=>{
+    const resume=sessionStorage.getItem("hghub.sync.resumeTab");
+    if(!resume)return;
+    sessionStorage.removeItem("hghub.sync.resumeTab");
+    if(["home","search","category","profile"].includes(resume))app.setTab(resume as Tab);
+  },[]);
   // 分类页默认落在自定义排序的第一个真实分组（只在启动时设置一次，之后尊重用户选择）。
   useEffect(()=>{
     const first=orderedChipIds(host.prefs.chipOrder,host.prefs.groups).find(id=>id!==ALL_CHIP&&id!==UNGROUPED);
@@ -69,7 +76,7 @@ function Application() {
   };window.addEventListener("keydown",fn);return()=>window.removeEventListener("keydown",fn);},[app.pop,app.forward,app.setTab,app.fs]);
   return <div className={`absolute inset-0 flex flex-col bg-canvas win-root plat-${app.platform}`} style={{...(isMobile?{"--sat":"max(env(safe-area-inset-top), 12px)","--sab":"max(env(safe-area-inset-bottom), 16px)"}:{}), "--hg-card-min":`${app.cardSize}px`} as React.CSSProperties}>
     {!isMobile&&!app.watching&&<DesktopTitleBar collapsed={collapsed} onToggle={()=>setCollapsed(v=>!v)}/>}
-    <div className="relative flex-1 min-h-0 flex">{!isMobile&&!app.theater&&!app.watching&&<DesktopRail collapsed={collapsed&&app.tab!=="category"} extra={app.tab==="category"?<CategorySourceTree sources={catSources} groups={catGroups} chipOrder={host.prefs.chipOrder} sourceOrder={host.prefs.sourceOrder} activeGroup={app.categoryGroup} onActive={app.setCategoryGroup} selectedId={app.categorySource} onSelect={app.setCategorySource} assign={next=>host.setPrefs({groups:next})} counts={catCounts}
+    <div className="relative flex-1 min-h-0 flex">{!isMobile&&!app.theater&&!app.watching&&<DesktopRail collapsed={collapsed&&app.tab!=="category"&&app.tab!=="search"} extra={app.tab==="search"?<SearchSourceTree/>:app.tab==="category"?<CategorySourceTree sources={catSources} groups={catGroups} chipOrder={host.prefs.chipOrder} sourceOrder={host.prefs.sourceOrder} activeGroup={app.categoryGroup} onActive={app.setCategoryGroup} selectedId={app.categorySource} onSelect={app.setCategorySource} assign={next=>host.setPrefs({groups:next})} counts={catCounts}
           onReorderGroups={ids=>host.setPrefs({chipOrder:ids,groups:ids.map(id=>host.prefs.groups.find(g=>g.id===id)).filter((g):g is NonNullable<typeof g>=>!!g)})}
           onReorderSources={(parent,ids)=>{if(parent===ALL_CHIP||parent===UNGROUPED)host.setPrefs({sourceOrder:ids});else host.setPrefs({groups:host.prefs.groups.map(g=>g.id===parent?{...g,pluginIds:ids}:g)});}}/>:null}/>}<main className={`relative flex-1 min-w-0 overflow-hidden win-main ${app.watching?"is-watching-main":app.theater?"is-theater-main":""}`}>
       <div className="absolute inset-0" inert={app.tab!=="home"||!!top} hidden={app.tab!=="home"||!!top} style={{bottom:isMobile&&!top&&!app.fs&&!app.clean&&!app.watching?"calc(40px + var(--sab, 0px))":0}}>

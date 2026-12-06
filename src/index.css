@@ -132,6 +132,12 @@ html.theme-light .elev-3 { box-shadow: 0 10px 30px rgba(0,0,0,.1); }
 .tsh { text-shadow: 0 1px 10px rgba(0,0,0,.6); }
 .pressable { transition: transform .16s cubic-bezier(.2,0,0,1), opacity .16s, background-color .16s, color .16s; }
 .pressable:active { transform: scale(.94); }
+/* 触摸设备上 :active 会在手指按下瞬间就触发，滑动列表时每张卡片都被缩一下，
+   看起来就是「一滑就抖」。这里去掉位移缩放，只留一点透明度变化。 */
+@media (hover: none) and (pointer: coarse) {
+  .pressable { transition: opacity .16s, background-color .16s, color .16s; }
+  .pressable:active { transform: none; opacity: .82; }
+}
 
 .clamp-1 { display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
 .clamp-2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }

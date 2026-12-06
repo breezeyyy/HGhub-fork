@@ -69,6 +69,39 @@ pub async fn pick_plugin_files(app: tauri::AppHandle) -> Result<Vec<String>> {
     .map_err(|_| hghub_hpp::PluginError::internal("无法打开文件选择器"))?
 }
 
+/// 把文本写进文件选择器返回的位置。
+///
+/// Android 的存储访问框架返回的是 `content://` URI 而不是文件路径，
+/// 因此不能先 `into_path()` 再用 `std::fs` 读写；统一走 tauri-plugin-fs，
+/// 桌面端仍然按普通路径处理。
+fn write_picked_text(
+    app: &tauri::AppHandle,
+    file: tauri_plugin_fs::FilePath,
+    content: &str,
+) -> Result<()> {
+    use std::io::Write;
+    let mut options = tauri_plugin_fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    let mut writer = app
+        .fs()
+        .open(file, options)
+        .map_err(|e| hghub_hpp::PluginError::invalid(format!("写入文件失败：{e}")))?;
+    writer
+        .write_all(content.as_bytes())
+        .map_err(|e| hghub_hpp::PluginError::invalid(format!("写入文件失败：{e}")))?;
+    writer
+        .flush()
+        .map_err(|e| hghub_hpp::PluginError::invalid(format!("写入文件失败：{e}")))?;
+    Ok(())
+}
+
+/// 从文件选择器返回的位置读取文本。
+fn read_picked_text(app: &tauri::AppHandle, file: tauri_plugin_fs::FilePath) -> Result<String> {
+    app.fs()
+        .read_to_string(file)
+        .map_err(|e| hghub_hpp::PluginError::invalid(format!("读取文件失败：{e}")))
+}
+
 /// 通用的「另存为文本文件」，分享包与设置导出共用。
 #[tauri::command]
 pub async fn save_text_file(
@@ -86,11 +119,7 @@ pub async fn save_text_file(
         let Some(picked) = builder.blocking_save_file() else {
             return Ok(false);
         };
-        let path = picked
-            .into_path()
-            .map_err(|e| hghub_hpp::PluginError::invalid(format!("保存路径无效：{e}")))?;
-        std::fs::write(path, content.as_bytes())
-            .map_err(|e| hghub_hpp::PluginError::invalid(format!("写入文件失败：{e}")))?;
+        write_picked_text(&app, picked, &content)?;
         Ok(true)
     })
     .await
@@ -113,12 +142,7 @@ pub async fn pick_text_file(
         else {
             return Ok(None);
         };
-        let path = file
-            .into_path()
-            .map_err(|e| hghub_hpp::PluginError::invalid(format!("文件路径无效：{e}")))?;
-        std::fs::read_to_string(path)
-            .map(Some)
-            .map_err(|e| hghub_hpp::PluginError::invalid(format!("读取文件失败：{e}")))
+        read_picked_text(&app, file).map(Some)
     })
     .await
     .map_err(|_| hghub_hpp::PluginError::internal("无法打开文件选择器"))?
@@ -139,12 +163,7 @@ pub async fn save_share_bundle(
             .add_filter("HGhub 插件分享包", &["json"])
             .blocking_save_file();
         let Some(picked) = picked else { return Ok(false) };
-        let path = picked.into_path().map_err(|e| {
-            hghub_hpp::PluginError::invalid(format!("保存路径无效：{e}"))
-        })?;
-        std::fs::write(path, content.as_bytes()).map_err(|e| {
-            hghub_hpp::PluginError::invalid(format!("写入分享包失败：{e}"))
-        })?;
+        write_picked_text(&app, picked, &content)?;
         Ok(true)
     })
     .await
@@ -162,12 +181,7 @@ pub async fn pick_share_bundle(app: tauri::AppHandle) -> Result<Option<String>> 
             .blocking_pick_files()
             .unwrap_or_default();
         let Some(file) = picked.into_iter().next() else { return Ok(None) };
-        let path = file.into_path().map_err(|e| {
-            hghub_hpp::PluginError::invalid(format!("分享包路径无效：{e}"))
-        })?;
-        std::fs::read_to_string(path).map(Some).map_err(|e| {
-            hghub_hpp::PluginError::invalid(format!("读取分享包失败：{e}"))
-        })
+        read_picked_text(&app, file).map(Some)
     })
     .await
     .map_err(|_| hghub_hpp::PluginError::internal("无法打开文件选择器"))?

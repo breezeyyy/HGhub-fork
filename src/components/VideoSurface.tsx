@@ -5,14 +5,20 @@ import { hlsPlaybackPath } from '../plugins/mediaCapabilities';
 import { playbackTiming } from '../plugins/playbackTiming';
 import { pluginCommand, type PreparedMedia } from "../plugins/client";
 
+export interface HlsLevel { index: number; height?: number; bitrate?: number; label: string }
 export interface VideoHandle {
   el: () => HTMLVideoElement | null;
   play: () => void; pause: () => void; toggle: () => void;
   seek: (time: number, source?: string) => void;
   rate: (rate: number) => void; mute: (muted: boolean) => void; volume: (volume: number) => void;
+  /** HLS master 里的档位；非 HLS 返回空数组。 */
+  levels: () => HlsLevel[];
+  /** -1 / "auto" 表示交给 hls.js 自动选档。 */
+  setLevel: (index: number | "auto") => void;
 }
 interface Props {
   media: PreparedMedia; position: number; active: boolean; autoPlay?: boolean;
+  onLevelsChange?: (levels: HlsLevel[], current: number) => void;
   poster?: string; muted: boolean; volume: number; rate: number; fit: "contain" | "cover";
   scale: number; panX: number; panY: number; isGesturing: boolean; rotation?: number;
   onClick: () => void; onTime: (t: number) => void; onDuration: (d: number) => void;
@@ -25,6 +31,11 @@ interface Props {
 /** Same surface/handle as the original player, loading only host-prepared media URLs. */
 export default forwardRef<VideoHandle, Props>(function VideoSurface(props, forwarded) {
   const ref=useRef<HTMLVideoElement>(null), latest=useRef(props), hls=useRef<Hls|null>(null);
+  const levelsRef=useRef<HlsLevel[]>([]), currentLevelRef=useRef(-1), onLevels=useRef(props.onLevelsChange);
+  onLevels.current=props.onLevelsChange;
+  const publishLevels = (current: number) => {
+    onLevels.current?.(levelsRef.current, current);
+  };
   const wrapRef=useRef<HTMLDivElement>(null), [stage,setStage]=useState({w:0,h:0});
   useEffect(()=>{const el=wrapRef.current;if(!el)return;const measure=()=>setStage({w:el.clientWidth,h:el.clientHeight});measure();const ro=new ResizeObserver(measure);ro.observe(el);return()=>ro.disconnect();},[]);
   const playAttempt=useRef(0), wantsPlay=useRef(props.autoPlay!==false);
@@ -49,9 +60,12 @@ export default forwardRef<VideoHandle, Props>(function VideoSurface(props, forwa
     toggle:()=>{const v=ref.current;if(v?.paused)play();else pause();},
     seek:(t)=>{const v=ref.current;if(!v || !Number.isFinite(t) || !Number.isFinite(v.duration))return;const target=Math.max(0,Math.min(v.duration-.15,t));hls.current?.startLoad(target);v.currentTime=target;latest.current.onTime(target);},
     rate:r=>{if(ref.current)ref.current.playbackRate=r;},mute:m=>{if(ref.current)ref.current.muted=m;},volume:n=>{if(ref.current)ref.current.volume=n;},
+    levels:()=>levelsRef.current,
+    setLevel:(index)=>{const target=index==="auto"?-1:index;if(hls.current)hls.current.currentLevel=target;currentLevelRef.current=target;publishLevels(target);},
   }),[]);
   useEffect(()=>{
     const v=ref.current!;let disposed=false,failed=false,resume=false;
+    levelsRef.current=[];currentLevelRef.current=-1;
     playAttempt.current++;wantsPlay.current=latest.current.autoPlay!==false;
     const started=performance.now(); let firstFrame: number | undefined;
     const p=latest.current;
@@ -75,6 +89,14 @@ export default forwardRef<VideoHandle, Props>(function VideoSurface(props, forwa
     if(p.media.format==="hls"&&hlsPlaybackPath(v)==="mse"){
       const engine=new Hls({enableWorker:true,workerPath,autoStartLoad:p.active&&!document.hidden,startPosition:Math.max(0,p.position),backBufferLength:30,interstitialsController:undefined,contentSteeringController:undefined,enableInterstitialPlayback:false});
       hls.current=engine;engine.loadSource(p.media.url);engine.attachMedia(v);
+      const collectLevels=()=>{
+        levelsRef.current=engine.levels.map((level,i)=>({index:i,height:level.height||undefined,bitrate:level.bitrate||undefined,label:level.height?`${level.height}P`:`档位 ${i+1}`}));
+        currentLevelRef.current=engine.currentLevel??-1;
+        publishLevels(currentLevelRef.current);
+      };
+      engine.on(Hls.Events.MANIFEST_PARSED,collectLevels);
+      engine.on(Hls.Events.LEVELS_UPDATED,collectLevels);
+      engine.on(Hls.Events.LEVEL_SWITCHED,(_,data)=>{currentLevelRef.current=data.level;publishLevels(data.level);});
       engine.on(Hls.Events.ERROR,(_,data)=>{if(data.fatal)fail();});
     }else v.src=p.media.url;
     playbackTiming(p.media.sessionId,'media-load');

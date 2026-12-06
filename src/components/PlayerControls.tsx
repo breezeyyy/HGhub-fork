@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { fmtTime } from "../format";
 import { useSeekInput } from "../useSeekInput";
 import { useSeekThumbnail, type SeekPreviewSource } from "./SeekPreview";
+import QualityMenu, { type QualityOption, type LineOption } from "./QualityMenu";
 import { IPip, IHeart, IHeartF, IList, IMore, ICheck, ICompress, IExpand, ILockF, INext, IPauseF, IPlayF, IVol, IVolMute, IRotate } from "../icons";
 
 type Props = {
@@ -35,6 +36,11 @@ type Props = {
   onNext?: () => void; onPrevious?: () => void;
   /** 悬浮预览的取帧来源；不传就只有时间提示，不抓画面。 */
   preview?: SeekPreviewSource | null;
+  /** 控制条上直接显示当前画质，点一下弹小窗切换，不用进抽屉。 */
+  qualityLabel?: string;
+  qualityChoices?: QualityOption[]; qualitySelected?: string; onQualitySelect?: (key: number | "auto") => void;
+  lineChoices?: LineOption[]; lineSelected?: string; onLineSelect?: (id: string) => void;
+  qualityNote?: string;
 };
 
 const clock = (s: number) => fmtTime(Math.max(0, s || 0)).padStart(5, "0");
@@ -42,9 +48,10 @@ const clock = (s: number) => fmtTime(Math.max(0, s || 0)).padStart(5, "0");
 export default function PlayerControls({
   favorite=false, onFavorite, mobile=false, onEpisodes, onMore, paused, time, duration, buffered = 0, rate, muted, volume, theater = false, fullscreen = false,
   visible = true, seekEnabled = true, seekKey, nextDisabled = false, nextTitle = "下一个", onToggle, onSeek, onSeekInteraction, onRate, onMute, onVolume, onPip, onLock, rotation = 0, onRotate, onTheater, onFullscreen, onNext, onPrevious, preview = null,
+  qualityLabel, qualityChoices, qualitySelected, onQualitySelect, lineChoices, lineSelected, onLineSelect, qualityNote,
 }: Props) {
-  const [speedOpen, setSpeedOpen] = useState(false);
-  const boxRef = useRef<HTMLDivElement>(null);
+  const [speedOpen, setSpeedOpen] = useState(false), [qualityOpen, setQualityOpen] = useState(false);
+  const boxRef = useRef<HTMLDivElement>(null), qualityRef = useRef<HTMLDivElement>(null);
   const seek = useSeekInput({ time, duration, enabled: seekEnabled, resetKey: seekKey, onInteraction: onSeekInteraction,
     onSeek: (target, input) => onSeek(target, `desktop_${input}`) });
   const thumb = useSeekThumbnail(mobile ? null : preview, duration);
@@ -56,6 +63,15 @@ export default function PlayerControls({
     document.addEventListener("pointerdown", outside);
     return () => document.removeEventListener("pointerdown", outside);
   }, [speedOpen]);
+  /* 画质小窗：点按钮开合，点外面 / Esc 关；选完自动收起。 */
+  useEffect(() => {
+    if (!qualityOpen) return;
+    const outside = (e: PointerEvent) => { if (!qualityRef.current?.contains(e.target as Node)) setQualityOpen(false); };
+    const escape = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setQualityOpen(false); } };
+    document.addEventListener("pointerdown", outside, true);
+    document.addEventListener("keydown", escape, true);
+    return () => { document.removeEventListener("pointerdown", outside, true); document.removeEventListener("keydown", escape, true); };
+  }, [qualityOpen]);
 
   return (
     <div ref={boxRef} className={`desktop-controls ${mobile?"hg-mobile-controls":""} ${fullscreen ? "is-fullscreen" : ""} ${visible ? "" : "is-hidden"}`}
@@ -95,6 +111,21 @@ export default function PlayerControls({
         )}
 
         <div className="player-control-spacer" />
+        {!mobile && <div className="player-quality-slot" ref={qualityRef}>
+          <button className={`player-control player-quality ${qualityOpen ? "is-open" : ""}`} aria-label="画质与线路" aria-expanded={qualityOpen}
+            data-tooltip="画质与线路" onClick={() => setQualityOpen(v => !v)}>{qualityLabel || "画质"}</button>
+          {qualityOpen && <div className="player-quality-pop" role="dialog" aria-label="画质与线路">
+            <div className="player-quality-pop-head"><strong>画质与线路</strong><button aria-label="关闭" onClick={() => setQualityOpen(false)}>×</button></div>
+            <QualityMenu
+              qualities={qualityChoices?.length ? qualityChoices : [{ key: "current", label: qualityLabel || "当前清晰度", tag: "当前", disabled: true }]}
+              currentQuality={qualityChoices?.length ? (qualitySelected || "auto") : "current"}
+              onQuality={key => { onQualitySelect?.(key === "auto" ? "auto" : Number(key)); setQualityOpen(false); }}
+              lines={lineChoices?.length ? lineChoices : [{ id: "default", label: "主线" }]}
+              currentLine={lineChoices?.length ? (lineSelected || lineChoices[0].id) : "default"}
+              onLine={id => { onLineSelect?.(id); setQualityOpen(false); }}
+              note={qualityNote}/>
+          </div>}
+        </div>}
         <div className="player-speed-slot">
           <button className={`player-control player-speed ${rate !== 1 ? "is-on" : ""}`} aria-label="倍速" aria-expanded={speedOpen}
             data-tooltip="播放速度" onClick={() => setSpeedOpen((v) => !v)}>

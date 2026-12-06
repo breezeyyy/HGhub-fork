@@ -6,8 +6,9 @@ import { fmtTime } from "../format";
 import { useStore } from "../store";
 import { PlaybackWindowActions } from "./DesktopChrome";
 import { Sheet } from "./ui";
-import VideoSurface, { type VideoHandle } from "./VideoSurface";
+import VideoSurface, { type VideoHandle, type HlsLevel } from "./VideoSurface";
 import PlayerControls from "./PlayerControls";
+import type { QualityOption, LineOption } from "./QualityMenu";
 import PlaybackLock from "./PlaybackLock";
 import { registerBackHandler } from "../back";
 import { useVerticalSwipe } from './useVerticalSwipe';
@@ -21,6 +22,9 @@ export interface FeedPresentation {
   title?: string; author?: string; description?: string; score?: number; poster?: string;
   episodeLabel?: string; qualityLabel?: string; episodeCount?: number; favorite?: boolean; onFavorite?: () => void;
   panels?: Partial<Record<PlayerPanel, ReactNode>>; social?: ReactNode;
+  /** 画质面板：HLS 多档优先级更高；HLS 没多档时用插件返回的播放流。 */
+  qualityChoices?: QualityOption[]; qualitySelected?: number | "auto"; onQualitySelect?: (index: number | "auto") => void;
+  lineChoices?: LineOption[]; lineSelected?: string; onLineSelect?: (id: string) => void;
   onPanelChange?: (panel: PlayerPanel) => void;
   onBack?: () => void; onNext?: () => void; onPrevious?: () => void; onNextEpisode?: () => void; onPreviousEpisode?: () => void;
   queueIndex?: number; total?: number;
@@ -36,7 +40,7 @@ export interface FeedProps extends FeedPresentation {
  * Plugin adapters own metadata, sessions and persistence; this component owns presentation. */
 export default function Feed({media, position, active=true, preparing=false, error="", onRetry, onPosition, onFailure, onPlaying, onStopped, onEnded, onBuffer, onWaiting,
  title="", author="", description="", score, poster:posterUrl, episodeLabel="", qualityLabel, episodeCount=0, favorite=false, onFavorite,
- playIntent=0, mode="full", onOpenDetail, panels={}, social, onPanelChange, onBack, onNext, onPrevious, onNextEpisode, onPreviousEpisode, queueIndex=0, total=1, previousPreview, nextPreview}: FeedProps) {
+ playIntent=0, mode="full", onOpenDetail, panels={}, social, qualityChoices, qualitySelected, onQualitySelect, lineChoices, lineSelected, onLineSelect, onPanelChange, onBack, onNext, onPrevious, onNextEpisode, onPreviousEpisode, queueIndex=0, total=1, previousPreview, nextPreview}: FeedProps) {
   const store=useStore(), {muted,setMuted,volume,setVolume}=store;
   const activeRef = useRef(active); activeRef.current = active;
   const isDesktop=!isMobile, preview=mode==="preview";
@@ -62,6 +66,9 @@ export default function Feed({media, position, active=true, preparing=false, err
   /* 取播放地址失败后手动重试：递增即重新触发拉取 */
   const [panel, setPanel] = useState<SurfacePanel | null>(null);
   useEffect(() => { if (panel && panel !== "more") onPanelChange?.(panel); }, [panel, onPanelChange]);
+  /* hls.js 的 master playlist 档位只有它自己知道，收到后并进画质面板 */
+  const [hlsLevels, setHlsLevels] = useState<HlsLevel[]>([]), [hlsLevel, setHlsLevel] = useState(-1);
+  useEffect(() => { setHlsLevels([]); setHlsLevel(-1); }, [playKey]);
   const resumeAfterOverlay = useRef(false);
   useEffect(() => {
     if (!active) resumeAfterOverlay.current = !paused;
@@ -241,6 +248,21 @@ export default function Feed({media, position, active=true, preparing=false, err
     };window.addEventListener("keydown",key);return()=>window.removeEventListener("keydown",key);
   },[active,controlsLocked,panel,time,onNext,onPrevious,fs,preview,onNextEpisode,onPreviousEpisode]);
   const showDetails = () => { if (!isDesktop && fs) { setPanel('detail'); return; } setPanel(null); if (onOpenDetail) onOpenDetail(); else setPanel("detail"); };
+  /* hls 多档优先；否则用插件返回的播放流；都没有就把当前清晰度列出来但不可点。 */
+  const qualityList: QualityOption[] = hlsLevels.length > 1
+    ? [{ key: "auto", label: "自动", hint: "按网速选择" }, ...hlsLevels.map(l => ({
+        key: String(l.index), label: l.label,
+        hint: l.bitrate ? `${Math.round(l.bitrate / 1000)} kbps` : undefined,
+      }))]
+    : qualityChoices || [];
+  const qualityCurrent = hlsLevels.length > 1 ? (hlsLevel < 0 ? "auto" : String(hlsLevel)) : String(qualitySelected ?? 0);
+  const lineList: LineOption[] = lineChoices?.length ? lineChoices : [{ id: "default", label: "主线" }];
+  const lineCurrent = lineChoices?.length ? (lineSelected || lineChoices[0].id) : "default";
+  const qualityNote = qualityList.length <= 1 ? "当前片源未提供多档清晰度，可在插件设置里切换线路或换源。" : undefined;
+  const chooseQuality = (key: number | "auto") => {
+    if (hlsLevels.length > 1) { videoRef.current?.setLevel(key); return; }
+    if (key !== "auto") onQualitySelect?.(key);
+  };
   const panelContent=panel && <><header className="legacy-panel-heading"><h2>{{detail:"作品详情",episodes:"选集",comments:"评论",playback:"画质与线路",more:"更多播放选项"}[panel]}</h2><button aria-label="关闭面板" onClick={()=>setPanel(null)}><IClose size={18}/></button></header><div className="legacy-panel-body">
     {panel === "more" ? <div className="hg-more-menu">
       <div className="hg-more-shortcuts">
@@ -255,7 +277,9 @@ export default function Feed({media, position, active=true, preparing=false, err
       <button onClick={()=>{setPanel(null);lockControls();}}><ILockF size={18}/>锁定播放控制</button>
       <details><summary>操作说明</summary><p>{isDesktop ? "空格 播放/暂停 · ← → 快退/快进 · M 静音 · F 全屏 · E 选集" : "单击显示/隐藏控制 · 双击播放/暂停 · 横滑调整进度 · 长按临时倍速 · 双指缩放画面"}</p></details>
       {onBack&&<button onClick={onBack}><IBack size={19}/>退出播放</button>}
-    </div> : panels[panel]}
+    </div> : panel === "playback" ? <>
+      <details className="hg-quality-advanced" open><summary>画质与线路（更多播放选择）</summary>{panels.playback}</details>
+    </> : panels[panel]}
     {panel==="playback"&&media?.playback.subtitles?.some(t=>t.format==="vtt")&&<label className="flex flex-col gap-2 mt-4">字幕<select aria-label="字幕" value={subtitle} onChange={e=>{const n=Number(e.target.value);setSubtitle(n);const v=videoRef.current?.el();if(v)Array.from(v.textTracks).forEach((t,i)=>{t.mode=i===n?"showing":"disabled";});}}><option value={-1}>字幕关闭</option>{media.playback.subtitles.filter(t=>t.format==="vtt").map((t,i)=><option key={t.url} value={i}>{t.label||t.language||`字幕 ${i+1}`}</option>)}</select></label>}
   </div></>;
   /* —— 双指捏合缩放 & 平移（Pinch-to-Zoom & Pan） —— */
@@ -592,6 +616,7 @@ export default function Feed({media, position, active=true, preparing=false, err
                       muted={muted}
                       volume={volume}
                       rate={effRate}
+                      onLevelsChange={(lv, cur) => { setHlsLevels(lv); setHlsLevel(cur); }}
                       fit={effectiveFit}
                       scale={zoom.scale}
                       panX={zoom.x}
@@ -835,6 +860,10 @@ export default function Feed({media, position, active=true, preparing=false, err
           visible={active && (!isDesktop || !idle || paused || !!panel)}
           seekEnabled={active && !controlsLocked}
           seekKey={playKey}
+          qualityLabel={hlsLevels.length > 1 ? (hlsLevel < 0 ? "自动" : hlsLevels[hlsLevel]?.label) : (qualityLabel || qualityChoices?.[typeof qualitySelected === "number" ? qualitySelected : 0]?.label)}
+          qualityChoices={qualityList} qualitySelected={qualityCurrent} onQualitySelect={chooseQuality}
+          lineChoices={lineList} lineSelected={lineCurrent} onLineSelect={id => onLineSelect?.(id)}
+          qualityNote={qualityNote}
           preview={media ? { url: media.url, format: media.format } : null}
           nextDisabled={!onNextEpisode}
           nextTitle="下一集"

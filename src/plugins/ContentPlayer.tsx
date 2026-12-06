@@ -4,6 +4,7 @@ import { initialPlaybackSelection, rememberPlaybackSelection, type PlaybackSelec
 import { usePluginRequests } from "./usePluginRequests";
 import PluginPlayer from "./PluginPlayer";
 import { Notice } from "./BrowsePages";
+import type { QualityOption, LineOption } from "../components/QualityMenu";
 import ResolverChooser from "./ResolverChooser";
 import ExternalPlayback from './ExternalPlayback';
 
@@ -47,9 +48,23 @@ export default function ContentPlayer({ plugin, action, contentId, active = true
     return () => { epoch.current++; request.cancelAll(); if (session.current) releaseMedia(session.current.sessionId); session.current = null; };
   }, [active, contentId, episodeId, playlistId, plugin.revision]);
   const change = (update: Partial<PlaybackSelection>) => { refreshed.current = false; void prepare("play", { ...selection.current, ...update }); };
+  const effectiveChoices = choices?.resolver || choices?.source;
+  const qualityChoices: QualityOption[] = effectiveChoices?.streams.map(s => ({
+    key: String(s.index),
+    label: s.label || `${s.height ? `${s.height}P ` : ""}${s.format || s.kind || "播放流"}`,
+    hint: s.bitrate ? `${Math.round(s.bitrate / 1000)} kbps` : undefined,
+  })) || [];
+  const lineChoices: LineOption[] = choices?.resolverRoute
+    ? choices.resolverRoute.resolvers.map(r => ({ id: r.id, label: r.name }))
+    : (choices?.source.servers || []).map(s => ({ id: s.id, label: s.label || s.id }));
   return <section aria-label={action === "live.prepare" ? "直播播放器" : action === "article.prepare" ? "图文视频播放器" : "信息流播放器"}>
     {active && !busy && choices?.external && <ExternalPlayback key={choices.external.url} target={choices.external}/>}
-    <Notice error={error}/><div className="hpp-player-box legacy-inline-player">{media && active ? <PluginPlayer media={media} preparing={busy} active={!busy} position={action === "live.prepare" ? 0 : position.current} onPosition={(t, duration) => { if (media.sessionId !== session.current?.sessionId || media.version !== session.current?.version) return; position.current = t; onPosition?.(t, duration); }} onPlaying={onPlaying} onStopped={onStopped} onEnded={onEnded} onFailure={() => {
+    <Notice error={error}/><div className="hpp-player-box legacy-inline-player">{media && active ? <PluginPlayer media={media} preparing={busy} active={!busy} position={action === "live.prepare" ? 0 : position.current}
+      qualityChoices={qualityChoices} qualitySelected={effectiveChoices?.streamIndex ?? 0}
+      onQualitySelect={index => { if (index === "auto") return; if (choices?.resolver) change({ resolverStreamIndex: index }); else change({ streamIndex: index }); }}
+      lineChoices={lineChoices} lineSelected={choices?.resolverRoute?.selectedId || choices?.source.serverId || lineChoices[0]?.id}
+      onLineSelect={id => { if (choices?.resolverRoute) change({ resolverId: id, resolverHost: choices.resolverRoute.host, resolverStreamIndex: 0 }); else change({ serverId: id, streamIndex: 0, resolverStreamIndex: 0 }); }}
+      onPosition={(t, duration) => { if (media.sessionId !== session.current?.sessionId || media.version !== session.current?.version) return; position.current = t; onPosition?.(t, duration); }} onPlaying={onPlaying} onStopped={onStopped} onEnded={onEnded} onFailure={() => {
       if (busy) return;
       if (!refreshed.current) { refreshed.current = true; void prepare("refresh"); }
       else setError("播放失败，请切换播放流或手动重试。");

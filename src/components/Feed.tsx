@@ -102,19 +102,44 @@ export default function Feed({media, position, active=true, preparing=false, err
   const [rotation, setRotation] = useState(0);
   useEffect(() => { setRotation(0); }, [playKey]); // 换片时回正
   const [idle, setIdle] = useState(false);
-  const idleTimer = useRef<number | undefined>(undefined);
+  const idleRef = useRef(false), idleTimer = useRef<number | undefined>(undefined);
+  const setIdleState = (v: boolean) => { idleRef.current = v; setIdle(v); };
   const wake = useCallback(() => {
-    setIdle(false);
+    /* 只有真的从闲置态切回来才 setState，避免快速划过时反复触发 0→1 的淡入动画 */
+    if (idleRef.current) setIdleState(false);
     window.clearTimeout(idleTimer.current);
-    idleTimer.current = window.setTimeout(() => setIdle(true), 2800);
+    idleTimer.current = window.setTimeout(() => setIdleState(true), 2800);
   }, []);
   useEffect(() => {
-    if (!isDesktop) return undefined;
+    if (!isDesktop || preview) return undefined;
+    /* 挂在 window 上而不是靠播放器根节点冒泡：慢加载/自动换线路期间，
+       某些浮层会截走 pointermove，鼠标在画面上移动就唤不醒控制条；
+       只有碰到仍有 pointer-events 的进度条那一行才恢复。捕获阶段监听可绕开。 */
+    let last = 0;
+    const onMove = (e: PointerEvent) => {
+      if (!e.movementX && !e.movementY) return;
+      const now = performance.now();
+      if (now - last < 80) return;
+      last = now;
+      wake();
+    };
+    const onDown = () => wake();
+    window.addEventListener("pointermove", onMove, true);
+    window.addEventListener("pointerdown", onDown, true);
+    window.addEventListener("wheel", onDown, { capture: true, passive: true });
     wake();
-    return () => window.clearTimeout(idleTimer.current);
-  }, [isDesktop, wake]);
+    return () => {
+      window.removeEventListener("pointermove", onMove, true);
+      window.removeEventListener("pointerdown", onDown, true);
+      window.removeEventListener("wheel", onDown, true);
+      window.clearTimeout(idleTimer.current);
+      idleRef.current = false;
+    };
+  }, [isDesktop, preview, wake]);
+  /* 换片/自动换线路后，上一路留下的闲置态别带过来 */
+  useEffect(() => { wake(); }, [playKey, wake]);
   useEffect(() => {
-    if (paused) { setIdle(false); window.clearTimeout(idleTimer.current); }
+    if (paused) { setIdleState(false); window.clearTimeout(idleTimer.current); }
   }, [paused]);
   const [fullscreen, setFullscreen] = useState(false);
 
@@ -585,7 +610,7 @@ export default function Feed({media, position, active=true, preparing=false, err
       style={{touchAction:!isDesktop&&!panel?'none':undefined,transform:swipe.offset ? 'translate3d(0,' + swipe.offset + 'px,0)' : undefined,transition:swipe.settling?'transform 220ms cubic-bezier(.2,.7,.2,1)':'none'}}
       className={`hg-player-ui mode-${mode} absolute inset-0 overflow-hidden bg-black player-root ${controlsLocked ? "is-locked" : ""} ${isDesktop ? "player-surface" : ""} ${theater ? "is-theater" : ""} ${!preview && isDesktop && idle && !paused && !panel ? "is-idle" : ""}`}
       onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd} onTouchCancel={onTouchEnd}
-      onPointerDown={onDown} onPointerMove={e => { if (isDesktop) wake(); else onMove(e); }}
+      onPointerDown={onDown} onPointerMove={e => { if (!isDesktop) onMove(e); }}
       onPointerUp={e=>onUp(e,false)} onPointerCancel={e=>onUp(e,true)} onLostPointerCapture={e=>onUp(e,true)}>
       <div className="absolute inset-0" inert={controlsLocked}>
       {/* 氛围背景（全屏时隐藏，避免透出封面底图） */}

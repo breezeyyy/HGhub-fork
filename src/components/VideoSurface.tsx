@@ -86,14 +86,32 @@ export default forwardRef<VideoHandle, Props>(function VideoSurface(props, forwa
     const visibility=()=>{if(document.hidden){resume=!v.paused;v.pause();hls.current?.stopLoad();}else if(resume){resume=false;if(latest.current.active){hls.current?.startLoad(v.currentTime);play();}}};
     v.muted=p.muted;v.volume=p.volume;v.playbackRate=p.rate;
     v.addEventListener("loadedmetadata",metadata);v.addEventListener("error",fail);v.addEventListener("playing",playing);v.addEventListener("pause",paused);v.addEventListener("ended",finish);v.addEventListener("timeupdate",timeUpdate);v.addEventListener("seeked",seeked);document.addEventListener("visibilitychange",visibility);
+    let syncLevelSize = () => {};
     if(p.media.format==="hls"&&hlsPlaybackPath(v)==="mse"){
       const engine=new Hls({enableWorker:true,workerPath,autoStartLoad:p.active&&!document.hidden,startPosition:Math.max(0,p.position),backBufferLength:30,interstitialsController:undefined,contentSteeringController:undefined,enableInterstitialPlayback:false});
       hls.current=engine;engine.loadSource(p.media.url);engine.attachMedia(v);
       const collectLevels=()=>{
-        levelsRef.current=engine.levels.map((level,i)=>({index:i,height:level.height||undefined,bitrate:level.bitrate||undefined,label:level.height?`${level.height}P`:`档位 ${i+1}`}));
+        levelsRef.current=engine.levels.map((level,i)=>{
+          const height=level.height||undefined;
+          /* 很多 master m3u8 不写 RESOLUTION，hls.js 只能拿到码率。
+             这里按码率给一个大致档位，避免界面出现没意义的「档位 1」。 */
+          const bitrate=level.bitrate||undefined;
+          const guess=height?`${height}P`:bitrate&&bitrate>=8_000_000?"2160P":bitrate&&bitrate>=4_000_000?"1080P":bitrate&&bitrate>=2_000_000?"720P":bitrate&&bitrate>=1_000_000?"480P":bitrate?"360P":"原画";
+          return {index:i,height,bitrate,label:guess};
+        });
         currentLevelRef.current=engine.currentLevel??-1;
         publishLevels(currentLevelRef.current);
       };
+      /* 当前档真正解出画面后，用实际分辨率把估算值纠正过来（竖屏取短边） */
+      const syncLevelSize=()=>{
+        const el=ref.current, i=Math.max(0,currentLevelRef.current), level=levelsRef.current[i];
+        if(!el||!level||!el.videoWidth||!el.videoHeight)return;
+        const h=Math.min(el.videoWidth,el.videoHeight);
+        if(h===level.height)return;
+        levelsRef.current[i]={...level,height:h,label:`${h}P`};
+        publishLevels(currentLevelRef.current);
+      };
+      v.addEventListener("loadeddata",syncLevelSize);v.addEventListener("resize",syncLevelSize);
       engine.on(Hls.Events.MANIFEST_PARSED,collectLevels);
       engine.on(Hls.Events.LEVELS_UPDATED,collectLevels);
       engine.on(Hls.Events.LEVEL_SWITCHED,(_,data)=>{currentLevelRef.current=data.level;publishLevels(data.level);});
@@ -103,7 +121,7 @@ export default forwardRef<VideoHandle, Props>(function VideoSurface(props, forwa
     if(v.requestVideoFrameCallback)firstFrame=v.requestVideoFrameCallback(()=>{if(!disposed){playbackTiming(p.media.sessionId,'first-frame',started);if(p.media.requestedAt!==undefined)playbackTiming(p.media.sessionId,'intent-to-first-frame',p.media.requestedAt);}});
     const expiry=p.media.playback.expiresAt;
     const timer=expiry?window.setTimeout(fail,Math.max(1000,Math.min(2_147_483_647,expiry-Date.now()-5000))):undefined;
-    return()=>{disposed=true;playAttempt.current++;if(firstFrame!==undefined)v.cancelVideoFrameCallback(firstFrame);clearTimeout(timer);activity(false);document.removeEventListener("visibilitychange",visibility);v.removeEventListener("loadedmetadata",metadata);v.removeEventListener("error",fail);v.removeEventListener("playing",playing);v.removeEventListener("pause",paused);v.removeEventListener("ended",finish);v.removeEventListener("timeupdate",timeUpdate);v.removeEventListener("seeked",seeked);hls.current?.destroy();hls.current=null;v.pause();v.removeAttribute("src");v.load();};
+    return()=>{disposed=true;playAttempt.current++;if(firstFrame!==undefined)v.cancelVideoFrameCallback(firstFrame);clearTimeout(timer);activity(false);document.removeEventListener("visibilitychange",visibility);v.removeEventListener("loadedmetadata",metadata);v.removeEventListener("error",fail);v.removeEventListener("playing",playing);v.removeEventListener("pause",paused);v.removeEventListener("ended",finish);v.removeEventListener("timeupdate",timeUpdate);v.removeEventListener("seeked",seeked);v.removeEventListener("loadeddata",syncLevelSize);v.removeEventListener("resize",syncLevelSize);hls.current?.destroy();hls.current=null;v.pause();v.removeAttribute("src");v.load();};
   },[props.media.sessionId,props.media.version]);
   useEffect(()=>{const v=ref.current;if(v){v.muted=props.muted;v.volume=props.volume;v.playbackRate=props.rate;}},[props.muted,props.volume,props.rate]);
   useEffect(()=>{if(!props.active||document.hidden){ref.current?.pause();hls.current?.stopLoad();}else if(hls.current)hls.current.startLoad(ref.current?.currentTime||props.position);},[props.active,props.media.sessionId,props.media.version]);

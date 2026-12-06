@@ -259,6 +259,13 @@ export default function Feed({media, position, active=true, preparing=false, err
   const lineList: LineOption[] = lineChoices?.length ? lineChoices : [{ id: "default", label: "主线" }];
   const lineCurrent = lineChoices?.length ? (lineSelected || lineChoices[0].id) : "default";
   const qualityNote = qualityList.length <= 1 ? "当前片源未提供多档清晰度，可在插件设置里切换线路或换源。" : undefined;
+  /* 控制条和小窗共用同一个「当前清晰度」文字，别一处显示 480P、一处显示「默认」 */
+  const qualityBadgeText = hlsLevels.length
+    ? (hlsLevels.length > 1 && hlsLevel < 0 ? "自动"
+      : (hlsLevels[Math.max(0, hlsLevel)]?.height ? `${hlsLevels[Math.max(0, hlsLevel)]!.height}P` : hlsLevels[Math.max(0, hlsLevel)]?.label))
+    : (vsize.w && vsize.h ? `${Math.min(vsize.w, vsize.h)}P` : qualityBadge || qualityLabel || "原画");
+  const displayQualityList = qualityList.length === 1 && qualityChoices?.length === 1
+    ? [{ ...qualityList[0], label: qualityBadgeText }] : qualityList;
   const chooseQuality = (key: number | "auto") => {
     if (hlsLevels.length > 1) { videoRef.current?.setLevel(key); return; }
     if (key !== "auto") onQualitySelect?.(key);
@@ -860,12 +867,8 @@ export default function Feed({media, position, active=true, preparing=false, err
           visible={active && (!isDesktop || !idle || paused || !!panel)}
           seekEnabled={active && !controlsLocked}
           seekKey={playKey}
-          qualityLabel={hlsLevels.length
-            ? (hlsLevels.length > 1 && hlsLevel < 0 ? "自动"
-              : (hlsLevels[Math.max(0, hlsLevel)]?.height ? `${hlsLevels[Math.max(0, hlsLevel)]!.height}P` : hlsLevels[Math.max(0, hlsLevel)]?.label))
-            /* 源没给清晰度字段时，用实际解码出的分辨率当按钮文字（短边当清晰度，竖屏也合适） */
-            : (vsize.w && vsize.h ? `${Math.min(vsize.w, vsize.h)}P` : qualityBadge || qualityLabel || "原画")}
-          qualityChoices={qualityList} qualitySelected={qualityCurrent} onQualitySelect={chooseQuality}
+          qualityLabel={qualityBadgeText}
+          qualityChoices={displayQualityList} qualitySelected={qualityCurrent} onQualitySelect={chooseQuality}
           lineChoices={lineList} lineSelected={lineCurrent} onLineSelect={id => onLineSelect?.(id)}
           qualityNote={qualityNote}
           preview={media ? { url: media.url, format: media.format } : null}

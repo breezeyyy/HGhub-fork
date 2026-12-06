@@ -84,6 +84,19 @@ export function useAssetUrls(pluginId: string, assets: ImageRef[]) {
   useEffect(()=>()=>{for(const id of sessions.current)releaseMedia(id);sessions.current=[];},[]);
   return urls;
 }
+/**
+ * 封面图：某些站点的图片 CDN 会偶发 502/超时，直接 <img> 就永久留一块空白。
+ * 这里失败后换一个查询参数重试一次；再失败退回标题占位，不显示破图。
+ */
+export function CoverImage({ src, title, className, fill = false }: { src: string; title: string; className?: string; fill?: boolean }) {
+  const [attempt, setAttempt] = useState(0), [failed, setFailed] = useState(false);
+  useEffect(() => { setAttempt(0); setFailed(false); }, [src]);
+  if (failed) return fill ? null : <span className={className}>{title.slice(0, 2)}</span>;
+  const retrySrc = attempt ? `${src}${src.includes("?") ? "&" : "?"}retry=${attempt}` : src;
+  return <img src={retrySrc} alt="" aria-hidden="true" loading="lazy" decoding="async" className={className}
+    onError={() => { if (attempt < 1) setAttempt(a => a + 1); else setFailed(true); }} />;
+}
+
 export default function MediaCards({ pluginId, items, open, landscape=false }: {pluginId:string;items:MediaItem[];open:(item:MediaItem,play?:boolean)=>void;landscape?:boolean}) {
   const assets=items.flatMap(i=>(landscape?i.backdrop||i.cover:i.cover)?[landscape?i.backdrop||i.cover!:i.cover!]:[]);
   const urls=useAssetUrls(pluginId,assets);
@@ -106,7 +119,7 @@ export default function MediaCards({ pluginId, items, open, landscape=false }: {
       if(mayPreview(item)){setPreviewing(old=>[...old,item.id]);return;}
       stopAll();open(item);
     };
-    return <button className="hpp-media-card" key={`${item.id}-${index}`} title={item.title} onClick={click} aria-label={preview?`${item.title} · 预览中，再次点击播放`:mayPreview(item)?`${item.title} · 点击预览，再点播放`:`${item.title}`}><div className="hpp-poster" data-fit={fit}>{cover?<>{fit==="contain"&&<img className="hg-cover-fill" src={cover} alt="" aria-hidden="true"/>}<img src={cover} alt="" loading="lazy" decoding="async"/></>:<span>{item.title.slice(0,2)}</span>}{item.badge&&<small>{item.badge}</small>}{preview&&<CardPreview pluginId={pluginId} mediaId={item.id} onNotSingle={()=>{setPreviewing(old=>old.filter(id=>id!==item.id));open(item);}}/>}</div><strong>{item.title}</strong>{meta?<p>{meta}</p>:null}</button>;
+    return <button className="hpp-media-card" key={`${item.id}-${index}`} title={item.title} onClick={click} aria-label={preview?`${item.title} · 预览中，再次点击播放`:mayPreview(item)?`${item.title} · 点击预览，再点播放`:`${item.title}`}><div className="hpp-poster" data-fit={fit}>{cover?<>{fit==="contain"&&<CoverImage src={cover} title={item.title} className="hg-cover-fill" fill/>}<CoverImage src={cover} title={item.title}/></>:<span>{item.title.slice(0,2)}</span>}{item.badge&&<small>{item.badge}</small>}{preview&&<CardPreview pluginId={pluginId} mediaId={item.id} onNotSingle={()=>{setPreviewing(old=>old.filter(id=>id!==item.id));open(item);}}/>}</div><strong>{item.title}</strong>{meta?<p>{meta}</p>:null}</button>;
   })}</div>;
 }
 
@@ -115,7 +128,7 @@ export function RowCard({ v, onOpen, cover, ratio = "16 / 9" }: { v: MediaItem; 
   return (
     <button onClick={onOpen} className="legacy-row-card text-left pressable group" title={v.title}>
       <div className="hg-cover-box relative w-full rounded-(--r-sm) overflow-hidden bg-s1 elev-1" style={{ aspectRatio: ratio }} data-fit={fit}>
-        {cover ? <>{fit === "contain" && <img src={cover} alt="" aria-hidden="true" loading="lazy" className="hg-cover-fill absolute inset-0 w-full h-full object-cover" />}<img src={cover} alt="" loading="lazy" className="absolute inset-0 w-full h-full object-cover" /></> : <span className="absolute inset-0 grid place-items-center text-mut">{v.title.slice(0,2)}</span>}
+        {cover ? <>{fit === "contain" && <CoverImage src={cover} title={v.title} fill className="hg-cover-fill absolute inset-0 w-full h-full object-cover" />}<CoverImage src={cover} title={v.title} className="absolute inset-0 w-full h-full object-cover" /></> : <span className="absolute inset-0 grid place-items-center text-mut">{v.title.slice(0,2)}</span>}
         <div className="absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-t from-black/75 to-transparent" />
         <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded-md text-[8.5px] font-bold brand-grad">
           {v.badge || (v.status === "finished" ? "完结" : v.episodeCount ? `${v.episodeCount}集` : v.type || "")}

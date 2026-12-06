@@ -29,8 +29,10 @@ use tokio_util::sync::CancellationToken;
 const MAX_RESOURCE: usize = 8 * 1024 * 1024;
 static MEDIA_TRANSFERS: once_cell::sync::Lazy<Arc<tokio::sync::Semaphore>> =
     once_cell::sync::Lazy::new(|| Arc::new(tokio::sync::Semaphore::new(6)));
+/* 封面走的独立并发槽：以前只有 2 条，几十上百张卡片时要排队很久，
+   看起来就是「部分源封面加载不出来」，但视频走 MEDIA_TRANSFERS 是好的。 */
 static IMAGE_TRANSFERS: once_cell::sync::Lazy<Arc<tokio::sync::Semaphore>> =
-    once_cell::sync::Lazy::new(|| Arc::new(tokio::sync::Semaphore::new(2)));
+    once_cell::sync::Lazy::new(|| Arc::new(tokio::sync::Semaphore::new(8)));
 mod preload;
 mod refresh;
 mod subtitles;
@@ -316,20 +318,26 @@ impl PluginManager {
         let id = uuid::Uuid::new_v4().to_string();
         let mut urls = vec![];
         for asset in assets {
-            let asset = crate::model::resource(asset, meta.allow_insecure_http)?;
-            let mut asset = if let Some(url) = asset.as_str() {
-                json!({"url":url})
-            } else {
-                asset
-            };
-            asset["transforms"] = json!({"image":asset["transform"]});
-            let index = session.register(resource(
-                plugin_id,
-                &asset,
-                effective_headers(&meta, &asset["headers"])?,
-                "image",
-            )?)?;
-            urls.push(format!("{base}/hpp/{id}/{index}"));
+            /* 一张封面地址不合法不能毁掉整批：以前这里用 ? 直接返回，
+               200 张里有一张坏图，整个 assets.prepare 就失败、整批封面全空。
+               坏图留空串，前端会退回标题占位，其余照常显示。 */
+            let prepared = (|| -> Result<String> {
+                let asset = crate::model::resource(asset, meta.allow_insecure_http)?;
+                let mut asset = if let Some(url) = asset.as_str() {
+                    json!({"url":url})
+                } else {
+                    asset
+                };
+                asset["transforms"] = json!({"image":asset["transform"]});
+                let index = session.register(resource(
+                    plugin_id,
+                    &asset,
+                    effective_headers(&meta, &asset["headers"])?,
+                    "image",
+                )?)?;
+                Ok(format!("{base}/hpp/{id}/{index}"))
+            })();
+            urls.push(prepared.unwrap_or_default());
         }
         let mut all = self.sessions.sessions.lock().unwrap();
         if all.len() >= 64 {

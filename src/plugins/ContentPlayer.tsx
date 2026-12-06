@@ -61,6 +61,7 @@ export default function ContentPlayer({ plugin, action, contentId, active = true
     {active && !busy && choices?.external && <ExternalPlayback key={choices.external.url} target={choices.external}/>}
     <Notice error={error}/><div className="hpp-player-box legacy-inline-player">{media && active ? <PluginPlayer media={media} preparing={busy} active={!busy} position={action === "live.prepare" ? 0 : position.current}
       qualityChoices={qualityChoices} qualitySelected={effectiveChoices?.streamIndex ?? 0}
+      qualityBadge={(() => { const s=effectiveChoices?.streams.find(x=>x.index===(effectiveChoices?.streamIndex??0)); return s?.height?`${s.height}P`:(s?.label||undefined); })()}
       onQualitySelect={index => { if (index === "auto") return; if (choices?.resolver) change({ resolverStreamIndex: index }); else change({ streamIndex: index }); }}
       lineChoices={lineChoices} lineSelected={choices?.resolverRoute?.selectedId || choices?.source.serverId || lineChoices[0]?.id}
       onLineSelect={id => { if (choices?.resolverRoute) change({ resolverId: id, resolverHost: choices.resolverRoute.host, resolverStreamIndex: 0 }); else change({ serverId: id, streamIndex: 0, resolverStreamIndex: 0 }); }}

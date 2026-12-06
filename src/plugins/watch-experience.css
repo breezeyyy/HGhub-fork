@@ -53,6 +53,8 @@
 .mode-full .desktop-control-row{gap:8px}
 .mode-full .player-volume{order:0}
 .mode-full .player-control-spacer{order:1}
+/* 画质和倍速同一组，紧跟在倍速左边（DOM 里画质就在倍速前面）。 */
+.mode-full .player-quality-slot{order:2}
 .mode-full .player-speed-slot{order:2}
 .mode-full .desktop-control-row>.player-control:not(.primary-play){order:3}
 .mode-full .desktop-control-row>.player-control[aria-label="上一集"],.mode-full .desktop-control-row>.player-control[aria-label="下一集"]{order:0}

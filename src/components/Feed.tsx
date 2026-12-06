@@ -20,7 +20,7 @@ type SurfacePanel = PlayerPanel | "more";
 export interface FeedPresentation {
   playIntent?: number; mode?: "preview" | "full"; onOpenDetail?: () => void;
   title?: string; author?: string; description?: string; score?: number; poster?: string;
-  episodeLabel?: string; qualityLabel?: string; episodeCount?: number; favorite?: boolean; onFavorite?: () => void;
+  episodeLabel?: string; qualityLabel?: string; qualityBadge?: string; episodeCount?: number; favorite?: boolean; onFavorite?: () => void;
   panels?: Partial<Record<PlayerPanel, ReactNode>>; social?: ReactNode;
   /** 画质面板：HLS 多档优先级更高；HLS 没多档时用插件返回的播放流。 */
   qualityChoices?: QualityOption[]; qualitySelected?: number | "auto"; onQualitySelect?: (index: number | "auto") => void;
@@ -39,7 +39,7 @@ export interface FeedProps extends FeedPresentation {
 /** Restored from 5f88442 Feed: shared desktop chrome and mobile gestures.
  * Plugin adapters own metadata, sessions and persistence; this component owns presentation. */
 export default function Feed({media, position, active=true, preparing=false, error="", onRetry, onPosition, onFailure, onPlaying, onStopped, onEnded, onBuffer, onWaiting,
- title="", author="", description="", score, poster:posterUrl, episodeLabel="", qualityLabel, episodeCount=0, favorite=false, onFavorite,
+ title="", author="", description="", score, poster:posterUrl, episodeLabel="", qualityLabel, qualityBadge, episodeCount=0, favorite=false, onFavorite,
  playIntent=0, mode="full", onOpenDetail, panels={}, social, qualityChoices, qualitySelected, onQualitySelect, lineChoices, lineSelected, onLineSelect, onPanelChange, onBack, onNext, onPrevious, onNextEpisode, onPreviousEpisode, queueIndex=0, total=1, previousPreview, nextPreview}: FeedProps) {
   const store=useStore(), {muted,setMuted,volume,setVolume}=store;
   const activeRef = useRef(active); activeRef.current = active;
@@ -860,7 +860,11 @@ export default function Feed({media, position, active=true, preparing=false, err
           visible={active && (!isDesktop || !idle || paused || !!panel)}
           seekEnabled={active && !controlsLocked}
           seekKey={playKey}
-          qualityLabel={hlsLevels.length > 1 ? (hlsLevel < 0 ? "自动" : hlsLevels[hlsLevel]?.label) : (qualityLabel || qualityChoices?.[typeof qualitySelected === "number" ? qualitySelected : 0]?.label)}
+          qualityLabel={hlsLevels.length
+            ? (hlsLevels.length > 1 && hlsLevel < 0 ? "自动"
+              : (hlsLevels[Math.max(0, hlsLevel)]?.height ? `${hlsLevels[Math.max(0, hlsLevel)]!.height}P` : hlsLevels[Math.max(0, hlsLevel)]?.label))
+            /* 源没给清晰度字段时，用实际解码出的分辨率当按钮文字（短边当清晰度，竖屏也合适） */
+            : (vsize.w && vsize.h ? `${Math.min(vsize.w, vsize.h)}P` : qualityBadge || qualityLabel || "原画")}
           qualityChoices={qualityList} qualitySelected={qualityCurrent} onQualitySelect={chooseQuality}
           lineChoices={lineList} lineSelected={lineCurrent} onLineSelect={id => onLineSelect?.(id)}
           qualityNote={qualityNote}

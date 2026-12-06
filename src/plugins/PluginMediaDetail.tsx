@@ -427,6 +427,7 @@ export default function PluginMediaDetail({ plugin, mediaId, onBack, manage, act
       qualityChoices={qualityChoices} qualitySelected={qualitySelected} onQualitySelect={chooseQuality}
       lineChoices={lineChoices} lineSelected={lineSelected} onLineSelect={chooseLine}
       qualityLabel={effectiveChoices?.streams.find(s=>s.index===effectiveChoices.streamIndex)?.label}
+      qualityBadge={(() => { const s=effectiveChoices?.streams.find(x=>x.index===qualitySelected); return s?.height?`${s.height}P`:(s?.label||undefined); })()}
       episodeLabel={episode?.label||String(episode?.episodeNumber??episode?.index??1)} episodeCount={detail?.episodeCount||entryItem?.episodeCount||currentList?.episodes.length}
       social={detail&&active?<MediaInteractions compact plugin={plugin} detail={detail}/>:undefined}
       onBack={fullPlayback ? leavePlayback : onBack} favorite={!!entry?.favorite} onFavorite={detail||entryItem?()=>void host.put(plugin.meta.id,(detail||entryItem)!,{favorite:!entry?.favorite}).catch(e=>setError(pluginError(e))):undefined}

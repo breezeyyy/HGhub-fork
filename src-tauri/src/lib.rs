@@ -157,6 +157,26 @@ pub fn run() {
         )
         .setup(|app| {
             trace_boot("setup 开始");
+            /* 窗口在配置里是 visible:false / focus:false，这里按需显示。
+               调试时带 HGHUB_HEADLESS=1 启动就完全不弹窗，WebView2 仍在后台渲染，
+               CDP 调试与截图照常可用 —— 跑自动化不会再抢前台打断操作。 */
+            #[cfg(desktop)]
+            {
+                let headless = std::env::var_os("HGHUB_HEADLESS").is_some();
+                if let Some(window) = app.get_webview_window("main") {
+                    trace_boot(&format!(
+                        "headless={headless} 窗口可见={:?}",
+                        window.is_visible()
+                    ));
+                    if !headless {
+                        let _ = window.show();
+                        let _ = window.set_focus();
+                        trace_boot(&format!("显示窗口后可见={:?}", window.is_visible()));
+                    }
+                } else {
+                    trace_boot("headless: 取不到主窗口");
+                }
+            }
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
             network_policy::bind_security(&dir);

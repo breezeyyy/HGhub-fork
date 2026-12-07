@@ -896,3 +896,17 @@
 /* .hpp-scope 是 flex 项，默认按内容宽度收缩（收起时 733px、展开时 892px），
    导致「已选来源」按钮跟着左右跳。撑满整行，按钮才稳定贴在最右侧。 */
 .refined-search .refined-scope > .hpp-scope {width:100%;min-width:0}
+
+/* ── 插件导入预览：按版本过滤 ────────────────────────────────────────
+   已安装且同版本的默认不显示（导入也是原地覆盖），低版本只在勾了
+   「允许导入更低版本」时出现，并单独标出来。 */
+.hpp-distribution-hidden {font-size:11.5px;opacity:.72;margin-top:6px;line-height:1.6}
+.hpp-distribution-item.is-downgrade {
+  background:color-mix(in srgb, var(--p-danger) 9%, transparent);
+  border-radius:10px;padding-left:12px;padding-right:12px;
+}
+.hpp-distribution-item .hpp-version-tag {
+  display:inline-block !important;margin-top:5px;padding:1px 8px;
+  border-radius:999px;background:var(--p-tint);color:var(--p-danger);
+  opacity:1 !important;font-size:10.5px !important;font-weight:600;line-height:1.7 !important;
+}

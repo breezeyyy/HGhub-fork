@@ -111,9 +111,34 @@ function LibraryCard({entry,open,history,fail,compact=false,selection}:{compact?
     <p className="hpp-muted">{installed?.meta.name||"来源已移除"}{history&&progress?` · 看到 ${Math.floor(progress.positionSec/60)}:${String(Math.floor(progress.positionSec%60)).padStart(2,"0")}`:""}</p>
     {compact&&<button className="primary library-continue" disabled={!plugin?.methods.includes("media.getDetail")} onClick={()=>open(entry.pluginId,entry.mediaId)}>{progress?"继续观看":"查看作品"}</button>}
     {menu&&<div className="library-card-menu" style={{left:menu.x,top:menu.y}} onClick={e=>e.stopPropagation()}>
-      <button onClick={()=>{setMenu(null);unfavorite();}}>取消收藏</button>
+      {entry.favorite&&<button onClick={()=>{setMenu(null);unfavorite();}}>取消收藏</button>}
+      <AssociatedSources entry={entry} open={open}/>
     </div>}
   </article>;
+}
+/** 右键菜单里的「关联来源」：同一部作品在其它片源里的条目。 */
+function AssociatedSources({ entry, open }: { entry: LibraryEntry; open: OpenMedia }) {
+  const host = useHost(), request = usePluginRequests(), [expanded, setExpanded] = useState(false);
+  const [sources, setSources] = useState<LibraryEntry[]>([]), [error, setError] = useState("");
+  useEffect(() => {
+    if (!expanded) return;
+    let live = true;
+    void request<LibraryEntry[]>("library.sources.get", { pluginId: entry.pluginId, mediaId: entry.mediaId }).then(result => { if (live) setSources(result); }).catch(e => { if (live) setError(pluginError(e)); });
+    return () => { live = false; request.cancelAll(); };
+  }, [expanded, entry.pluginId, entry.mediaId, request]);
+  return <div className="library-menu-section">
+    <button aria-expanded={expanded} onClick={() => setExpanded(v => !v)}>关联来源</button>
+    {expanded && <>
+      <Notice error={error}/>
+      {sources.filter(e => host.prefs.mature || !host.plugins.find(p => p.meta.id === e.pluginId)?.meta.mature).map(source => {
+        const plugin = host.sources.find(p => p.meta.id === source.pluginId);
+        return <p key={libraryKey(source.pluginId, source.mediaId)}>
+          <button disabled={!plugin?.methods.includes("media.getDetail")} onClick={() => open(source.pluginId, source.mediaId)}>{source.item.title} · {plugin?.meta.name || source.pluginId}{plugin ? "" : " · 来源不可用"}</button>
+        </p>;
+      })}
+      {!sources.length && !error && <p className="hpp-muted">尚未关联其他来源</p>}
+    </>}
+  </div>;
 }
 function Account({ plugin: p, open, manage }: { plugin: InstalledPlugin; open: OpenMedia; manage: () => void }) {
   const request = usePluginRequests(), epoch = useRef(0);

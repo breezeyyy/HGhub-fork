@@ -866,10 +866,13 @@
 /* 桌面端右键菜单：取消收藏 */
 .library-card-menu {
   position:fixed;z-index:80;
-  min-width:132px;padding:4px;
+  min-width:150px;max-width:260px;padding:4px;
   background:var(--p-s1);border:1px solid var(--surface-border, #8883);
   border-radius:10px;box-shadow:0 10px 28px #0006;
 }
+.library-card-menu .library-menu-section {border-top:1px solid var(--surface-border, #8883);margin-top:4px;padding-top:4px}
+.library-card-menu .library-menu-section > p {margin:2px 0}
+.library-card-menu .library-menu-section > p button {font-size:11.5px;color:var(--p-mut);text-align:left;line-height:1.35}
 .library-card-menu button {
   display:block;width:100%;text-align:left;
   padding:8px 10px;border-radius:6px;background:transparent;
@@ -879,3 +882,17 @@
 /* 热门搜索：每个来源一块，并排铺开，一次能看到好几个来源的热词 */
 .refined-trending-grid {display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px;margin-top:20px}
 .refined-mobile .refined-trending-grid {grid-template-columns:minmax(0,1fr);gap:10px;margin-top:12px}
+
+/* 检索页展开「已选来源」时页面变高，滚动条出现/消失会让右上角那颗按钮横向跳一下。
+   预留滚动条位置，宽度就不会变。 */
+.refined-search .refined-search-scroll {scrollbar-gutter:stable}
+.refined-search .legacy-search-tabs {scrollbar-gutter:auto}
+
+/* 桌面端片库：收藏与历史统一用 16:9 横版卡片（追更那种小缩略图卡片除外） */
+.hpp-library-page .hpp-local-entry:not(.library-tracking-card) .hpp-poster {aspect-ratio:16 / 9}
+@media(min-width:901px) {
+  .hpp-library-page .hpp-local-library {grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:20px}
+}
+/* .hpp-scope 是 flex 项，默认按内容宽度收缩（收起时 733px、展开时 892px），
+   导致「已选来源」按钮跟着左右跳。撑满整行，按钮才稳定贴在最右侧。 */
+.refined-search .refined-scope > .hpp-scope {width:100%;min-width:0}

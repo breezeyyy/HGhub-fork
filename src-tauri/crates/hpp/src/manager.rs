@@ -512,6 +512,11 @@ impl PluginManager {
         let mut endpoint = Value::Null;
         let mut was_enabled = true;
         let mut previous = None;
+        /* 覆盖导入同一个插件时，订阅关系（source/origin）默认沿用旧的：
+           「粘贴代码 / 选本地文件」这类导入不带来源信息，直接写成 None 会让这个插件
+           从此收不到更新（检查更新会显示「没有更新地址」）。 */
+        let mut old_source: Option<String> = None;
+        let mut old_origin: Option<PluginOrigin> = None;
         if let Some(p) = &existing {
             let p = p.lock().await;
             if expected_revision.is_some_and(|r| r != p.revision) {
@@ -525,6 +530,8 @@ impl PluginManager {
             settings = p.entry.settings.clone();
             endpoint = p.entry.endpoint.clone();
             was_enabled = p.entry.enabled;
+            old_source = p.entry.source.clone();
+            old_origin = p.entry.origin.clone();
             if !restoring && p.entry.usable {
                 previous = Some(distribution::Snapshot {
                     code: std::fs::read_to_string(self.root.join(&meta.id).join("plugin.js"))?,
@@ -565,11 +572,18 @@ impl PluginManager {
         // Keep stale references from reinitializing against a replaced file. Wait for the old
         // thread to finish before reopening storage/cookies, so final writes are visible.
         let old_code = std::fs::read(&file).ok();
+        /* 已有插件：只允许「仅安装，暂不启用」把它关掉，其余情况保持原来的启用状态，
+           不要把用户手动关掉的插件在导入时又悄悄打开。 */
+        let next_enabled = match (existing.is_some(), enabled) {
+            (true, Some(false)) => false,
+            (true, _) => was_enabled,
+            (false, value) => value.unwrap_or(was_enabled),
+        };
         let entry = IndexEntry {
             meta: meta.clone(),
-            enabled: enabled.unwrap_or(was_enabled),
-            source,
-            origin,
+            enabled: next_enabled,
+            source: source.or(old_source),
+            origin: origin.or(old_origin),
             usable: false,
             settings,
             endpoint,

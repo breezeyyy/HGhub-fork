@@ -18,6 +18,9 @@ import { publishSearchSources, useSearchSources } from "./searchSources";
 
 // Cache fulfilled metadata only. A view owns its in-flight request and may cancel it.
 const categoryTrees = new Map<string, { revision: string; tree: Category[] }>();
+/** 分类目录的选中位置。切到检索页再回来页面会整块重挂载，state 会丢，放模块里留住。
+ *  键：d:插件ID（桌面目录）、m:插件ID（手机分类）、s:插件ID:入口分类（源内子分类） */
+const categoryViewSelection = new Map<string, string>();
 
 export type OpenMedia = (pluginId:string,mediaId:string,autoPlay?:boolean)=>void;
 export function BrowseFrame({title,children,tools}:{title:string;children:React.ReactNode;tools?:React.ReactNode}) {
@@ -111,11 +114,13 @@ function MobileCategory({visible,current,selected,setSelected,groups,prefs,setPr
   activeGroup:string|null;setActiveGroup:(id:string|null)=>void;counts:{all:number;ungrouped:number;byGroup:Record<string,number>};
   open:OpenMedia;manage:()=>void;entries:React.ReactNode;needsEntries:boolean;
 }) {
-  const [tree,setTree]=useState<Category[]>([]),[cat,setCat]=useState("");
+  const catKey=`m:${current?.meta.id||""}`;
+  const [tree,setTree]=useState<Category[]>([]),[cat,setCatState]=useState("");
+  const setCat=(id:string)=>{ if(id)categoryViewSelection.set(catKey,id);else categoryViewSelection.delete(catKey); setCatState(id); };
   const request=usePluginRequests(),bodyRef=useRef<HTMLDivElement>(null),railRef=useRef<HTMLElement>(null);
   const hasCatalog=!!current?.methods.includes("catalog.getCategories");
   useEffect(()=>{
-    setTree([]);setCat("");
+    setTree([]);setCatState(categoryViewSelection.get(`m:${current?.meta.id||""}`)||"");
     if(!current||!hasCatalog)return;
     const cached=categoryTrees.get(current.meta.id);
     if(cached?.revision===current.revision){setTree(cached.tree);return;}
@@ -147,7 +152,7 @@ function MobileCategory({visible,current,selected,setSelected,groups,prefs,setPr
         {visible.map(p=>{
           const on=p.meta.id===current?.meta.id;
           return <div key={p.meta.id} className={on?"rail-group is-open":"rail-group"}>
-            <button className={on?"on":""} aria-pressed={on} onClick={()=>setSelected(p.meta.id)}><span className="rail-name">{p.meta.name}</span></button>
+            <button className={on?"on":""} aria-pressed={on} onClick={()=>{if(current)categoryViewSelection.set(`m:${current.meta.id}`,cat);setSelected(p.meta.id);}}><span className="rail-name">{p.meta.name}</span></button>
             {on&&tree.map(c=><div key={c.id} className="rail-children">
               <button className={activeCat===c.id?"on":""} aria-pressed={activeCat===c.id} onClick={()=>setCat(c.id)}>{c.label}</button>
               {c.children?.map(child=><button key={child.id} className={activeCat===child.id?"on is-child":"is-child"} aria-pressed={activeCat===child.id} onClick={()=>setCat(child.id)}>{child.label}</button>)}
@@ -165,7 +170,15 @@ function MobileCategory({visible,current,selected,setSelected,groups,prefs,setPr
 }
 function CategoryOverview({plugin,open}:{plugin:InstalledPlugin;open:OpenMedia}) {
   const {prefs:hostPrefs}=useHost(),app=useStore();
-  const request=usePluginRequests(),[tree,setTree]=useState<Category[]>([]),[selected,setSelected]=useState<Category|null>(null),[error,setError]=useState(""),[busy,setBusy]=useState(true),[attempt,setAttempt]=useState(0);
+  const request=usePluginRequests(),[tree,setTree]=useState<Category[]>([]),[error,setError]=useState(""),[busy,setBusy]=useState(true),[attempt,setAttempt]=useState(0);
+  const dirKey=`d:${plugin.meta.id}`;
+  const [selectedId,setSelectedId]=useState<string|null>(()=>categoryViewSelection.get(dirKey)||null);
+  const selected=tree.find(c=>c.id===selectedId)||null;
+  const setSelected=(category:Category|null)=>{
+    const id=category?.id||"";
+    if(id)categoryViewSelection.set(dirKey,id);else categoryViewSelection.delete(dirKey);
+    setSelectedId(category?.id||null);
+  };
   useEffect(()=>{let live=true;setBusy(true);setError("");const cached=categoryTrees.get(plugin.meta.id);const load=cached?.revision===plugin.revision?Promise.resolve(cached.tree):request<Category[]>("call",{id:plugin.meta.id,method:"catalog.getCategories",args:{}});void load.then(tree=>{if(live){categoryTrees.set(plugin.meta.id,{revision:plugin.revision,tree});setTree(tree);}}).catch(e=>{if(live)setError(pluginError(e));}).finally(()=>{if(live)setBusy(false);});return()=>{live=false;request.cancelAll();};},[plugin.meta.id,plugin.revision,attempt,request]);
   const content=selected?<CategorySource plugin={plugin} open={open} initialCategory={selected.id} title={selected.label}/>:<><Notice error={error}/>{error&&<button onClick={()=>setAttempt(v=>v+1)}>重试分类</button>}{busy?<CategoryOverviewSkeleton/>:tree.map(category=><CategoryPreview key={category.id} plugin={plugin} category={category} open={open} all={()=>setSelected(category)}/>)}{!busy&&!error&&!tree.length&&<div className="hpp-empty"><IGrid size={36}/><h2>这里还没有分类</h2><p>片源暂未提供分类内容。</p></div>}{!!tree.length&&<p className="hpp-end-note">— 已展示全部分类 —</p>}</>;
   const resultsRef=useRef<HTMLDivElement>(null);
@@ -198,11 +211,13 @@ function CategoryPreview({plugin,category,open,all}:{plugin:InstalledPlugin;cate
 }
 function CategorySource({plugin:p,open,initialCategory,title,hideTree}:{plugin:InstalledPlugin;open:OpenMedia;initialCategory?:string;title?:string;hideTree?:boolean}) {
   const {prefs:hostPrefs}=useHost(),app=useStore();
-  const metadata=usePluginRequests(),[tree,setTree]=useState<Category[]>([]),[category,setCategory]=useState(""),[error,setError]=useState(""),[filters,setFilters]=useState<Filter[]>([]),[sorts,setSorts]=useState<FilterOption[]>([]),[values,setValues]=useState<Record<string,string[]>>({}),[sort,setSort]=useState("");
+  const metadata=usePluginRequests(),[tree,setTree]=useState<Category[]>([]),[category,setCategoryState]=useState(""),[error,setError]=useState(""),[filters,setFilters]=useState<Filter[]>([]),[sorts,setSorts]=useState<FilterOption[]>([]),[values,setValues]=useState<Record<string,string[]>>({}),[sort,setSort]=useState("");
+  const catKey=`s:${p.meta.id}:${initialCategory||""}`;
+  const setCategory=(id:string)=>{ if(id)categoryViewSelection.set(catKey,id);else categoryViewSelection.delete(catKey); setCategoryState(id); };
   const list=usePagedPlugin<MediaItem>({plugin:p,method:"catalog.list",args:{categoryId:category,filters:values,sort:sort||undefined},enabled:!!category});
   const grid=useCardColumns<HTMLDivElement>(),rootRef=useRef<HTMLDivElement>(null);
-  useEffect(()=>{let live=true;const cached=categoryTrees.get(p.meta.id);const load=cached?.revision===p.revision?Promise.resolve(cached.tree):metadata<Category[]>("call",{id:p.meta.id,method:"catalog.getCategories",args:{}});void load.then(r=>{if(live){categoryTrees.set(p.meta.id,{revision:p.revision,tree:r});setTree(r);setCategory(initialCategory||r[0]?.children?.[0]?.id||r[0]?.id||"");}}).catch(e=>{if(live)setError(pluginError(e));});return()=>{live=false;};},[p.meta.id,p.revision,metadata]);
-  useEffect(()=>{if(!initialCategory)return;const cached=categoryTrees.get(p.meta.id)?.tree,c=cached?.find(x=>x.id===initialCategory);setCategory(c?.children?.[0]?.id||initialCategory);},[initialCategory,p.meta.id]);
+  useEffect(()=>{let live=true;const cached=categoryTrees.get(p.meta.id);const load=cached?.revision===p.revision?Promise.resolve(cached.tree):metadata<Category[]>("call",{id:p.meta.id,method:"catalog.getCategories",args:{}});void load.then(r=>{if(live){categoryTrees.set(p.meta.id,{revision:p.revision,tree:r});setTree(r);setCategory(categoryViewSelection.get(catKey)||initialCategory||r[0]?.children?.[0]?.id||r[0]?.id||"");}}).catch(e=>{if(live)setError(pluginError(e));});return()=>{live=false;};},[p.meta.id,p.revision,metadata]);
+  useEffect(()=>{if(!initialCategory||categoryViewSelection.has(catKey))return;const cached=categoryTrees.get(p.meta.id)?.tree,c=cached?.find(x=>x.id===initialCategory);setCategory(c?.children?.[0]?.id||initialCategory);},[initialCategory,p.meta.id]);
   useEffect(()=>{let live=true;setValues({});setSort("");const c=tree.flatMap(c=>[c,...c.children||[]]).find(c=>c.id===category);setFilters(c?.filters||[]);setSorts(c?.sorts||[]);if(category&&p.methods.includes("catalog.getFilters"))void metadata<{filters?:Filter[];sorts?:FilterOption[]}>("call",{id:p.meta.id,method:"catalog.getFilters",args:{categoryId:category}}).then(r=>{if(live){setFilters(r.filters||[]);setSorts(r.sorts||[]);}}).catch(e=>{if(live)setError(pluginError(e));});return()=>{live=false;};},[category]);
   // usePagedPlugin 在「同一批查询继续加载」时会保留 page，所以滚动加载、重试都不会闪；
   // 换分类/筛选/排序会清空 page，这时就该整块换成骨架屏，而不是把上一个分类的卡片留着

@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import type { InstalledPlugin } from "./client";
-import type { PluginGroup } from "./HostContext";
+import type { CardRatio, PluginGroup } from "./HostContext";
 import { ALL_CHIP, UNGROUPED, groupOf, orderedChipIds, orderedSources, assignGroup } from "./groups";
 import { SourceGroupMenu } from "./SourceGroupMenu";
 import { IChevR } from "../icons";
 import { useDragAutoScroll } from "./useDragAutoScroll";
 
 /** 桌面端分类页左侧树：分组 → 片源 → 该片源的其他内容入口。移动端仍用顶部胶囊布局。 */
-export function CategorySourceTree({ sources, groups, chipOrder, sourceOrder, activeGroup, onActive, selectedId, onSelect, assign, counts, onReorderGroups, onReorderSources, onManage }: {
+export function CategorySourceTree({ sources, groups, chipOrder, sourceOrder, activeGroup, onActive, selectedId, onSelect, assign, counts, onReorderGroups, onReorderSources, onManage, cardRatio, cardRatioBySource, onRatio }: {
   sources: InstalledPlugin[]; groups: PluginGroup[]; chipOrder: string[]; sourceOrder: string[];
   activeGroup: string | null; onActive: (id: string | null) => void;
   selectedId?: string; onSelect: (id: string) => void;
@@ -16,6 +16,8 @@ export function CategorySourceTree({ sources, groups, chipOrder, sourceOrder, ac
   onReorderGroups: (ids: string[]) => void;
   onReorderSources: (parent: string, ids: string[]) => void;
   onManage: (pluginId: string) => void;
+  cardRatio: CardRatio; cardRatioBySource: Record<string, CardRatio | "auto">;
+  onRatio: (pluginId: string, ratio: CardRatio | "auto") => void;
 }) {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [menu, setMenu] = useState<{ id: string; name: string; x: number; y: number } | null>(null);
@@ -155,7 +157,7 @@ export function CategorySourceTree({ sources, groups, chipOrder, sourceOrder, ac
         </div>;
       })}
     </nav>
-    {menu && <SourceGroupMenu menu={menu} groups={groups} chipOrder={chipOrder} onClose={() => setMenu(null)}
+    {menu && <SourceGroupMenu menu={menu} groups={groups} chipOrder={chipOrder} cardRatio={cardRatio} cardRatioBySource={cardRatioBySource} onClose={() => setMenu(null)}
       assign={groupId => {
         const pluginId = menu.id;
         const node = navRef.current?.querySelector<HTMLElement>(`[data-tree-item][data-tree-kind="source"][data-tree-id="${CSS.escape(pluginId)}"]`);
@@ -167,6 +169,7 @@ export function CategorySourceTree({ sources, groups, chipOrder, sourceOrder, ac
         assign(assignGroup(groups, pluginId, groupId));
         if (pluginId === selectedId && nextId) onSelect(nextId);
       }}
+      setRatio={ratio => onRatio(menu.id, ratio)}
       onManage={() => onManage(menu.id)} />}
   </aside>;
 }

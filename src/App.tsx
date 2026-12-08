@@ -102,7 +102,10 @@ function Application() {
             if(parent===ALL_CHIP||parent===UNGROUPED)host.setPrefs({sourceOrder:ids,order});
             else host.setPrefs({order,groups:host.prefs.groups.map(g=>g.id===parent?{...g,pluginIds:ids}:g)});
           }}
-          onManage={id=>manage(id)}/>:null}/>}<main className={`relative flex-1 min-w-0 overflow-hidden win-main ${app.watching?"is-watching-main":app.theater?"is-theater-main":""}`}>
+          onManage={id=>manage(id)}
+          cardRatio={host.prefs.cardRatio}
+          cardRatioBySource={host.prefs.cardRatioBySource}
+          onRatio={(id,ratio)=>{const next={...host.prefs.cardRatioBySource};if(ratio==="auto")delete next[id];else next[id]=ratio;host.setPrefs({cardRatioBySource:next});}}/>:null}/>}<main className={`relative flex-1 min-w-0 overflow-hidden win-main ${app.watching?"is-watching-main":app.theater?"is-theater-main":""}`}>
       <div className="absolute inset-0" inert={app.tab!=="home"||!!top} hidden={app.tab!=="home"||!!top} style={{bottom:isMobile&&!top&&!app.fs&&!app.clean&&!app.watching?"calc(40px + var(--sab, 0px))":0}}>
         <ImmersiveHome active={app.tab==="home"&&!top} open={open} manage={manage} settings={()=>app.push({kind:"settings"})}/>
       </div>

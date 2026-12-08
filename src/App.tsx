@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useStore, type Tab } from "./store";
+import { useStore, type Tab, type Page } from "./store";
 import { isMobile } from "./environment";
 import { DesktopRail, DesktopTitleBar } from "./components/DesktopChrome";
 import ResizeHandles from "./components/ResizeHandles";
@@ -58,6 +58,22 @@ function Application() {
     const first=orderedChipIds(host.prefs.chipOrder,host.prefs.groups).find(id=>id!==ALL_CHIP&&id!==UNGROUPED);
     if(first)app.setCategoryGroup(first);
   },[]);
+  /* 类 Vue keep-alive：四个页签第一次访问后就一直挂载，只切换 hidden/inert。
+     这样搜索词、分类目录、滚动位置、展开状态都不会因为切页被 useState 重置。
+     首页本来就是常驻的，这里只管其它三个。 */
+  const [visitedTabs,setVisitedTabs]=useState<Tab[]>(()=>[app.tab]);
+  useEffect(()=>{setVisitedTabs(old=>old.includes(app.tab)?old:[...old,app.tab]);},[app.tab]);
+  /* 栈页面同样保留最近 10 个。播放/直播/信息流会占媒体会话，弹栈时照旧卸载；
+     其余页面（插件中心、设置、分区、图文详情）弹栈后仍在 DOM 里，只是 hidden。 */
+  const volatileKinds=new Set(["media","feed","live"]);
+  const stackCache=useRef<Map<string,Page>>(new Map());
+  for(const page of app.stack) if(!volatileKinds.has(page.kind))stackCache.current.set(page.key,page);
+  if(stackCache.current.size>10){
+    const alive=new Set(app.stack.map(p=>p.key));
+    const stale=[...stackCache.current.keys()].filter(k=>!alive.has(k));
+    for(const key of stale.slice(0,stackCache.current.size-10))stackCache.current.delete(key);
+  }
+  const stackPages=[...stackCache.current.values(),...app.stack.filter(p=>volatileKinds.has(p.kind))];
   const catSources=host.sources.filter(p=>["catalog.getCategories","home.getSections","live.resolve","articles.list","feed.list"].some(m=>p.methods.includes(m)));
   const catGroups=host.prefs.groups;
   const catCounts={all:catSources.length,ungrouped:catSources.filter(p=>!groupOf(catGroups,p.meta.id)).length,byGroup:Object.fromEntries(catGroups.map(g=>[g.id,catSources.filter(p=>g.pluginIds.includes(p.meta.id)).length]))};
@@ -82,10 +98,17 @@ function Application() {
       <div className="absolute inset-0" inert={app.tab!=="home"||!!top} hidden={app.tab!=="home"||!!top} style={{bottom:isMobile&&!top&&!app.fs&&!app.clean&&!app.watching?"calc(40px + var(--sab, 0px))":0}}>
         <ImmersiveHome active={app.tab==="home"&&!top} open={open} manage={manage} settings={()=>app.push({kind:"settings"})}/>
       </div>
-      <div className="absolute inset-0" inert={!!top} hidden={app.tab==="home"} style={{bottom:isMobile&&!top?"calc(40px + var(--sab, 0px))":0}}>{app.tab!=="home"&&(app.tab==="category"?<PluginCategory open={open} manage={manage} openContent={(kind,pluginId)=>app.push({kind,pluginId})}/>:app.tab==="search"?<PluginSearch open={open} manage={manage}/>:<LibraryPage open={open} manage={manage} settings={()=>app.push({kind:"settings"})}/>)}</div>
-      {app.stack.map((page,i)=><div key={page.key} className={`absolute inset-0 ${page.kind==="media"?"":"bg-bg"} ${i===app.stack.length-1?"z-30":i===app.stack.length-2&&top?.kind==="media"&&!app.watching?"pointer-events-none":"invisible pointer-events-none"}`}>
-        {page.kind==="plugins"?<Plugins onBack={app.pop} focusId={page.focusId}/>:page.kind==="settings"?<ApplicationSettings onBack={app.pop}/>:page.kind==="section"?<SectionRoute {...page} open={open} onBack={app.pop}/>:page.kind==="media"?<MediaPage pluginId={page.pluginId} mediaId={page.mediaId} start={page.start} autoPlay={page.autoPlay} onBack={app.pop} manage={manage} active={i===app.stack.length-1} onSwitch={(pluginId,mediaId,start)=>app.replace({kind:"media",pluginId,mediaId,start})}/>:<ContentRoute page={page} active={i===app.stack.length-1}/>}
-      </div>)}
+      <div className="absolute inset-0" inert={!!top} hidden={app.tab==="home"} style={{bottom:isMobile&&!top?"calc(40px + var(--sab, 0px))":0}}>
+        {visitedTabs.includes("category")&&<div className="absolute inset-0" hidden={app.tab!=="category"} inert={app.tab!=="category"||!!top}><PluginCategory open={open} manage={manage} openContent={(kind,pluginId)=>app.push({kind,pluginId})}/></div>}
+        {visitedTabs.includes("search")&&<div className="absolute inset-0" hidden={app.tab!=="search"} inert={app.tab!=="search"||!!top}><PluginSearch open={open} manage={manage}/></div>}
+        {visitedTabs.includes("profile")&&<div className="absolute inset-0" hidden={app.tab!=="profile"} inert={app.tab!=="profile"||!!top}><LibraryPage open={open} manage={manage} settings={()=>app.push({kind:"settings"})}/></div>}
+      </div>
+      {stackPages.map(page=>{
+        const i=app.stack.findIndex(p=>p.key===page.key),inStack=i>=0,isTop=i===app.stack.length-1;
+        return <div key={page.key} hidden={!inStack} inert={!inStack} className={`absolute inset-0 ${page.kind==="media"?"":"bg-bg"} ${isTop?"z-30":i===app.stack.length-2&&top?.kind==="media"&&!app.watching?"pointer-events-none":"invisible pointer-events-none"}`}>
+          {page.kind==="plugins"?<Plugins onBack={app.pop} focusId={page.focusId}/>:page.kind==="settings"?<ApplicationSettings onBack={app.pop}/>:page.kind==="section"?<SectionRoute {...page} open={open} onBack={app.pop}/>:page.kind==="media"?<MediaPage pluginId={page.pluginId} mediaId={page.mediaId} start={page.start} autoPlay={page.autoPlay} onBack={app.pop} manage={manage} active={isTop} onSwitch={(pluginId,mediaId,start)=>app.replace({kind:"media",pluginId,mediaId,start})}/>:<ContentRoute page={page} active={isTop}/>}
+        </div>;
+      })}
       {host.authPrompt&&<div className="hpp-global-auth" role="status"><span>{host.authPrompt.message}</span><button onClick={()=>manage(host.authPrompt?.id)}>前往插件登录</button><button onClick={host.clearAuth}>关闭</button></div>}
       {pendingUpdates(host.updates).length>0&&!top&&<div className="hpp-global-updates" role="status"><span>{pendingUpdates(host.updates).length} 个插件有更新{host.updates.policy.autoInstall?"，将在播放结束后安装":""}</span><button onClick={()=>manage()}>查看插件更新</button></div>}
     </main></div>

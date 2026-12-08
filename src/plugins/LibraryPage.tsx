@@ -70,7 +70,7 @@ function LibraryCard({entry,open,history,fail,compact=false,selection}:{compact?
   const urls=useAssetUrls(entry.pluginId,plugin&&entry.item.cover?[entry.item.cover]:[]),progress=entry.lastProgress;
   /* 和首页/分类页一样：点一次在封面上静音预览，再点一次才进播放页。
      追更那种紧凑卡片不放预览，它们只是「有更新」的提示条。 */
-  const [previewing,setPreviewing]=useState(false),[menu,setMenu]=useState<{x:number;y:number}|null>(null);
+  const [previewing,setPreviewing]=useState(false),[previewFailed,setPreviewFailed]=useState(false),[menu,setMenu]=useState<{x:number;y:number}|null>(null);
   const press=useRef<{timer:number|null;x:number;y:number;fired:boolean}>({timer:null,x:0,y:0,fired:false});
   const canPreview=!compact&&mayPreview(entry.item);
   const unfavorite=()=>{ if(entry.favorite)void host.put(entry.pluginId,entry.item,{favorite:false}).catch(e=>fail(pluginError(e))); };
@@ -94,6 +94,8 @@ function LibraryCard({entry,open,history,fail,compact=false,selection}:{compact?
   const activate=()=>{
     if(press.current.fired){press.current.fired=false;return;}
     if(previewing){setPreviewing(false);open(entry.pluginId,entry.mediaId);return;}
+    // 预览失败过就不再重试，再点直接进详情页
+    if(previewFailed){open(entry.pluginId,entry.mediaId);return;}
     if(canPreview){setPreviewing(true);return;}
     open(entry.pluginId,entry.mediaId);
   };
@@ -104,7 +106,7 @@ function LibraryCard({entry,open,history,fail,compact=false,selection}:{compact?
     {selection&&<label className="history-selection"><input type="checkbox" aria-label={"选择历史 · "+entry.item.title} checked={selection.checked} disabled={selection.disabled} onChange={e=>selection.change(e.target.checked)}/>选择</label>}
     <button className="hpp-library-cover" aria-label={canPreview?(previewing?"预览中，再次点击播放":"点击预览片段"):(history?"继续观看":"查看作品")} disabled={!plugin?.methods.includes("media.getDetail")} onClick={activate}>
       <div className="hpp-poster">{urls[0]?<img src={urls[0]} alt="" loading="lazy"/>:<span>{entry.item.title.slice(0,2)}</span>}{!compact&&<small>{badge}</small>}{progress?.durationSec&&<progress max={progress.durationSec} value={progress.positionSec}/>}
-        {previewing&&<CardPreview pluginId={entry.pluginId} mediaId={entry.mediaId} onNotSingle={()=>{setPreviewing(false);open(entry.pluginId,entry.mediaId);}} onFail={()=>setPreviewing(false)}/>}
+        {previewing&&<CardPreview pluginId={entry.pluginId} mediaId={entry.mediaId} onNotSingle={()=>{setPreviewing(false);open(entry.pluginId,entry.mediaId);}} onFail={()=>{setPreviewing(false);setPreviewFailed(true);}}/>}
       </div>
       <h3>{entry.item.title}</h3>
     </button>

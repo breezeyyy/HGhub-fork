@@ -24,10 +24,10 @@ const TYPE_LABEL: Record<string, string> = {
  * 所以这里乐观一点：拿不准就先预览，`CardPreview` 拿到详情后确认是多集会交回详情页。
  * 角标已经写了集数的明显是剧集，就不浪费一次请求了。
  */
-export function mayPreview(item: MediaItem) {
-  if (item.episodeCount != null) return item.episodeCount <= 1;
-  if (typeof item.totalEpisodes === "number") return item.totalEpisodes <= 1;
-  if (item.badge && /集|话|話|episode/i.test(item.badge)) return false;
+export function mayPreview(_item: MediaItem) {
+  /* 一律先试预览。列表里的 episodeCount / badge 多半是采集站写死的「全 24 集」，
+     据此提前否掉会让大部分卡片直接跳播放页。真正是不是单集由 CardPreview
+     拿到详情后判断：没有可播剧集时才交回卡片走详情页。 */
   return true;
 }
 
@@ -102,7 +102,7 @@ export default function MediaCards({ pluginId, items, open, landscape=false }: {
   const assets=items.flatMap(i=>(landscape?i.backdrop||i.cover:i.cover)?[landscape?i.backdrop||i.cover!:i.cover!]:[]);
   const urls=useAssetUrls(pluginId,assets);
   /** 正在做封面预览的作品；允许多张同时播放，各自持有独立的播放会话。 */
-  const [previewing,setPreviewing]=useState<string[]>([]);
+  const [previewing,setPreviewing]=useState<string[]>([]),[previewFailed,setPreviewFailed]=useState<string[]>([]);
   const host=useHost(),app=useStore();
   const cardRatio=cardRatioFor(host.prefs,pluginId),ratio=ratioCss(cardRatio);
   // 横版分区（banner / imageAspect=landscape）的容器被强制成 16:9，封面就还是铺满
@@ -123,10 +123,12 @@ export default function MediaCards({ pluginId, items, open, landscape=false }: {
     const click=()=>{
       // 预览过的作品已经确认是单集，第二次点击直接起播，不用再走一遍详情页
       if(preview){stopAll();open(item,true);return;}
+      // 这个源刚才是「预览失败」，再点就不要反复重试，直接进详情页
+      if(previewFailed.includes(item.id)){stopAll();open(item);return;}
       if(mayPreview(item)){setPreviewing(old=>[...old,item.id]);return;}
       stopAll();open(item);
     };
-    return <button className="hpp-media-card" key={`${item.id}-${index}`} title={item.title} onClick={click} aria-label={preview?`${item.title} · 预览中，再次点击播放`:mayPreview(item)?`${item.title} · 点击预览，再点播放`:`${item.title}`}><div className="hpp-poster" data-fit={fit}>{cover?<>{fit==="contain"&&<CoverImage src={cover} title={item.title} className="hg-cover-fill" fill/>}<CoverImage src={cover} title={item.title}/></>:<span>{item.title.slice(0,2)}</span>}{item.badge&&<small>{item.badge}</small>}{preview&&<CardPreview pluginId={pluginId} mediaId={item.id} onNotSingle={()=>{setPreviewing(old=>old.filter(id=>id!==item.id));open(item);}} onFail={()=>setPreviewing(old=>old.filter(id=>id!==item.id))}/>}</div><strong>{item.title}</strong>{meta?<p>{meta}</p>:null}</button>;
+    return <button className="hpp-media-card" key={`${item.id}-${index}`} title={item.title} onClick={click} aria-label={preview?`${item.title} · 预览中，再次点击播放`:mayPreview(item)?`${item.title} · 点击预览，再点播放`:`${item.title}`}><div className="hpp-poster" data-fit={fit}>{cover?<>{fit==="contain"&&<CoverImage src={cover} title={item.title} className="hg-cover-fill" fill/>}<CoverImage src={cover} title={item.title}/></>:<span>{item.title.slice(0,2)}</span>}{item.badge&&<small>{item.badge}</small>}{preview&&<CardPreview pluginId={pluginId} mediaId={item.id} onNotSingle={()=>{setPreviewing(old=>old.filter(id=>id!==item.id));open(item);}} onFail={()=>{setPreviewing(old=>old.filter(id=>id!==item.id));setPreviewFailed(old=>old.includes(item.id)?old:[...old,item.id]);}}/>}</div><strong>{item.title}</strong>{meta?<p>{meta}</p>:null}</button>;
   })}</div>;
 }
 

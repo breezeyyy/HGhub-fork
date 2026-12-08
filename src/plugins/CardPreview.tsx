@@ -45,7 +45,7 @@ export default function CardPreview({
 }: {
   pluginId: string;
   mediaId: string;
-  /** 详情显示不是单集（或拿不到可播地址）时，交回给卡片走原来的详情页。 */
+  /** 详情里一个可播的剧集都没有时，交回给卡片走原来的详情页。 */
   onNotSingle: () => void;
   /** 预览本身播不出来（解码失败、拉流失败）时只收起预览，**不要**跳播放页。 */
   onFail?: () => void;
@@ -110,10 +110,10 @@ export default function CardPreview({
         if (disposed) return;
         const list = detail?.playlists?.find((p) => p.episodes.some((e) => !e.locked));
         const episode = list?.episodes.find((e) => !e.locked);
-        // 详情里不止一集就交回详情页，避免给多集作品做预览
-        const single = !!detail?.playlists?.length
-          && detail.playlists.every((p) => !p.next && p.episodes.length <= 1);
-        if (!episode || !single) { failed.current(); return; }
+        /* 多集作品也先播第一集的片段：以前这里要求「全站只有一集」才肯预览，
+           结果大部分剧集/长视频源点一下就直接跳走，看不到片段。
+           现在只要有可播的这一集就预览；真的拿不到才交回卡片走详情页。 */
+        if (!episode) { failed.current(); return; }
 
         const prepare = (reason: string) => call<PreparedMedia>("media.prepare", {
           id: pluginId,
@@ -224,7 +224,10 @@ export default function CardPreview({
         // 元数据可能已经就绪（progressive 源很快），这里兜一次
         if (video.readyState >= 1) start();
       } catch {
-        if (!disposed) failed.current();
+        /* 详情/拉流失败（例如上游返回「沒有影片播放源」）不是「该走详情页」，
+           只是这个源这次预览不了。跳过去同样播不了，还会把人困在播放页。
+           收起预览即可；卡片会把这次失败记下来，下一次点击才打开详情页。 */
+        if (!disposed) broken.current();
       }
     })();
 

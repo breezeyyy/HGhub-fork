@@ -72,3 +72,15 @@ export function orderedSources<T extends { meta: { id: string } }>(
     return (ai < 0 ? 1e6 : ai) - (bi < 0 ? 1e6 : bi);
   });
 }
+
+/**
+ * 把一组 id 的新顺序合并进全局 order：这些 id 只在自己原来占的槽位里重排，
+ * 其它 id 的位置不受影响。用于「左侧树拖动排序」——插件中心是按 prefs.order 排的，
+ * 只改分组内的 pluginIds 那边不会变。
+ */
+export function mergeOrder(order: string[], ids: string[]): string[] {
+  const slots = order.reduce<number[]>((acc, id, index) => { if (ids.includes(id)) acc.push(index); return acc; }, []);
+  const next = [...order];
+  ids.forEach((id, k) => { const at = slots[k]; if (at !== undefined) next[at] = id; });
+  return [...next, ...ids.filter(id => !order.includes(id))];
+}

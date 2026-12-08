@@ -5,6 +5,7 @@ import { DesktopRail, DesktopTitleBar } from "./components/DesktopChrome";
 import ResizeHandles from "./components/ResizeHandles";
 import Plugins from "./pages/Plugins";
 import { HostProvider, useHost } from "./plugins/HostContext";
+import { mergeOrder } from "./plugins/groups";
 import { BrowseFrame, PluginRecommendations, PluginCategory, PluginSearch, SearchSourceTree } from "./plugins/BrowsePages";
 import PluginMediaDetail from "./plugins/PluginMediaDetail";
 import LibraryPage from "./plugins/LibraryPage";
@@ -94,7 +95,14 @@ function Application() {
     {!isMobile&&!app.watching&&<DesktopTitleBar collapsed={collapsed} onToggle={()=>setCollapsed(v=>!v)}/>}
     <div className="relative flex-1 min-h-0 flex">{!isMobile&&!app.theater&&!app.watching&&<DesktopRail collapsed={collapsed&&app.tab!=="category"&&app.tab!=="search"} extra={app.tab==="search"?<SearchSourceTree/>:app.tab==="category"?<CategorySourceTree sources={catSources} groups={catGroups} chipOrder={host.prefs.chipOrder} sourceOrder={host.prefs.sourceOrder} activeGroup={app.categoryGroup} onActive={app.setCategoryGroup} selectedId={app.categorySource} onSelect={app.setCategorySource} assign={next=>host.setPrefs({groups:next})} counts={catCounts}
           onReorderGroups={ids=>host.setPrefs({chipOrder:ids,groups:ids.map(id=>host.prefs.groups.find(g=>g.id===id)).filter((g):g is NonNullable<typeof g>=>!!g)})}
-          onReorderSources={(parent,ids)=>{if(parent===ALL_CHIP||parent===UNGROUPED)host.setPrefs({sourceOrder:ids});else host.setPrefs({groups:host.prefs.groups.map(g=>g.id===parent?{...g,pluginIds:ids}:g)});}}/>:null}/>}<main className={`relative flex-1 min-w-0 overflow-hidden win-main ${app.watching?"is-watching-main":app.theater?"is-theater-main":""}`}>
+          onReorderSources={(parent,ids)=>{
+            // 拖动后的顺序要同时写进 order：插件中心是按 prefs.order 排的，
+            // 只改分组/ sourceOrder 的话那边看起来没变。
+            const order=mergeOrder(host.prefs.order,ids);
+            if(parent===ALL_CHIP||parent===UNGROUPED)host.setPrefs({sourceOrder:ids,order});
+            else host.setPrefs({order,groups:host.prefs.groups.map(g=>g.id===parent?{...g,pluginIds:ids}:g)});
+          }}
+          onManage={id=>manage(id)}/>:null}/>}<main className={`relative flex-1 min-w-0 overflow-hidden win-main ${app.watching?"is-watching-main":app.theater?"is-theater-main":""}`}>
       <div className="absolute inset-0" inert={app.tab!=="home"||!!top} hidden={app.tab!=="home"||!!top} style={{bottom:isMobile&&!top&&!app.fs&&!app.clean&&!app.watching?"calc(40px + var(--sab, 0px))":0}}>
         <ImmersiveHome active={app.tab==="home"&&!top} open={open} manage={manage} settings={()=>app.push({kind:"settings"})}/>
       </div>

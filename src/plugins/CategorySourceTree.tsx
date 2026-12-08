@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import type { InstalledPlugin } from "./client";
 import type { PluginGroup } from "./HostContext";
-import { ALL_CHIP, UNGROUPED, groupOf, orderedChipIds, orderedSources } from "./groups";
+import { ALL_CHIP, UNGROUPED, groupOf, orderedChipIds, orderedSources, assignGroup } from "./groups";
 import { SourceGroupMenu } from "./SourceGroupMenu";
 import { IChevR } from "../icons";
 import { useDragAutoScroll } from "./useDragAutoScroll";
 
 /** 桌面端分类页左侧树：分组 → 片源 → 该片源的其他内容入口。移动端仍用顶部胶囊布局。 */
-export function CategorySourceTree({ sources, groups, chipOrder, sourceOrder, activeGroup, onActive, selectedId, onSelect, assign, counts, onReorderGroups, onReorderSources }: {
+export function CategorySourceTree({ sources, groups, chipOrder, sourceOrder, activeGroup, onActive, selectedId, onSelect, assign, counts, onReorderGroups, onReorderSources, onManage }: {
   sources: InstalledPlugin[]; groups: PluginGroup[]; chipOrder: string[]; sourceOrder: string[];
   activeGroup: string | null; onActive: (id: string | null) => void;
   selectedId?: string; onSelect: (id: string) => void;
@@ -15,6 +15,7 @@ export function CategorySourceTree({ sources, groups, chipOrder, sourceOrder, ac
   counts: { all: number; ungrouped: number; byGroup: Record<string, number> };
   onReorderGroups: (ids: string[]) => void;
   onReorderSources: (parent: string, ids: string[]) => void;
+  onManage: (pluginId: string) => void;
 }) {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [menu, setMenu] = useState<{ id: string; name: string; x: number; y: number } | null>(null);
@@ -154,6 +155,18 @@ export function CategorySourceTree({ sources, groups, chipOrder, sourceOrder, ac
         </div>;
       })}
     </nav>
-    {menu && <SourceGroupMenu menu={menu} groups={groups} chipOrder={chipOrder} onClose={() => setMenu(null)} assign={assign} />}
+    {menu && <SourceGroupMenu menu={menu} groups={groups} chipOrder={chipOrder} onClose={() => setMenu(null)}
+      assign={groupId => {
+        const pluginId = menu.id;
+        const node = navRef.current?.querySelector<HTMLElement>(`[data-tree-item][data-tree-kind="source"][data-tree-id="${CSS.escape(pluginId)}"]`);
+        const parent = node?.dataset.treeParent || "";
+        // 记下它原来在同一分组里的前后邻居：移走之后高亮顺延到下一个，没有就用上一个
+        const siblings = parent ? [...(navRef.current?.querySelectorAll<HTMLElement>(`[data-tree-item][data-tree-kind="source"][data-tree-parent="${CSS.escape(parent)}"]`) || [])] : [];
+        const index = siblings.findIndex(el => el.dataset.treeId === pluginId);
+        const nextId = siblings[index + 1]?.dataset.treeId || siblings[index - 1]?.dataset.treeId || "";
+        assign(assignGroup(groups, pluginId, groupId));
+        if (pluginId === selectedId && nextId) onSelect(nextId);
+      }}
+      onManage={() => onManage(menu.id)} />}
   </aside>;
 }

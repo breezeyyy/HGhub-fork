@@ -217,7 +217,14 @@ function CategorySource({plugin:p,open,initialCategory,title,hideTree}:{plugin:I
   const list=usePagedPlugin<MediaItem>({plugin:p,method:"catalog.list",args:{categoryId:category,filters:values,sort:sort||undefined},enabled:!!category});
   const grid=useCardColumns<HTMLDivElement>(),rootRef=useRef<HTMLDivElement>(null);
   useEffect(()=>{let live=true;const cached=categoryTrees.get(p.meta.id);const load=cached?.revision===p.revision?Promise.resolve(cached.tree):metadata<Category[]>("call",{id:p.meta.id,method:"catalog.getCategories",args:{}});void load.then(r=>{if(live){categoryTrees.set(p.meta.id,{revision:p.revision,tree:r});setTree(r);setCategory(categoryViewSelection.get(catKey)||initialCategory||r[0]?.children?.[0]?.id||r[0]?.id||"");}}).catch(e=>{if(live)setError(pluginError(e));});return()=>{live=false;};},[p.meta.id,p.revision,metadata]);
-  useEffect(()=>{if(!initialCategory||categoryViewSelection.has(catKey))return;const cached=categoryTrees.get(p.meta.id)?.tree,c=cached?.find(x=>x.id===initialCategory);setCategory(c?.children?.[0]?.id||initialCategory);},[initialCategory,p.meta.id]);
+  /* 切换分类目录时必须把这个目录「记住的位置」读回来。
+     之前这里写成「有记录就 return」，导致第二次切回同一个目录时
+     category 还停在上一个目录的值 —— 目录高亮变了、卡片没变。 */
+  useEffect(()=>{
+    if(!initialCategory)return;
+    const cached=categoryTrees.get(p.meta.id)?.tree,c=cached?.find(x=>x.id===initialCategory);
+    setCategory(categoryViewSelection.get(catKey)||c?.children?.[0]?.id||initialCategory);
+  },[initialCategory,p.meta.id]);
   useEffect(()=>{let live=true;setValues({});setSort("");const c=tree.flatMap(c=>[c,...c.children||[]]).find(c=>c.id===category);setFilters(c?.filters||[]);setSorts(c?.sorts||[]);if(category&&p.methods.includes("catalog.getFilters"))void metadata<{filters?:Filter[];sorts?:FilterOption[]}>("call",{id:p.meta.id,method:"catalog.getFilters",args:{categoryId:category}}).then(r=>{if(live){setFilters(r.filters||[]);setSorts(r.sorts||[]);}}).catch(e=>{if(live)setError(pluginError(e));});return()=>{live=false;};},[category]);
   // usePagedPlugin 在「同一批查询继续加载」时会保留 page，所以滚动加载、重试都不会闪；
   // 换分类/筛选/排序会清空 page，这时就该整块换成骨架屏，而不是把上一个分类的卡片留着

@@ -101,3 +101,7 @@
   .hpp-group-chips button { flex: 0 0 auto; }
   .hpp-group-actions-buttons { margin-left: 0; width: 100%; }
 }
+
+/* 右键菜单：一级「分组 / 插件管理」，分组悬停展开二级 */
+.source-menu .source-menu-caret { float:right; opacity:.55; font-size:13px; line-height:1 }
+.source-menu-sub { z-index:92 }

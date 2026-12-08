@@ -53,7 +53,7 @@ const SourcePosters = memo(function SourcePosters({ pluginId, posters, name, ope
 export default function SearchPosters({ groups, names, open, viewMode = "grid", resetKey = 0 }: { viewMode?: "grid" | "detail" | "mobile"; groups: SearchHit[][]; names: Record<string, string>; open: (group: SearchHit[], play?: boolean) => void; resetKey?: number }) {
   // 搜索结果卡片也支持「点一次静音预览、再点一次播放」，多张可同时预览。
   // 判定复用分类页的 mayPreview：源里 episodeCount 大多为空，只有明确多集的才跳过预览。
-  const [previewing, setPreviewing] = useState<string[]>([]);
+  const [previewing, setPreviewing] = useState<string[]>([]), [previewFailed, setPreviewFailed] = useState<string[]>([]);
   const host = useHost(), app = useStore();
   /* 进播放页之前先把卡片上的静音预览全部停掉：预览各自占着一个媒体会话，
      不停就进播放页，宿主侧会以「媒体会话数量超限」拒绝起播。 */
@@ -64,10 +64,11 @@ export default function SearchPosters({ groups, names, open, viewMode = "grid", 
   }, []);
   const activate = (v: SearchHit["item"], group: SearchHit[], play = true) => {
     if (previewing.includes(v.id)) { setPreviewing([]); open(group, play); return; }
+    if (previewFailed.includes(v.id)) { setPreviewing([]); open(group); return; }
     if (mayPreview(v)) { setPreviewing(old => [...old, v.id]); return; }
     setPreviewing([]); open(group);
   };
-  const drop = (id: string) => setPreviewing(old => old.filter(x => x !== id));
+  const drop = (id: string) => { setPreviewing(old => old.filter(x => x !== id)); setPreviewFailed(old => old.includes(id) ? old : [...old, id]); };
   const batches = new Map<string, Poster[]>();
   groups.forEach((group, index) => {
     const hit = group.find(h => h.item.cover) || group[0];

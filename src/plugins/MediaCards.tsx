@@ -132,10 +132,18 @@ export default function MediaCards({ pluginId, items, open, landscape=false }: {
   })}</div>;
 }
 
-export function RowCard({ v, onOpen, cover, ratio = "16 / 9" }: { v: MediaItem; onOpen: () => void; cover?: string; ratio?: string }) {
+export function RowCard({ v, pluginId, onOpen, cover, ratio = "16 / 9" }: { v: MediaItem; pluginId: string; onOpen: () => void; cover?: string; ratio?: string }) {
   const fit = ratio.startsWith("16") ? "cover" : "contain";
+  /* 横排卡片以前点一下直接进详情/播放页，分类页「全部概览」里的分区全是这种卡片，
+     所以很多人根本点不到预览。这里和海报卡片保持一致：先播片段，再点才打开。 */
+  const [previewing,setPreviewing]=useState(false),[previewFailed,setPreviewFailed]=useState(false);
+  const click=()=>{
+    if(previewing){setPreviewing(false);onOpen();return;}
+    if(previewFailed){onOpen();return;}
+    setPreviewing(true);
+  };
   return (
-    <button onClick={onOpen} className="legacy-row-card text-left pressable group" title={v.title}>
+    <button onClick={click} className="legacy-row-card text-left pressable group" title={v.title} aria-label={previewing?`${v.title} · 预览中，再次点击播放`:`${v.title} · 点击预览，再点播放`}>
       <div className="hg-cover-box relative w-full rounded-(--r-sm) overflow-hidden bg-s1 elev-1" style={{ aspectRatio: ratio }} data-fit={fit}>
         {cover ? <>{fit === "contain" && <CoverImage src={cover} title={v.title} fill className="hg-cover-fill absolute inset-0 w-full h-full object-cover" />}<CoverImage src={cover} title={v.title} className="absolute inset-0 w-full h-full object-cover" /></> : <span className="absolute inset-0 grid place-items-center text-mut">{v.title.slice(0,2)}</span>}
         <div className="absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-t from-black/75 to-transparent" />
@@ -143,6 +151,7 @@ export function RowCard({ v, onOpen, cover, ratio = "16 / 9" }: { v: MediaItem; 
           {v.badge || (v.status === "finished" ? "完结" : v.episodeCount ? `${v.episodeCount}集` : v.type || "")}
         </span>
         <span className="absolute bottom-1.5 right-1.5 flex items-center gap-0.5 text-[9px] font-semibold text-white/90 tsh"><IPlayF size={9} />{v.stats?.plays ?? ""}</span>
+        {previewing&&<CardPreview pluginId={pluginId} mediaId={v.id} onNotSingle={()=>{setPreviewing(false);onOpen();}} onFail={()=>{setPreviewing(false);setPreviewFailed(true);}}/>}
       </div>
       <div className="mt-1.5 font-medium text-on row-card-title">{v.title}</div>
       <div className="text-[10px] text-mut clamp-1 mt-0.5 row-card-meta">{v.tags?.slice(0, 2).join(" · ")}</div>
@@ -151,4 +160,4 @@ export function RowCard({ v, onOpen, cover, ratio = "16 / 9" }: { v: MediaItem; 
 }
 
 
-export function MediaRow({pluginId,items,open}:{pluginId:string;items:MediaItem[];open:(item:MediaItem)=>void}) {const urls=useAssetUrls(pluginId,items.flatMap(i=>i.cover?[i.cover]:[]));const host=useHost();const ratio=ratioCss(cardRatioFor(host.prefs,pluginId));let index=0;return <>{items.map(item=><RowCard key={item.id} v={item} cover={item.cover?urls[index++]:undefined} onOpen={()=>open(item)} ratio={ratio}/>)}</>;}
+export function MediaRow({pluginId,items,open}:{pluginId:string;items:MediaItem[];open:(item:MediaItem)=>void}) {const urls=useAssetUrls(pluginId,items.flatMap(i=>i.cover?[i.cover]:[]));const host=useHost();const ratio=ratioCss(cardRatioFor(host.prefs,pluginId));let index=0;return <>{items.map(item=><RowCard key={item.id} v={item} pluginId={pluginId} cover={item.cover?urls[index++]:undefined} onOpen={()=>open(item)} ratio={ratio}/>)}</>;}

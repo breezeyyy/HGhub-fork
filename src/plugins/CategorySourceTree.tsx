@@ -4,6 +4,7 @@ import type { PluginGroup } from "./HostContext";
 import { ALL_CHIP, UNGROUPED, groupOf, orderedChipIds, orderedSources } from "./groups";
 import { SourceGroupMenu } from "./SourceGroupMenu";
 import { IChevR } from "../icons";
+import { useDragAutoScroll } from "./useDragAutoScroll";
 
 /** 桌面端分类页左侧树：分组 → 片源 → 该片源的其他内容入口。移动端仍用顶部胶囊布局。 */
 export function CategorySourceTree({ sources, groups, chipOrder, sourceOrder, activeGroup, onActive, selectedId, onSelect, assign, counts, onReorderGroups, onReorderSources }: {
@@ -23,6 +24,8 @@ export function CategorySourceTree({ sources, groups, chipOrder, sourceOrder, ac
   const timer = useRef<number | null>(null), dragging = useRef(false);
   // 拖拽目标用 ref 保存：pointerup 可能和最后一次 pointermove 同批渲染，读 state 会拿到旧值。
   const overRef = useRef<string | null>(null), lastPoint = useRef({ x: 0, y: 0 });
+  const point = useRef<{ x: number; y: number } | null>(null), updateTargetRef = useRef<(x: number, y: number) => void>(() => {});
+  const autoScroll = useDragAutoScroll(dragging, point, () => { if (point.current) updateTargetRef.current(point.current.x, point.current.y); });
   useEffect(() => { if (activeGroup) setExpanded(old => ({ ...old, [activeGroup]: true })); }, [activeGroup]);
   /* 同一个源会出现在「全部」和它所属的分组里。以前按 id 全局高亮，
      返回分类时眼见的是排在最前的「全部」那一项被点亮，实际上人是从「未分组」进去的。
@@ -52,18 +55,19 @@ export function CategorySourceTree({ sources, groups, chipOrder, sourceOrder, ac
     clearTimer();
     drag.current = { kind, id, parent, x: e.clientX, y: e.clientY, el: e.currentTarget, pointerId: e.pointerId };
     lastPoint.current = { x: e.clientX, y: e.clientY };
+    point.current = { x: e.clientX, y: e.clientY };
     overRef.current = null;
     dragging.current = false;
-    timer.current = window.setTimeout(() => { dragging.current = true; setDragId(id); setOverId(id); }, 350);
+    timer.current = window.setTimeout(() => {
+      dragging.current = true; setDragId(id); setOverId(id);
+      autoScroll.start(navRef.current);
+    }, 350);
     e.currentTarget.setPointerCapture(e.pointerId);
   };
-  const move = (e: ReactPointerEvent<HTMLElement>) => {
+  const updateTarget = (x: number, y: number) => {
     const d = drag.current;
-    if (!d) return;
-    if (!dragging.current && Math.hypot(e.clientX - d.x, e.clientY - d.y) > 8) { clearTimer(); drag.current = null; return; }
-    if (!dragging.current) return;
-    lastPoint.current = { x: e.clientX, y: e.clientY };
-    const el = document.elementsFromPoint(e.clientX, e.clientY)
+    if (!d || !dragging.current) return;
+    const el = document.elementsFromPoint(x, y)
       .map(node => node.closest<HTMLElement>("[data-tree-item]")).find(Boolean);
     if (!el || el.dataset.treeKind !== d.kind || el.dataset.treeId === d.id) return;
     // 片源只能和同一个分组里的片源交换
@@ -71,8 +75,19 @@ export function CategorySourceTree({ sources, groups, chipOrder, sourceOrder, ac
     const id = el.dataset.treeId || null;
     if (id !== overRef.current) { overRef.current = id; setOverId(id); }
   };
+  updateTargetRef.current = updateTarget;
+  const move = (e: ReactPointerEvent<HTMLElement>) => {
+    const d = drag.current;
+    if (!d) return;
+    if (!dragging.current && Math.hypot(e.clientX - d.x, e.clientY - d.y) > 8) { clearTimer(); drag.current = null; return; }
+    if (!dragging.current) return;
+    lastPoint.current = { x: e.clientX, y: e.clientY };
+    point.current = { x: e.clientX, y: e.clientY };
+    updateTarget(e.clientX, e.clientY);
+  };
   const finish = () => {
     clearTimer();
+    autoScroll.stop(); point.current = null;
     const d = drag.current;
     if (dragging.current && d) {
       if (d.el.hasPointerCapture(d.pointerId)) d.el.releasePointerCapture(d.pointerId);

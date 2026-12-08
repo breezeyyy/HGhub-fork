@@ -9,6 +9,7 @@ import PluginForms from "../plugins/PluginForms";
 import PluginDistribution from "../plugins/PluginDistribution";
 import PluginHealth from "../plugins/PluginHealth";
 import { CARD_RATIOS, CARD_RATIO_LABEL, useHost, type CardRatio } from "../plugins/HostContext";
+import { useDragAutoScroll } from "../plugins/useDragAutoScroll";
 import { isMobile } from "../environment";
 import { registerBackHandler } from "../back";
 import { movedBefore } from "../plugins/HomeArrangement";
@@ -23,7 +24,9 @@ export default function Plugins({onBack,focusId}: {onBack:()=>void;focusId?:stri
 function PluginManagement({ plugins, reload, focusId = "", onBack }: { plugins: InstalledPlugin[]; reload: () => Promise<void>; focusId?: string; onBack: () => void }) {
   const request = usePluginRequests();
   const { plugins: installedPlugins, prefs, setPrefs } = useHost();
-  const drag = useRef<{ id: string; kind: "source" | "resolver"; pointerId: number; startY: number; y: number; timer: number; active: boolean; targetId: string; after: boolean } | null>(null);
+  const drag = useRef<{ id: string; kind: "source" | "resolver"; pointerId: number; startY: number; x: number; y: number; timer: number; active: boolean; targetId: string; after: boolean } | null>(null);
+  const dragActive = useRef(false), dragPoint = useRef<{ x: number; y: number } | null>(null), updateTargetRef = useRef<(x: number, y: number) => void>(() => {});
+  const autoScroll = useDragAutoScroll(dragActive, dragPoint, () => { if (dragPoint.current) updateTargetRef.current(dragPoint.current.x, dragPoint.current.y); });
   const [dragging, setDragging] = useState<{ id: string; offsetY: number } | null>(null), [dropTarget, setDropTarget] = useState<{ id: string; edge: "before" | "after" } | null>(null);
   const [error, setError] = useState(""), [notice, setNotice] = useState(""), [busy, setBusy] = useState(false);
   const [options, setOptions] = useState<string | null>(focusId || null);
@@ -102,32 +105,46 @@ function PluginManagement({ plugins, reload, focusId = "", onBack }: { plugins: 
   const clearDrag = () => {
     const current=drag.current;
     if(current)window.clearTimeout(current.timer);
+    autoScroll.stop(); dragActive.current=false; dragPoint.current=null;
     drag.current=null;setDragging(null);setDropTarget(null);
   };
   const beginDrag = (e: ReactPointerEvent<HTMLButtonElement>, id: string, kind: "source" | "resolver") => {
     if(e.button!==0||busy)return;
     e.preventDefault();
-    const current={id,kind,pointerId:e.pointerId,startY:e.clientY,y:e.clientY,timer:0,active:false,targetId:id,after:false};
+    const current={id,kind,pointerId:e.pointerId,startY:e.clientY,x:e.clientX,y:e.clientY,timer:0,active:false,targetId:id,after:false};
     drag.current=current;
-    e.currentTarget.setPointerCapture(e.pointerId);
-    current.timer=window.setTimeout(()=>{current.active=true;setDragging({id,offsetY:0});},280);
+    const handle=e.currentTarget;
+    handle.setPointerCapture(e.pointerId);
+    current.timer=window.setTimeout(()=>{
+      current.active=true; dragActive.current=true;
+      dragPoint.current={x:current.x,y:current.y};
+      setDragging({id,offsetY:0});
+      autoScroll.start(handle.closest<HTMLElement>(".refined-plugin-list"));
+    },280);
   };
+  const updateTarget = (x: number, y: number) => {
+    const current=drag.current;
+    if(!current||!current.active)return;
+    const target=document.elementsFromPoint(x,y).map(element=>element.closest<HTMLElement>("[data-plugin-id]")).find(element=>element&&element.dataset.pluginId!==current.id&&element.dataset.pluginKind===current.kind);
+    if(!target?.dataset.pluginId){current.targetId=current.id;current.after=false;setDropTarget(null);return;}
+    const rect=target.getBoundingClientRect();
+    current.targetId=target.dataset.pluginId;
+    current.after=y>rect.top+rect.height/2;
+    setDropTarget({id:current.targetId,edge:current.after?"after":"before"});
+  };
+  updateTargetRef.current=updateTarget;
   const moveDrag = (e: ReactPointerEvent<HTMLButtonElement>) => {
     const current=drag.current;
     if(!current||current.pointerId!==e.pointerId)return;
-    current.y=e.clientY;
+    current.x=e.clientX; current.y=e.clientY;
     if(!current.active){
       if(Math.abs(e.clientY-current.startY)>8){window.clearTimeout(current.timer);drag.current=null;}
       return;
     }
     e.preventDefault();
     setDragging({id:current.id,offsetY:e.clientY-current.startY});
-    const target=document.elementsFromPoint(e.clientX,e.clientY).map(element=>element.closest<HTMLElement>("[data-plugin-id]")).find(element=>element&&element.dataset.pluginId!==current.id&&element.dataset.pluginKind===current.kind);
-    if(!target?.dataset.pluginId){current.targetId=current.id;current.after=false;setDropTarget(null);return;}
-    const rect=target.getBoundingClientRect();
-    current.targetId=target.dataset.pluginId;
-    current.after=e.clientY>rect.top+rect.height/2;
-    setDropTarget({id:current.targetId,edge:current.after?"after":"before"});
+    dragPoint.current={x:e.clientX,y:e.clientY};
+    updateTarget(e.clientX,e.clientY);
   };
   const endDrag = (e: ReactPointerEvent<HTMLButtonElement>) => {
     const current=drag.current;

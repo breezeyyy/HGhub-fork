@@ -42,18 +42,20 @@ export default function PluginDistribution({ plugins, reload }: { plugins: Insta
   const [location, setLocation] = useState(""), [code, setCode] = useState("");
   const [preview, setPreview] = useState<Preview | null>(null), [selected, setSelected] = useState<string[]>([]);
   const [busy, setBusy] = useState(false), [error, setError] = useState("");
+  const [busyText, setBusyText] = useState(""), [elapsed, setElapsed] = useState(0);
   const [downgrade, setDowngrade] = useState(false), [installOnly, setInstallOnly] = useState(false);
   const [report, setReport] = useState<Outcome[]>([]), [updates, setUpdates] = useState<UpdateStatus[]>([]), [shareNote, setShareNote] = useState("");
   const [directoryFiles, setDirectoryFiles] = useState<{ name: string; location: string }[]>([]);
   /* 预览列表按版本过滤：同版本默认隐藏，低版本只在勾了「允许导入更低版本」时出现 */
   const visibleItems = preview ? preview.items.filter(item => {
     const state = versionState(item);
-    return state !== "same" && (state !== "lower" || downgrade);
+    return !host.prefs.blacklist.includes(item.id) && state !== "same" && (state !== "lower" || downgrade);
   }) : [];
   const visibleKeys = new Set(visibleItems.map(item => item.key));
   const chosen = selected.filter(key => visibleKeys.has(key));
   const hiddenSame = preview ? preview.items.filter(item => versionState(item) === "same").length : 0;
   const hiddenLower = preview && !downgrade ? preview.items.filter(item => versionState(item) === "lower").length : 0;
+  const hiddenBlack = preview ? preview.items.filter(item => host.prefs.blacklist.includes(item.id)).length : 0;
   const token = useRef<string | null>(null);
   useEffect(() => () => { if (token.current) void pluginCommand("distribution.discard", { token: token.current }).catch(() => {}); }, []);
   const replacePreview = (next: Preview | null, changedOnly = false) => {
@@ -83,10 +85,12 @@ export default function PluginDistribution({ plugins, reload }: { plugins: Insta
     await host.refreshUpdates();
     await reload();
   });
-  const run = async (work: () => Promise<void>) => {
-    setBusy(true); setError("");
+  const run = async (work: () => Promise<void>, label = "正在处理…") => {
+    setBusy(true); setBusyText(label); setElapsed(0); setError("");
+    const started = Date.now();
+    const timer = window.setInterval(() => setElapsed(Math.floor((Date.now() - started) / 1000)), 500);
     try { await work(); } catch (e) { setError(pluginError(e)); }
-    finally { setBusy(false); }
+    finally { window.clearInterval(timer); setBusy(false); setBusyText(""); }
   };
   const readLocations = async (locations: string[]) => {
     if (!locations.length) return;
@@ -97,18 +101,30 @@ export default function PluginDistribution({ plugins, reload }: { plugins: Insta
     if (!preview) return;
     const result = await request<{ items: Outcome[] }>("distribution.apply", { token: preview.token, selected: chosen, allowDowngrade: downgrade, installOnly });
     token.current = null; setPreview(null); setReport(result.items); setUpdates([]); await reload();
-  });
+  }, `正在${installOnly?"安装":"导入"} ${chosen.length} 个插件…`);
   return <div className="plugin-distribution-grid">
     <section className="hpp-subscriptions" aria-label="插件订阅"><div className="hpp-section-title"><h2>插件订阅</h2><span>{host.updates.subscriptions.length} 个列表</span></div>
       {host.updates.subscriptions.length ? host.updates.subscriptions.map(subscription => <div className="hpp-subscription" key={subscription.id}><div><strong>{subscription.name}</strong><small>{subscription.location}</small>{subscription.description && <p>{subscription.description}</p>}</div>
         <button disabled={busy} onClick={() => void run(async () => { setUpdates([]); setReport([]); replacePreview(await request<Preview>("subscriptions.refresh", { id: subscription.id }), true); })}>刷新订阅 · {subscription.name}</button>
         <button disabled={busy} onClick={() => void run(async () => { await request("subscriptions.remove", { id: subscription.id }); await host.refreshUpdates(); })}>取消订阅 · {subscription.name}</button></div>) : <p className="hpp-muted">读取远程插件列表后，可将其保存为订阅。刷新后勾选新增插件或更新。</p>}
     </section>
+    {!!host.prefs.blacklist.length&&<section className="hpp-subscriptions hpp-blacklist" aria-label="片源黑名单">
+      <div className="hpp-section-title"><h2>片源黑名单</h2><span>{host.prefs.blacklist.length} 个</span></div>
+      <p className="hpp-muted">黑名单里的源不会出现在搜索、分类或首页，导入列表时也会自动跳过。</p>
+      {host.prefs.blacklist.map(id=><div className="hpp-subscription" key={id}>
+        <div><strong>{id}</strong><small>已排除 · 不会再次导入</small></div>
+        <button disabled={busy} onClick={()=>host.setPrefs({blacklist:host.prefs.blacklist.filter(x=>x!==id)})}>移出黑名单</button>
+      </div>)}
+    </section>}
     {host.updates.items.length>0&&<section className="hpp-update-queue" aria-label="插件更新队列"><h2>插件更新</h2>{host.updates.items.map(item => <div className="hpp-subscription" key={item.id}><div><strong>{item.name} · v{item.version}</strong><small>{item.error?.message || ({available:"有新版本",deferred:"等待播放结束后安装",installed:"已更新",current:"已是此版本或更高版本",failed:"更新失败，可重新检查或恢复上一版本"})[item.status]}</small></div>
-      {["available","deferred"].includes(item.status)&&<button disabled={busy} onClick={() => void run(async () => { await request("updates.install", { ids: [item.id] }); await host.refreshUpdates(); await reload(); })}>安装更新 · {item.name}</button>}
+      {["available","deferred"].includes(item.status)&&<button disabled={busy} onClick={() => void run(async () => { await request("updates.install", { ids: [item.id] }); await host.refreshUpdates(); await reload(); }, `正在更新 ${item.name}…`)}>安装更新 · {item.name}</button>}
       <button disabled={busy} onClick={() => void run(async () => { await request("updates.dismiss", { id: item.id }); await host.refreshUpdates(); })}>忽略更新 · {item.name}</button>
     </div>)}</section>}
     <section className="hpp-import"><div><h2>从网址导入插件或订阅列表</h2></div>
+      {busy&&<div className="hpp-import-progress" role="status" aria-live="polite">
+        <div className="hpp-import-progress-track"><span/></div>
+        <p>{busyText} 已用 {elapsed} 秒 · 后台正在逐个安装，请勿关闭窗口</p>
+      </div>}
       <form className="hpp-distribution-location" onSubmit={e => { e.preventDefault(); void run(() => readLocations([location.trim()])); }}>
         <input aria-label="插件或列表地址" placeholder="HTTPS 地址或本地 manifest.json 完整路径" value={location} onChange={e => setLocation(e.target.value)} />
         <button disabled={busy || !location.trim()}>读取列表或插件</button>
@@ -149,6 +165,7 @@ export default function PluginDistribution({ plugins, reload }: { plugins: Insta
         {hiddenSame > 0 && <>已隐藏 {hiddenSame} 个已安装且版本相同的插件</>}
         {hiddenSame > 0 && hiddenLower > 0 && "；"}
         {hiddenLower > 0 && <>{hiddenLower} 个更低版本已隐藏，勾选「允许导入更低版本」后显示</>}
+        {hiddenBlack > 0 && <>；{hiddenBlack} 个在黑名单中，已自动排除</>}
       </p>}
       {preview.subscriptions?.map(subscription => <button key={subscription.location} disabled={busy || host.updates.subscriptions.some(s => s.location === subscription.location)} onClick={() => void run(async () => { await request("subscriptions.save", { token: preview.token, location: subscription.location }); await host.refreshUpdates(); })}>{host.updates.subscriptions.some(s => s.location === subscription.location) ? "已保存订阅" : `保存订阅 · ${subscription.name}`}</button>)}
       <label className="hpp-check"><input type="checkbox" disabled={busy} checked={visibleItems.some(i => !i.error) && visibleItems.filter(i => !i.error).every(i => chosen.includes(i.key))} onChange={e => setSelected(e.target.checked ? visibleItems.filter(i => !i.error).map(i => i.key) : [])} />全选可安装条目</label>

@@ -910,3 +910,42 @@
   border-radius:999px;background:var(--p-tint);color:var(--p-danger);
   opacity:1 !important;font-size:10.5px !important;font-weight:600;line-height:1.7 !important;
 }
+
+/* ── 手机端展开「搜索范围」：只有来源列表自己滚动 ──────────────────────
+   分组胶囊和「搜索范围」下拉保持在原位，列表再长也不把它们顶走；
+   结果页的容器是 overflow:hidden，所以这里给列表独立的高度和滚动。 */
+@media(max-width:600px) {
+  .refined-mobile.refined-search .refined-search-scroll.has-scope .refined-scope {
+    margin:0 -16px 12px;padding:10px 16px;
+    background:var(--p-bg);
+    flex-direction:column;flex-wrap:nowrap;align-items:stretch;
+  }
+  .refined-mobile.refined-search .refined-search-scroll.has-scope .refined-scope-line {
+    flex:0 0 auto;overflow-x:auto;scrollbar-width:none;
+  }
+  .refined-mobile.refined-search .refined-search-scroll.has-scope .refined-scope-line::-webkit-scrollbar {display:none}
+  .refined-mobile.refined-search .refined-search-scroll.has-scope .refined-scope-select {flex:0 0 auto}
+  .refined-mobile.refined-search .refined-search-scroll.has-scope .refined-scope-options {
+    flex:0 1 auto;min-height:0;max-height:42vh;
+    overflow-y:auto;-webkit-overflow-scrolling:touch;
+    display:grid;grid-template-columns:repeat(auto-fill,minmax(128px,1fr));
+    align-content:start;gap:8px 10px;margin-top:10px;padding-right:4px;
+    scrollbar-width:thin;scrollbar-color:var(--surface-border,#8883) transparent;
+  }
+  .refined-mobile.refined-search .refined-scope-options .hpp-scope-option {
+    min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+    padding:9px 10px;border-radius:8px;background:var(--p-s2);font-size:12.5px;
+  }
+}
+
+/* ── 导入/更新进度：后端是整批 IPC，没有逐条事件，用不确定进度条 + 计时明确告诉用户在工作 */
+.hpp-import-progress {margin:10px 0 2px;padding:10px 12px;border-radius:10px;background:var(--p-s2)}
+.hpp-import-progress-track {height:4px;border-radius:999px;background:var(--p-s3);overflow:hidden}
+.hpp-import-progress-track>span {
+  display:block;width:32%;height:100%;border-radius:999px;
+  background:linear-gradient(90deg,transparent,var(--p-primary),transparent);
+  animation:hpp-import-slide 1.2s ease-in-out infinite;
+}
+@keyframes hpp-import-slide {0%{transform:translateX(-110%)}100%{transform:translateX(320%)}}
+.hpp-import-progress p {margin:8px 0 0;font-size:11.5px;line-height:1.5;color:var(--p-mut)}
+@media(prefers-reduced-motion:reduce) {.hpp-import-progress-track>span{animation-duration:3s}}

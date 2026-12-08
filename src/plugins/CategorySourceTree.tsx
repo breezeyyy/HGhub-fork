@@ -18,11 +18,20 @@ export function CategorySourceTree({ sources, groups, chipOrder, sourceOrder, ac
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [menu, setMenu] = useState<{ id: string; name: string; x: number; y: number } | null>(null);
   const [dragId, setDragId] = useState<string | null>(null), [overId, setOverId] = useState<string | null>(null);
+  const navRef = useRef<HTMLElement>(null);
   const drag = useRef<{ kind: "group" | "source"; id: string; parent: string; x: number; y: number; el: HTMLElement; pointerId: number } | null>(null);
   const timer = useRef<number | null>(null), dragging = useRef(false);
   // 拖拽目标用 ref 保存：pointerup 可能和最后一次 pointermove 同批渲染，读 state 会拿到旧值。
   const overRef = useRef<string | null>(null), lastPoint = useRef({ x: 0, y: 0 });
   useEffect(() => { if (activeGroup) setExpanded(old => ({ ...old, [activeGroup]: true })); }, [activeGroup]);
+  /* 同一个源会出现在「全部」和它所属的分组里。以前按 id 全局高亮，
+     返回分类时眼见的是排在最前的「全部」那一项被点亮，实际上人是从「未分组」进去的。
+     只高亮当前分组内的那一项，并把它滚到可视区。 */
+  useEffect(() => {
+    if (!selectedId) return;
+    const target = navRef.current?.querySelector<HTMLElement>(".category-tree-source.is-selected");
+    target?.scrollIntoView({ block: "nearest" });
+  }, [selectedId, activeGroup]);
   useEffect(() => () => { if (timer.current !== null) window.clearTimeout(timer.current); }, []);
 
   const nodes = orderedChipIds(chipOrder, groups);
@@ -99,7 +108,7 @@ export function CategorySourceTree({ sources, groups, chipOrder, sourceOrder, ac
 
   return <aside className="category-source-tree" aria-label="按分组选择片源">
     <div className="category-tree-heading">片源分组 <small>长按拖动排序</small></div>
-    <nav className="category-tree-nav">
+    <nav className="category-tree-nav" ref={navRef}>
       {nodes.map(id => {
         const isActive = activeGroup === (id === ALL_CHIP ? null : id);
         const open = expanded[id] ?? (isActive || id === ALL_CHIP);
@@ -113,7 +122,7 @@ export function CategorySourceTree({ sources, groups, chipOrder, sourceOrder, ac
           </button>
           {open && <div className="category-tree-children">
             {sourcesOf(id).length ? sourcesOf(id).map(p => {
-              const selected = selectedId === p.meta.id;
+              const selected = selectedId === p.meta.id && (activeGroup === null ? id === ALL_CHIP : id === activeGroup);
               const sp = itemProps("source", p.meta.id, id);
               return <div key={p.meta.id}>
                 <button {...sp} className={`category-tree-source${selected ? " is-selected" : ""}${dragClass(p.meta.id)}`}

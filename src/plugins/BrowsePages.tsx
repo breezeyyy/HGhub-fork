@@ -205,7 +205,7 @@ function CategoryPreview({plugin,category,open,all}:{plugin:InstalledPlugin;cate
   return <section ref={grid.ref} className="hpp-category-preview legacy-category-preview mb-5 a-rise" aria-label={category.label}>
     <button onClick={all} className="legacy-category-heading w-full flex items-center gap-2.5 mb-2.5 text-left pressable group"><span className="w-[36px] h-[36px] rounded-(--r-sm) tonal flex items-center justify-center shrink-0 text-primary"><Icon size={19} strokeWidth={1.9}/></span><span className="flex-1 min-w-0"><span className="block text-[15.5px] font-semibold text-on leading-tight">{category.label}</span><span className="block text-[10.5px] text-mut mt-0.5 truncate">{category.children?.map(c=>c.label).join(" · ")||plugin.meta.name}</span></span><span className="flex items-center gap-0.5 text-[11.5px] text-mut">全部<IChevR size={14}/></span></button>
     <Notice error={list.error}/>{list.error&&<button onClick={list.retry}>重试 {category.label}</button>}
-    {list.busy&&!list.page?<div className="hpp-preview-skeleton">{Array.from({length:grid.count},(_,i)=><span className="hpp-skeleton" key={i}/>)}</div>:<div className="hpp-preview-strip"><MediaRow pluginId={plugin.meta.id} items={list.page?.items||[]} open={item=>open(plugin.meta.id,item.id,item.episodeCount===1)}/></div>}
+    {list.busy&&!list.page?<div className="hpp-preview-skeleton">{Array.from({length:grid.count},(_,i)=><span className="hpp-skeleton" key={i}/>)}</div>:<div className="hpp-preview-strip"><MediaRow pluginId={plugin.meta.id} items={list.page?.items||[]} open={(item,play)=>open(plugin.meta.id,item.id,play??item.episodeCount===1)}/></div>}
     {!list.busy&&!list.error&&!list.page?.items.length&&<p className="hpp-muted">暂无内容</p>}
   </section>;
 }
@@ -315,19 +315,24 @@ export function PluginSearch({open,manage}:{open:OpenMedia;manage:()=>void}) {
   useEffect(()=>{if(!/Android|iPhone|iPad/i.test(navigator.userAgent))inputRef.current?.focus();},[]);
 
   const available=sources.filter(p=>p.methods.includes("search.search")),chosen=prefs.searchMode==="all"?available:prefs.searchIds.flatMap(id=>available.find(p=>p.meta.id===id)||[]).slice(0,prefs.searchMode==="single"?1:undefined),ids=chosen.map(p=>p.meta.id+p.revision).join("|");
-  /* 热门搜索：只有少数插件实现了 search.trending。参与搜索的来源里如果没人提供，
-     再从其它已启用来源补几块（每块都标着来源名，不会让人误以为是当前范围的结果）。 */
+  /* 热门搜索只取「参与本次检索的来源」：以前会把范围外的源也补进来，
+     点进去却搜不到那个源的结果，看着像坏了。 */
   useEffect(()=>{
     let live=true;setTrending({});
     const own=chosen.filter(p=>p.methods.includes("search.trending"));
-    const extra=sources.filter(p=>p.methods.includes("search.trending")&&!own.some(c=>c.meta.id===p.meta.id));
-    for(const p of [...own,...extra].slice(0,6))
+    for(const p of own.slice(0,6))
       void metadata<string[]>("call",{id:p.meta.id,method:"search.trending",args:{}}).then(r=>{if(live)setTrending(old=>({...old,[p.meta.id]:r}));}).catch(()=>{});
     return()=>{live=false;};
   },[ids]);
   useEffect(()=>{let live=true;setFilters([]);setValues({});const p=prefs.searchMode==="single"?chosen[0]:undefined;if(p?.methods.includes("search.getFilters"))void metadata<Filter[]>("call",{id:p.meta.id,method:"search.getFilters",args:{}}).then(r=>{if(live)setFilters(r);}).catch(()=>{});return()=>{live=false;};},[ids,prefs.searchMode]);
   useEffect(()=>{let live=true;setSuggest([]);const p=prefs.searchMode==="single"?chosen[0]:undefined;const timer=window.setTimeout(()=>{if(query.trim()&&p?.methods.includes("search.suggest"))void suggestRequest<string[]>("call",{id:p.meta.id,method:"search.suggest",args:{query}}).then(r=>{if(live)setSuggest(r);}).catch(()=>{});},300);return()=>{live=false;clearTimeout(timer);suggestRequest.cancelAll();};},[query,ids,prefs.searchMode]);
-  useEffect(()=>{request.cancelAll();epoch.current++;setPages({});setErrors({});setBusy({});setSubmitted(query.trim());setTab("all");return()=>{epoch.current++;request.cancelAll();};},[ids,prefs.searchMode]);
+  useEffect(()=>{
+    request.cancelAll();epoch.current++;setPages({});setErrors({});setBusy({});setSubmitted(query.trim());
+    /* 换来源会重跑一次检索，但不要把「当前正在看哪个来源」重置成全部 ——
+       手机端在单源之间切换时，刚选的那个源应该保持选中。只有它不在范围里才回落。 */
+    setTab(prev=>prev==="all"||chosen.some(p=>p.meta.id===prev)?prev:"all");
+    return()=>{epoch.current++;request.cancelAll();};
+  },[ids,prefs.searchMode]);
   const load=async(p:InstalledPlugin,q:string,n:number,cursor?:string)=>{
     if(n!==epoch.current||locks.current.get(p.meta.id)===n||cursor!==undefined&&consumed.current.get(p.meta.id)?.has(cursor))return;
     locks.current.set(p.meta.id,n);failedCursors.current.set(p.meta.id,cursor);

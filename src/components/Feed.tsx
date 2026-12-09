@@ -13,7 +13,7 @@ import PlaybackLock from "./PlaybackLock";
 import { registerBackHandler } from "../back";
 import { useVerticalSwipe } from './useVerticalSwipe';
 import type { PreparedMedia } from "../plugins/client";
-import { IMore, IHeart, IHeartF, IPip, IBack, IBoltF, IChevR, IChevronDown, IChevronUp, IClose, ICommentF, ICompress, IExpand, IList, ILockF, IPauseF, IPlayF, ISearch, ISettings, IVol, IVolMute } from "../icons";
+import { IMore, IHeart, IHeartF, IPip, IBack, IBoltF, IChevR, IChevronDown, IChevronUp, IClose, ICommentF, ICompress, IExpand, IList, ILockF, IPauseF, IPlayF, ISearch, ISettings, ISparkF, IVol, IVolMute } from "../icons";
 
 export type PlayerPanel = "detail" | "episodes" | "comments" | "playback";
 type SurfacePanel = PlayerPanel | "more";
@@ -146,24 +146,26 @@ export default function Feed({media, position, active=true, preparing=false, err
   /* —— 移动端手势 & 竖屏横片缩放 —— */
   const [holdSpeed, setHoldSpeed] = useState(false);
   const [speedLock, setSpeedLock] = useState(false);
-  const [lockArmed, setLockArmed] = useState(false);
   const holdRef = useRef(false);
-  const lockArmedRef = useRef(false);
   const [scrub, setScrub] = useState<{ pct: number; target: number } | null>(null);
   const scrubTarget = useRef<number | null>(null);
   /* 竖屏下横屏视频适应模式 + 双指无级缩放/平移 */
   const [portraitFit, setPortraitFit] = useState<"contain" | "cover">("contain");
   const [zoom, setZoom] = useState({ scale: 1, x: 0, y: 0, gesturing: false });
-  const swipe = useVerticalSwipe(!isDesktop && active && !controlsLocked && !panel && zoom.scale <= 1.05, preview ? onPrevious : onPreviousEpisode, preview ? onNext : onNextEpisode);
+  const swipe = useVerticalSwipe(!isDesktop && !fs && active && !controlsLocked && !panel && zoom.scale <= 1.05, preview ? onPrevious : onPreviousEpisode, preview ? onNext : onNextEpisode);
   const pinchRef = useRef<{
     dist0: number; midX0: number; midY0: number; scale0: number; x0: number; y0: number;
   } | null>(null);
   /* 进度条拖动 */
   const barScrub = useRef(false);
   const [barPct, setBarPct] = useState<number | null>(null);
+  /* 全屏手势：左侧上下滑调亮度、右侧上下滑调音量 */
+  const [brightness, setBrightness] = useState(1);
+  const [levelHud, setLevelHud] = useState<{ kind: "bright" | "volume"; value: number } | null>(null);
   const gesture = useRef<{
     x: number; y: number; startX: number; startY: number; t: number; timer: number | null;
-    mode: "idle" | "hold" | "scrub" | "pan"; base: number; width: number; playing: boolean;
+    mode: "idle" | "hold" | "scrub" | "pan" | "level"; base: number; width: number; playing: boolean;
+    side?: "bright" | "volume"; baseLevel?: number;
   } | null>(null);
 
   /* 倍速：长按 / 锁定 → 2.0x，否则用基准倍速 */
@@ -325,8 +327,6 @@ export default function Feed({media, position, active=true, preparing=false, err
       holdRef.current = false;
       setHoldSpeed(false);
     }
-    lockArmedRef.current = false;
-    setLockArmed(false);
     setScrub(null);
     scrubTarget.current = null;
   };
@@ -396,7 +396,9 @@ export default function Feed({media, position, active=true, preparing=false, err
       x: e.clientX, y: e.clientY, startX: e.clientX, startY: e.clientY,
       t: Date.now(), base: time, width: span,
       playing: videoRef.current?.el()?.paused === false,
-      mode: "idle" as "idle" | "hold" | "scrub" | "pan",
+      mode: "idle" as "idle" | "hold" | "scrub" | "pan" | "level",
+      side: (fs && !preview ? (e.clientX < (el.clientWidth || 1) / 2 ? "bright" : "volume") : undefined) as "bright" | "volume" | undefined,
+      baseLevel: fs && !preview ? (e.clientX < (el.clientWidth || 1) / 2 ? brightness : volume) : undefined,
       timer: window.setTimeout(() => {
         const cur = gesture.current;
         if (!cur || cur.mode !== "idle" || pinchRef.current) return;
@@ -404,8 +406,6 @@ export default function Feed({media, position, active=true, preparing=false, err
         cur.mode = "hold";
         holdRef.current = true;
         setHoldSpeed(true);
-        setLockArmed(false);
-        lockArmedRef.current = false;
         try { navigator.vibrate?.(25); } catch { /* ignore */ }
       }, 380) as unknown as number,
     };
@@ -424,19 +424,17 @@ export default function Feed({media, position, active=true, preparing=false, err
     const dx = rawDx;
     const dy = rawDy;
 
-    /* 长按中：上滑 64px 进入「松开即锁定」 */
-    if (g.mode === "hold") {
-      const upDist = g.startY - e.clientY;
-      const armed = upDist > 64;
-      if (armed !== lockArmedRef.current) {
-        lockArmedRef.current = armed;
-        setLockArmed(armed);
-      }
-      return;
-    }
+    /* 长按中不做任何事：上滑锁定倍速已经去掉（手机上很容易误触），
+       长按只保留「按住 2x，松开恢复」。 */
+    if (g.mode === "hold") return;
 
     if (g.mode === "idle") {
-      if (Math.abs(dx) > 16 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+      /* 全屏：左右半屏上下滑 = 亮度 / 音量。竖向优先，避免和横拖定位打架。 */
+      if (g.side && Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) {
+        clearTapTimer();
+        if (g.timer) window.clearTimeout(g.timer);
+        g.mode = "level";
+      } else if (Math.abs(dx) > 16 && Math.abs(dx) > Math.abs(dy) * 1.2) {
         clearTapTimer();
         if (g.timer) window.clearTimeout(g.timer);
         g.mode = "scrub";
@@ -449,6 +447,18 @@ export default function Feed({media, position, active=true, preparing=false, err
       return;
     }
 
+    if (g.mode === "level") {
+      const span = boxRef.current?.clientHeight || window.innerHeight;
+      const delta = (g.startY - e.clientY) / span; // 上滑为正
+      if (g.side === "bright") {
+        const value = Math.max(0.25, Math.min(1.8, (g.baseLevel ?? 1) + delta * 1.6));
+        setBrightness(value); setLevelHud({ kind: "bright", value });
+      } else {
+        const value = Math.max(0, Math.min(1, (g.baseLevel ?? volume) + delta * 1.6));
+        setVolume(value); setLevelHud({ kind: "volume", value });
+      }
+      return;
+    }
     if (g.mode === 'pan') swipe.move(dy, boxRef.current?.clientHeight || window.innerHeight);
     if (g.mode === "scrub") {
       const total = duration || 0;
@@ -469,12 +479,10 @@ export default function Feed({media, position, active=true, preparing=false, err
     if (g.mode === "hold") {
       holdRef.current = false;
       setHoldSpeed(false);
-      if (!cancelled && lockArmedRef.current) {
-        setSpeedLock(true);
-        toast("已锁定 2.0x 倍速 · 点顶部标签解除", "info");
-      }
-      lockArmedRef.current = false;
-      setLockArmed(false);
+      return;
+    }
+    if (g.mode === "level") {
+      setLevelHud(null);
       return;
     }
     if (g.mode === "scrub") {
@@ -637,7 +645,7 @@ export default function Feed({media, position, active=true, preparing=false, err
                 <div className={!isDesktop && fs ? "fs-immersive" : "absolute inset-0"}>
                   <div
                     className="absolute inset-0 overflow-hidden"
-                    style={{ touchAction: "none" }}>
+                    style={{ touchAction: "none", filter: brightness !== 1 ? `brightness(${brightness})` : undefined }}>
                     <VideoSurface
                       ref={videoRef}
                       media={media!} position={position}
@@ -675,6 +683,19 @@ export default function Feed({media, position, active=true, preparing=false, err
                       <span className="text-[11px] hg-ink-4 mt-1 tabular-nums">/ {fmtTime(duration)}</span>
                       <div className="mt-4 w-[62%] h-[3px] rounded-full overflow-hidden" style={{ background: "rgba(255,255,255,.25)" }}>
                         <div className="h-full bg-white" style={{ width: `${scrub.pct}%` }} />
+                      </div>
+                    </div>
+                  )}
+
+                  {/* 全屏手势 HUD：亮度 / 音量 */}
+                  {levelHud && (
+                    <div className="absolute z-40 pointer-events-none" style={{ top: "38%", [levelHud.kind === "bright" ? "left" : "right"]: "8%" } as React.CSSProperties}>
+                      <div className="flex flex-col items-center gap-2 px-3.5 py-3 rounded-2xl backdrop-blur-md" style={{ background: "rgba(0,0,0,.62)" }}>
+                        {levelHud.kind === "bright" ? <ISparkF size={20} className="hg-ink" /> : (levelHud.value === 0 ? <IVolMute size={20} className="hg-ink" /> : <IVol size={20} className="hg-ink" />)}
+                        <div className="w-[6px] h-[92px] rounded-full overflow-hidden" style={{ background: "rgba(255,255,255,.22)" }}>
+                          <div className="w-full bg-white rounded-full" style={{ height: `${Math.round(levelHud.value * 100)}%`, marginTop: `${100 - Math.round(levelHud.value * 100)}%` }} />
+                        </div>
+                        <span className="text-[11px] font-bold hg-ink tabular-nums">{Math.round(levelHud.value * 100)}%</span>
                       </div>
                     </div>
                   )}
@@ -717,18 +738,15 @@ export default function Feed({media, position, active=true, preparing=false, err
                       {effRate}x {speedLock ? "已锁定 · 点按解除" : holdSpeed ? "倍速中 · 松开恢复" : "倍速"}
                     </button>
                   )}
-                  {!isDesktop && holdSpeed && (
-                    <div
-                      className={`absolute left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 px-4 h-10 rounded-xl backdrop-blur-md elev-2 transition-all duration-200 ${lockArmed ? "bg-primary text-on-primary scale-110" : "hg-chip-strong hg-ink-2"}`}
-                      style={{ top: "38%" }}>
-                      <ILockF size={16} />
-                      <span className="text-[12.5px] font-bold">{lockArmed ? "松开锁定 2.0x" : "上滑到此锁定倍速"}</span>
-                    </div>
-                  )}
 
                   {/* 移动端：沉浸全屏控制栏（清屏 clean 模式下隐藏，单击屏幕可呼出/隐藏） */}
                   {!isDesktop && fs && !clean && !controlsLocked && (
                     <>
+                      {/* 全屏时左上角常驻标题，不用点开面板也知道在看什么 */}
+                      <div className="absolute left-4 z-40 max-w-[62%]" style={{ top: vpLandscape ? 14 : "calc(var(--sat, 0px) + 8px)" }}>
+                        <p className="text-[13px] font-semibold hg-ink truncate hg-ov-shadow">{title}</p>
+                        {!!episodeLabel && <p className="text-[11px] hg-ink-4 truncate hg-ov-shadow">{/^第/.test(episodeLabel) ? episodeLabel : `第 ${episodeLabel} 集`}</p>}
+                      </div>
                       <div className="absolute right-4 z-40 flex items-center gap-2"
                         style={{ top: vpLandscape ? 14 : "calc(var(--sat, 0px) + 8px)" }}>
                         <button onClick={lockControls} aria-label="锁定播放控制" title="锁定播放控制" aria-pressed={false}
@@ -885,8 +903,13 @@ export default function Feed({media, position, active=true, preparing=false, err
           手机端全屏（沉浸态）同样需要：控制条一收就完全看不到进度了。 */}
       {!preview && (isDesktop || fs) && idle && !paused && !panel && !controlsLocked && !clean && <div className="hg-idle-progress" aria-hidden="true"><span style={{ width: `${Math.max(0, Math.min(1, barProgress)) * 100}%` }}/></div>}
 
+      {/* 移动端非全屏：只要一条可拖动的进度条 + 时间，不要一排按钮 */}
+      {!preview && !isDesktop && !fs && !clean && active && (
+        <MobileSeekBar time={time} duration={duration} onPreview={t => videoRef.current?.seek(t, "mobile_bar")} onCommit={t => { setTime(t); videoRef.current?.seek(t, "mobile_bar"); }} />
+      )}
+
       {/* 桌面控制条 */}
-      {!preview && (isDesktop || (!fs && !clean)) && (
+      {!preview && isDesktop && (
         <PlayerControls
           paused={paused} time={time} duration={duration} buffered={buffered} rate={rate}
           muted={muted} volume={volume} theater={theater} fullscreen={fullscreen}
@@ -924,4 +947,40 @@ export default function Feed({media, position, active=true, preparing=false, err
     </div>
     </div>
   );
+}
+
+/** 移动端非全屏的进度条：没有按钮，只有一条可拖动的线 + 当前/总时长。
+ *  拖动时按 180ms 节流去 seek 视频本身，画面就是「对应时间的预览图」。 */
+function MobileSeekBar({ time, duration, onPreview, onCommit }: {
+  time: number; duration: number;
+  onPreview: (t: number) => void; onCommit: (t: number) => void;
+}) {
+  const [drag, setDrag] = useState<number | null>(null);
+  const barRef = useRef<HTMLDivElement>(null), lastSeek = useRef(0);
+  const pctAt = (x: number) => {
+    const rect = barRef.current?.getBoundingClientRect();
+    if (!rect || !rect.width) return 0;
+    return Math.max(0, Math.min(1, (x - rect.left) / rect.width));
+  };
+  const target = (pct: number) => Math.max(0, Math.min(Math.max(0, duration - 0.2), pct * duration));
+  const move = (x: number) => {
+    const pct = pctAt(x);
+    setDrag(pct);
+    const now = Date.now();
+    if (duration > 0 && now - lastSeek.current > 180) { lastSeek.current = now; onPreview(target(pct)); }
+  };
+  const pct = drag ?? (duration ? time / duration : 0);
+  return <div className="hg-mobile-seek" style={{ bottom: "calc(var(--sab, 0px) + 10px)" }}>
+    {drag !== null && <div className="hg-mobile-seek-bubble">{fmtTime(target(drag))} / {fmtTime(duration)}</div>}
+    <div ref={barRef} className="hg-mobile-seek-track" role="slider" aria-label="播放进度"
+      aria-valuemin={0} aria-valuemax={Math.round(duration)} aria-valuenow={Math.round(drag !== null ? target(drag) : time)}
+      onPointerDown={e => { e.currentTarget.setPointerCapture(e.pointerId); move(e.clientX); }}
+      onPointerMove={e => { if (drag !== null) move(e.clientX); }}
+      onPointerUp={e => { if (drag !== null) { onCommit(target(pctAt(e.clientX))); setDrag(null); } }}
+      onPointerCancel={() => setDrag(null)}>
+      <span className="hg-mobile-seek-fill" style={{ width: `${pct * 100}%` }} />
+      <i className="hg-mobile-seek-knob" style={{ left: `${pct * 100}%` }} />
+    </div>
+    <div className="hg-mobile-seek-time"><span>{fmtTime(drag !== null ? target(drag) : time)}</span><span>{fmtTime(duration)}</span></div>
+  </div>;
 }

@@ -102,7 +102,7 @@ export default function MediaCards({ pluginId, items, open, landscape=false }: {
   const assets=items.flatMap(i=>(landscape?i.backdrop||i.cover:i.cover)?[landscape?i.backdrop||i.cover!:i.cover!]:[]);
   const urls=useAssetUrls(pluginId,assets);
   /** 正在做封面预览的作品；允许多张同时播放，各自持有独立的播放会话。 */
-  const [previewing,setPreviewing]=useState<string[]>([]),[previewFailed,setPreviewFailed]=useState<string[]>([]);
+  const [previewing,setPreviewing]=useState<string[]>([]),[previewFailed,setPreviewFailed]=useState<string[]>([]),[multiIds,setMultiIds]=useState<string[]>([]);
   const host=useHost(),app=useStore();
   const cardRatio=cardRatioFor(host.prefs,pluginId),ratio=ratioCss(cardRatio);
   // 横版分区（banner / imageAspect=landscape）的容器被强制成 16:9，封面就还是铺满
@@ -122,23 +122,24 @@ export default function MediaCards({ pluginId, items, open, landscape=false }: {
     // 单集作品：第一次点播预览，再点一次才进播放页；多集作品维持原来的详情页。
     const click=()=>{
       // 预览过的作品已经确认是单集，第二次点击直接起播，不用再走一遍详情页
-      if(preview){stopAll();open(item,true);return;}
+      /* 多集作品第二次点击回详情页选集数，单集的直接起播 */
+      if(preview){stopAll();open(item,!multiIds.includes(item.id));return;}
       // 这个源刚才是「预览失败」，再点就不要反复重试，直接进详情页
       if(previewFailed.includes(item.id)){stopAll();open(item);return;}
       if(mayPreview(item)){setPreviewing(old=>[...old,item.id]);return;}
       stopAll();open(item);
     };
-    return <button className="hpp-media-card" key={`${item.id}-${index}`} title={item.title} onClick={click} aria-label={preview?`${item.title} · 预览中，再次点击播放`:mayPreview(item)?`${item.title} · 点击预览，再点播放`:`${item.title}`}><div className="hpp-poster" data-fit={fit}>{cover?<>{fit==="contain"&&<CoverImage src={cover} title={item.title} className="hg-cover-fill" fill/>}<CoverImage src={cover} title={item.title}/></>:<span>{item.title.slice(0,2)}</span>}{item.badge&&<small>{item.badge}</small>}{preview&&<CardPreview pluginId={pluginId} mediaId={item.id} onNotSingle={()=>{setPreviewing(old=>old.filter(id=>id!==item.id));open(item);}} onFail={()=>{setPreviewing(old=>old.filter(id=>id!==item.id));setPreviewFailed(old=>old.includes(item.id)?old:[...old,item.id]);}}/>}</div><strong>{item.title}</strong>{meta?<p>{meta}</p>:null}</button>;
+    return <button className="hpp-media-card" key={`${item.id}-${index}`} title={item.title} onClick={click} aria-label={preview?`${item.title} · 预览中，再次点击播放`:mayPreview(item)?`${item.title} · 点击预览，再点播放`:`${item.title}`}><div className="hpp-poster" data-fit={fit}>{cover?<>{fit==="contain"&&<CoverImage src={cover} title={item.title} className="hg-cover-fill" fill/>}<CoverImage src={cover} title={item.title}/></>:<span>{item.title.slice(0,2)}</span>}{item.badge&&<small>{item.badge}</small>}{preview&&<CardPreview pluginId={pluginId} mediaId={item.id} onNotSingle={()=>{setPreviewing(old=>old.filter(id=>id!==item.id));open(item);}} onKind={m=>setMultiIds(old=>m?(old.includes(item.id)?old:[...old,item.id]):old.filter(id=>id!==item.id))} onFail={()=>{setPreviewing(old=>old.filter(id=>id!==item.id));setPreviewFailed(old=>old.includes(item.id)?old:[...old,item.id]);}}/>}</div><strong>{item.title}</strong>{meta?<p>{meta}</p>:null}</button>;
   })}</div>;
 }
 
-export function RowCard({ v, pluginId, onOpen, cover, ratio = "16 / 9" }: { v: MediaItem; pluginId: string; onOpen: () => void; cover?: string; ratio?: string }) {
+export function RowCard({ v, pluginId, onOpen, cover, ratio = "16 / 9" }: { v: MediaItem; pluginId: string; onOpen: (play?: boolean) => void; cover?: string; ratio?: string }) {
   const fit = ratio.startsWith("16") ? "cover" : "contain";
   /* 横排卡片以前点一下直接进详情/播放页，分类页「全部概览」里的分区全是这种卡片，
      所以很多人根本点不到预览。这里和海报卡片保持一致：先播片段，再点才打开。 */
-  const [previewing,setPreviewing]=useState(false),[previewFailed,setPreviewFailed]=useState(false);
+  const [previewing,setPreviewing]=useState(false),[previewFailed,setPreviewFailed]=useState(false),[multi,setMulti]=useState(false);
   const click=()=>{
-    if(previewing){setPreviewing(false);onOpen();return;}
+    if(previewing){setPreviewing(false);onOpen(!multi);return;}
     if(previewFailed){onOpen();return;}
     setPreviewing(true);
   };
@@ -151,7 +152,7 @@ export function RowCard({ v, pluginId, onOpen, cover, ratio = "16 / 9" }: { v: M
           {v.badge || (v.status === "finished" ? "完结" : v.episodeCount ? `${v.episodeCount}集` : v.type || "")}
         </span>
         <span className="absolute bottom-1.5 right-1.5 flex items-center gap-0.5 text-[9px] font-semibold text-white/90 tsh"><IPlayF size={9} />{v.stats?.plays ?? ""}</span>
-        {previewing&&<CardPreview pluginId={pluginId} mediaId={v.id} onNotSingle={()=>{setPreviewing(false);onOpen();}} onFail={()=>{setPreviewing(false);setPreviewFailed(true);}}/>}
+        {previewing&&<CardPreview pluginId={pluginId} mediaId={v.id} onNotSingle={()=>{setPreviewing(false);onOpen();}} onKind={setMulti} onFail={()=>{setPreviewing(false);setPreviewFailed(true);}}/>}
       </div>
       <div className="mt-1.5 font-medium text-on row-card-title">{v.title}</div>
       <div className="text-[10px] text-mut clamp-1 mt-0.5 row-card-meta">{v.tags?.slice(0, 2).join(" · ")}</div>
@@ -160,4 +161,4 @@ export function RowCard({ v, pluginId, onOpen, cover, ratio = "16 / 9" }: { v: M
 }
 
 
-export function MediaRow({pluginId,items,open}:{pluginId:string;items:MediaItem[];open:(item:MediaItem)=>void}) {const urls=useAssetUrls(pluginId,items.flatMap(i=>i.cover?[i.cover]:[]));const host=useHost();const ratio=ratioCss(cardRatioFor(host.prefs,pluginId));let index=0;return <>{items.map(item=><RowCard key={item.id} v={item} pluginId={pluginId} cover={item.cover?urls[index++]:undefined} onOpen={()=>open(item)} ratio={ratio}/>)}</>;}
+export function MediaRow({pluginId,items,open}:{pluginId:string;items:MediaItem[];open:(item:MediaItem,play?:boolean)=>void}) {const urls=useAssetUrls(pluginId,items.flatMap(i=>i.cover?[i.cover]:[]));const host=useHost();const ratio=ratioCss(cardRatioFor(host.prefs,pluginId));let index=0;return <>{items.map(item=><RowCard key={item.id} v={item} pluginId={pluginId} cover={item.cover?urls[index++]:undefined} onOpen={play=>open(item,play)} ratio={ratio}/>)}</>;}

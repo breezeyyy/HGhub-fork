@@ -11,10 +11,11 @@ const count = (n: number) => n >= 10000 ? `${(n / 10000).toFixed(1).replace(/\.0
 type Poster = { hit: SearchHit; group: SearchHit[]; index: number };
 
 // Reuses the historical WaterfallCard presentation; each plugin prepares its own protected images in a batch.
-const SourcePosters = memo(function SourcePosters({ pluginId, posters, name, open, previewing, activate, drop }: {
+const SourcePosters = memo(function SourcePosters({ pluginId, posters, name, open, previewing, activate, drop, multiIds, markMulti }: {
   pluginId: string; posters: Poster[]; name: string; open: (group: SearchHit[], play?: boolean) => void;
   previewing: string[]; activate: (v: SearchHit["item"], group: SearchHit[], play?: boolean) => void;
   drop: (id: string) => void;
+  multiIds: string[]; markMulti: (id: string, multi: boolean) => void;
 }) {
   const urls = useAssetUrls(pluginId, posters.flatMap(p => p.hit.item.cover ? [p.hit.item.cover] : []));
   const host = useHost();
@@ -35,7 +36,7 @@ const SourcePosters = memo(function SourcePosters({ pluginId, posters, name, ope
 
       {badge && <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded-md text-[9px] font-bold brand-grad elev-1">{badge}</span>}
       {plays !== undefined && <span className="absolute top-1.5 right-1.5 flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-black/45 backdrop-blur-sm text-[9px] font-semibold text-white/90"><IPlayF size={9}/>{count(plays)}</span>}
-      {preview && <CardPreview pluginId={pluginId} mediaId={v.id} onNotSingle={() => activate(v, group, false)} onFail={() => drop(v.id)} />}
+      {preview && <CardPreview pluginId={pluginId} mediaId={v.id} onNotSingle={() => activate(v, group, false)} onKind={m => markMulti(v.id, m)} onFail={() => drop(v.id)} />}
       </div>
       <div className="px-1 pb-2 pt-1.5">
         <div className="font-semibold text-on search-result-title" title={v.title}>{v.title}</div>
@@ -62,8 +63,11 @@ export default function SearchPosters({ groups, names, open, viewMode = "grid", 
     window.addEventListener(STOP_PREVIEWS, stop);
     return () => window.removeEventListener(STOP_PREVIEWS, stop);
   }, []);
+  const [multiIds, setMultiIds] = useState<string[]>([]);
+  const markMulti = (id: string, multi: boolean) => setMultiIds(old => multi ? (old.includes(id) ? old : [...old, id]) : old.filter(x => x !== id));
   const activate = (v: SearchHit["item"], group: SearchHit[], play = true) => {
-    if (previewing.includes(v.id)) { setPreviewing([]); open(group, play); return; }
+    // 多集作品第二次点击回详情页选集数，单集才直接起播
+    if (previewing.includes(v.id)) { setPreviewing([]); open(group, play && !multiIds.includes(v.id)); return; }
     if (previewFailed.includes(v.id)) { setPreviewing([]); open(group); return; }
     if (mayPreview(v)) { setPreviewing(old => [...old, v.id]); return; }
     setPreviewing([]); open(group);
@@ -88,7 +92,7 @@ export default function SearchPosters({ groups, names, open, viewMode = "grid", 
     const ratio = cardRatioFor(host.prefs, pluginId);
     const min = cardMinFor(app.cardSize, ratio);
     return <div key={pluginId} className="legacy-search-grid" data-ratio={ratio} style={{ "--hg-card-min": `${min}px` } as React.CSSProperties}>
-      <SourcePosters pluginId={pluginId} posters={posters} name={names[pluginId]} open={open} previewing={previewing} activate={activate} drop={drop}/>
+      <SourcePosters pluginId={pluginId} posters={posters} name={names[pluginId]} open={open} previewing={previewing} activate={activate} drop={drop} multiIds={multiIds} markMulti={markMulti}/>
     </div>;
   })}</div>;
 }

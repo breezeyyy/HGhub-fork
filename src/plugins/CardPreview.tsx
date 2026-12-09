@@ -42,6 +42,7 @@ export default function CardPreview({
   mediaId,
   onNotSingle,
   onFail,
+  onKind,
 }: {
   pluginId: string;
   mediaId: string;
@@ -49,6 +50,8 @@ export default function CardPreview({
   onNotSingle: () => void;
   /** 预览本身播不出来（解码失败、拉流失败）时只收起预览，**不要**跳播放页。 */
   onFail?: () => void;
+  /** 告诉卡片这作品是不是多集：第二次点击决定「直接播」还是「回详情页选集」。 */
+  onKind?: (multi: boolean) => void;
 }) {
   const host = useHost();
   const plugin = host.plugins.find((p) => p.meta.id === pluginId);
@@ -72,6 +75,8 @@ export default function CardPreview({
      还会把用户困在播放页里（手机上看到的就是「媒体会话数量超限」）。 */
   const broken = useRef<() => void>(() => {});
   broken.current = onFail || (() => {});
+  const kind = useRef<(multi: boolean) => void>(() => {});
+  kind.current = onKind || (() => {});
 
   useEffect(() => {
     let disposed = false;
@@ -114,6 +119,7 @@ export default function CardPreview({
            结果大部分剧集/长视频源点一下就直接跳走，看不到片段。
            现在只要有可播的这一集就预览；真的拿不到才交回卡片走详情页。 */
         if (!episode) { failed.current(); return; }
+        kind.current(!!detail?.playlists?.some(pl => pl.next || pl.episodes.length > 1));
 
         const prepare = (reason: string) => call<PreparedMedia>("media.prepare", {
           id: pluginId,

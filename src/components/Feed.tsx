@@ -162,6 +162,8 @@ export default function Feed({media, position, active=true, preparing=false, err
   /* 全屏手势：左侧上下滑调亮度、右侧上下滑调音量 */
   const [brightness, setBrightness] = useState(1);
   const [levelHud, setLevelHud] = useState<{ kind: "bright" | "volume"; value: number } | null>(null);
+  /* 横拖定位时按节流去 seek，让画面跟着手指走；松开再从这一帧接着播 */
+  const lastScrubSeek = useRef(0);
   const gesture = useRef<{
     x: number; y: number; startX: number; startY: number; t: number; timer: number | null;
     mode: "idle" | "hold" | "scrub" | "pan" | "level"; base: number; width: number; playing: boolean;
@@ -465,7 +467,20 @@ export default function Feed({media, position, active=true, preparing=false, err
       if (!total) return;
       const target = Math.max(0, Math.min(total - 0.2, g.base + (dx / g.width) * total));
       scrubTarget.current = target;
-      setScrub({ pct: (target / total) * 100, target });
+      const pct = target / total;
+      setScrub({ pct: pct * 100, target });
+      /* 底部进度条、左下角时间都跟着手指走 */
+      setBarPct(pct);
+      /* 画面停在手指指向的那一帧：先暂停，再节流 seek（每 140ms 一次，避免拉流风暴） */
+      const video = videoRef.current?.el();
+      if (video) {
+        if (!video.paused) video.pause();
+        const now = performance.now();
+        if (now - lastScrubSeek.current > 140) {
+          lastScrubSeek.current = now;
+          videoRef.current?.seek(target, "mobile_gesture");
+        }
+      }
     }
   };
 
@@ -488,12 +503,14 @@ export default function Feed({media, position, active=true, preparing=false, err
     if (g.mode === "scrub") {
       const target = scrubTarget.current;
       setScrub(null);
+      setBarPct(null);
       scrubTarget.current = null;
       if (!cancelled && target != null) {
         setErr("");
         setTime(target);
         videoRef.current?.seek(target, "mobile_gesture");
       }
+      /* 拖动时是暂停的，松手从这一帧接着播 */
       if (g.playing && active) videoRef.current?.play();
       return;
     }
@@ -570,6 +587,7 @@ export default function Feed({media, position, active=true, preparing=false, err
   };
   const onBarDown = (e: React.PointerEvent<HTMLDivElement>) => {
     e.stopPropagation();
+    wake();
     barScrub.current = true;
     const el = e.currentTarget as HTMLElement;
     try { el.setPointerCapture(e.pointerId); } catch { /* ignore */ }
@@ -676,13 +694,17 @@ export default function Feed({media, position, active=true, preparing=false, err
                     />
                   </div>
 
-                  {/* 横拖定位浮层 */}
+                  {/* 横拖定位浮层：目标时间 + 进度条 + 总时长，滑块跟着手指 */}
                   {!isDesktop && scrub && (
-                    <div className="absolute inset-0 z-30 flex flex-col items-center justify-center pointer-events-none" style={{ background: "rgba(0,0,0,.25)" }}>
-                      <span className="text-[26px] font-bold hg-ink tabular-nums hg-ov-shadow">{fmtTime(scrub.target)}</span>
-                      <span className="text-[11px] hg-ink-4 mt-1 tabular-nums">/ {fmtTime(duration)}</span>
-                      <div className="mt-4 w-[62%] h-[3px] rounded-full overflow-hidden" style={{ background: "rgba(255,255,255,.25)" }}>
-                        <div className="h-full bg-white" style={{ width: `${scrub.pct}%` }} />
+                    <div className="absolute inset-0 z-30 flex flex-col items-center justify-center pointer-events-none" style={{ background: "rgba(0,0,0,.28)" }}>
+                      <div className="flex items-baseline gap-1.5">
+                        <span className="text-[27px] font-bold hg-ink tabular-nums hg-ov-shadow">{fmtTime(scrub.target)}</span>
+                        <span className="text-[12px] hg-ink-4 tabular-nums hg-ov-shadow">/ {fmtTime(duration)}</span>
+                      </div>
+                      <div className="relative mt-4 w-[62%] h-[4px] rounded-full" style={{ background: "rgba(255,255,255,.25)" }}>
+                        <div className="absolute inset-y-0 left-0 rounded-full bg-white" style={{ width: `${scrub.pct}%` }} />
+                        <i className="absolute top-1/2 w-[12px] h-[12px] rounded-full bg-white -translate-y-1/2 -translate-x-1/2"
+                          style={{ left: `${scrub.pct}%`, boxShadow: "0 1px 6px rgba(0,0,0,.5)" }} />
                       </div>
                     </div>
                   )}
@@ -779,8 +801,11 @@ export default function Feed({media, position, active=true, preparing=false, err
                           <div className={`absolute inset-x-0 bottom-[10px] rounded-full transition-all ${barPct !== null ? "h-[5px]" : "h-[3px]"}`}
                             style={{ background: "rgba(255,255,255,.3)" }}>
                             <div className="h-full rounded-full bg-white" style={{ width: `${barProgress * 100}%` }} />
+                            {/* 全屏进度条也要有滑块，不然不知道自己拖到哪 */}
+                            <i className="absolute top-1/2 w-[11px] h-[11px] rounded-full bg-white -translate-y-1/2 -translate-x-1/2"
+                              style={{ left: `${barProgress * 100}%`, boxShadow: "0 1px 5px rgba(0,0,0,.45)" }} />
                           </div>
-                          {barPct !== null && (
+                          {barPct !== null && !scrub && (
                             <div className="absolute -translate-x-1/2 -top-9 px-2.5 py-1 rounded-md hg-chip-strong backdrop-blur-md text-[12px] font-bold tabular-nums whitespace-nowrap"
                               style={{ left: `calc(16px + ${barPct} * (100% - 32px))` }}>
                               {fmtTime(barPct * (duration || 0))} / {fmtTime(duration)}
@@ -794,7 +819,7 @@ export default function Feed({media, position, active=true, preparing=false, err
                           className="hg-chip shrink-0 w-9 h-9 rounded-full flex items-center justify-center pressable">
                           {paused ? <IPlayF size={18} /> : <IPauseF size={17} />}
                         </button>
-                        <span className="shrink-0 text-[11.5px] font-semibold hg-ink-2 tabular-nums">{fmtTime(time)}</span>
+                        <span className="shrink-0 text-[11.5px] font-semibold hg-ink-2 tabular-nums">{fmtTime(barPct !== null ? barPct * (duration || 0) : time)}</span>
                         <button
                           onClick={() => {
                             if (speedLock) { setSpeedLock(false); return; }
@@ -916,7 +941,7 @@ export default function Feed({media, position, active=true, preparing=false, err
 
       {/* 移动端非全屏：只要一条可拖动的进度条 + 时间，不要一排按钮 */}
       {!preview && !isDesktop && !fs && !clean && active && (
-        <MobileSeekBar time={time} duration={duration}
+        <MobileSeekBar time={barPct !== null ? barPct * (duration || 0) : time} duration={duration}
           onPreview={t => videoRef.current?.seek(t, "mobile_bar")}
           onCommit={t => { setTime(t); videoRef.current?.seek(t, "mobile_bar"); }}
           onFullscreen={enterFs} />
@@ -995,9 +1020,9 @@ function MobileSeekBar({ time, duration, onPreview, onCommit, onFullscreen }: {
     {drag !== null && <div className="hg-mobile-seek-bubble" style={{ left: bubbleLeft }}>{fmtTime(target(drag))} / {fmtTime(duration)}</div>}
     <div ref={barRef} className="hg-mobile-seek-track" role="slider" aria-label="播放进度"
       aria-valuemin={0} aria-valuemax={Math.round(duration)} aria-valuenow={Math.round(drag !== null ? target(drag) : time)}
-      onPointerDown={e => { try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* 合成事件没有真实指针，忽略 */ } move(e.clientX); }}
-      onPointerMove={e => { if (dragging.current) move(e.clientX); }}
-      onPointerUp={e => { if (dragging.current) { dragging.current = false; onCommit(target(pctAt(e.clientX))); setDrag(null); } }}
+      onPointerDown={e => { e.stopPropagation(); try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* 合成事件没有真实指针，忽略 */ } move(e.clientX); }}
+      onPointerMove={e => { if (dragging.current) { e.stopPropagation(); move(e.clientX); } }}
+      onPointerUp={e => { if (dragging.current) { e.stopPropagation(); dragging.current = false; onCommit(target(pctAt(e.clientX))); setDrag(null); } }}
       onPointerCancel={() => { dragging.current = false; setDrag(null); }}>
       <span className="hg-mobile-seek-fill" style={{ width: `${pct * 100}%` }} />
       <i className="hg-mobile-seek-knob" style={{ left: `${pct * 100}%` }} />

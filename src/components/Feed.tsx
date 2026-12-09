@@ -905,7 +905,10 @@ export default function Feed({media, position, active=true, preparing=false, err
 
       {/* 移动端非全屏：只要一条可拖动的进度条 + 时间，不要一排按钮 */}
       {!preview && !isDesktop && !fs && !clean && active && (
-        <MobileSeekBar time={time} duration={duration} onPreview={t => videoRef.current?.seek(t, "mobile_bar")} onCommit={t => { setTime(t); videoRef.current?.seek(t, "mobile_bar"); }} />
+        <MobileSeekBar time={time} duration={duration}
+          onPreview={t => videoRef.current?.seek(t, "mobile_bar")}
+          onCommit={t => { setTime(t); videoRef.current?.seek(t, "mobile_bar"); }}
+          onFullscreen={enterFs} />
       )}
 
       {/* 桌面控制条 */}
@@ -951,9 +954,10 @@ export default function Feed({media, position, active=true, preparing=false, err
 
 /** 移动端非全屏的进度条：没有按钮，只有一条可拖动的线 + 当前/总时长。
  *  拖动时按 180ms 节流去 seek 视频本身，画面就是「对应时间的预览图」。 */
-function MobileSeekBar({ time, duration, onPreview, onCommit }: {
+function MobileSeekBar({ time, duration, onPreview, onCommit, onFullscreen }: {
   time: number; duration: number;
   onPreview: (t: number) => void; onCommit: (t: number) => void;
+  onFullscreen: () => void;
 }) {
   const [drag, setDrag] = useState<number | null>(null);
   const barRef = useRef<HTMLDivElement>(null), lastSeek = useRef(0);
@@ -981,6 +985,13 @@ function MobileSeekBar({ time, duration, onPreview, onCommit }: {
       <span className="hg-mobile-seek-fill" style={{ width: `${pct * 100}%` }} />
       <i className="hg-mobile-seek-knob" style={{ left: `${pct * 100}%` }} />
     </div>
-    <div className="hg-mobile-seek-time"><span>{fmtTime(drag !== null ? target(drag) : time)}</span><span>{fmtTime(duration)}</span></div>
+    <div className="hg-mobile-seek-time">
+      <span>{fmtTime(drag !== null ? target(drag) : time)}</span>
+      <span className="hg-mobile-seek-right">
+        {fmtTime(duration)}
+        {/* 整排按钮可以省，但全屏入口要留着 */}
+        <button type="button" aria-label="进入全屏" onClick={onFullscreen}><IExpand size={15} /></button>
+      </span>
+    </div>
   </div>;
 }

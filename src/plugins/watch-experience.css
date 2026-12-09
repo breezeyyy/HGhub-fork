@@ -205,3 +205,9 @@
   font-size:11px; font-weight:600; color:rgba(255,255,255,.72); font-variant-numeric:tabular-nums;
   text-shadow:0 1px 3px rgba(0,0,0,.55);
 }
+.hg-mobile-seek-right { display:flex; align-items:center; gap:10px }
+.hg-mobile-seek-right button {
+  pointer-events:auto; display:flex; align-items:center; justify-content:center;
+  width:26px; height:26px; border-radius:50%; color:#fff;
+  background:rgba(0,0,0,.32); backdrop-filter:blur(6px);
+}

@@ -46,6 +46,10 @@ export default function SettingsAutoSync() {
           if (!pulled || !live) return;
           // 远端就是本机上次推上去的内容时什么都不做
           if (!pulled.doc.exportedAt || pulled.doc.exportedAt <= (repo.lastPushAt || 0)) return;
+          /* sessionStorage 的 guard 只活到本次关窗，进程重启后又是一张白纸 ——
+             于是「远端那份文档」每次启动都被当成新内容，应用后整页重载。
+             这里再按文档的 exportedAt 记一个持久标记：同一份文档只自动应用一次。 */
+          if (pulled.doc.exportedAt <= Number(localStorage.getItem("hghub.sync.autoAppliedAt") || 0)) return;
           const chosen = availableInDoc(pulled.doc);
           if (!chosen.length) return;
           const result = await applySettings(pulled.doc, chosen, plugins.current, library.current, pulled.codes);
@@ -55,6 +59,7 @@ export default function SettingsAutoSync() {
              用户点去别的页也会被弹回启动页。 */
           await saveRepo({ ...repo, lastPushAt: pulled.doc.exportedAt, lastSyncAt: Date.now() });
           if (!result.applied.length) return;
+          localStorage.setItem("hghub.sync.autoAppliedAt", String(pulled.doc.exportedAt));
           sessionStorage.setItem(RELOAD_GUARD, "1");
           sessionStorage.setItem(RESUME_TAB, app.tab);
           window.location.reload();

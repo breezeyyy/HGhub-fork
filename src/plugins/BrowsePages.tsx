@@ -28,9 +28,14 @@ export function BrowseFrame({title,children,tools}:{title:string;children:React.
 }
 export function Notice({error}:{error:string}){return error?<p role="alert" className="hpp-error">{error}</p>:null;}
 export function EmptySources({manage}:{manage:()=>void}) {return <div className="hpp-empty"><h2>从一个插件开始</h2><p>导入你选择的数据源，发现影视、短剧与更多内容。</p><button className="primary" onClick={manage}>管理插件</button></div>;}
-function Scope({kind,plugins,open=false,toggle}:{kind:"home"|"search";plugins:InstalledPlugin[];open?:boolean;toggle?:()=>void}) {
-  const {prefs,setPrefs}=useHost(),mode=kind==="home"?prefs.homeMode:prefs.searchMode,ids=kind==="home"?prefs.homeIds:prefs.searchIds;
-  const update=(mode:string,ids:string[])=>setPrefs(kind==="home"?{homeMode:mode as typeof prefs.homeMode,homeIds:ids}:{searchMode:mode as typeof prefs.searchMode,searchIds:ids});
+function Scope({kind,plugins,open=false,toggle,idsOverride}:{kind:"home"|"search";plugins:InstalledPlugin[];open?:boolean;toggle?:()=>void;idsOverride?:string[]}) {
+  const {prefs,setPrefs}=useHost(),mode=kind==="home"?prefs.homeMode:prefs.searchMode;
+  /* 分组快捷选择存的是「分组 ID」而不是当时的源列表快照，
+     这样树里改了分组/顺序之后，检索页立刻跟着变。 */
+  const ids=idsOverride||(kind==="home"?prefs.homeIds:prefs.searchIds);
+  const update=(mode:string,ids:string[],groupId="")=>setPrefs(kind==="home"
+    ?{homeMode:mode as typeof prefs.homeMode,homeIds:ids}
+    :{searchMode:mode as typeof prefs.searchMode,searchIds:ids,searchGroupId:groupId});
   const groups=prefs.groups;
   // 按分组一键切换搜索来源，顺序跟分类页的自定义胶囊一致。
   const groupChips=orderedChipIds(prefs.chipOrder,groups).map(id=>{
@@ -44,7 +49,7 @@ function Scope({kind,plugins,open=false,toggle}:{kind:"home"|"search";plugins:In
       <div className="refined-scope-segments" aria-label="搜索范围"><span>搜索范围</span>{([["all","综合"],["single","单个来源"],["multiple","多个来源"]] as const).map(([value,label])=><button key={value} aria-pressed={mode===value} onClick={()=>update(value,ids.length?ids:plugins.slice(0,1).map(p=>p.meta.id))}>{label}</button>)}</div>
       {!!groups.length&&<div className="hpp-scope-groups" aria-label="按分组选择来源">{groupChips.map(chip=><button key={chip.id} disabled={!chip.values.length}
         aria-pressed={!!chip.values.length&&chip.values.length===ids.length&&chip.values.every(id=>ids.includes(id))}
-        onClick={()=>update(chip.values.length===1?"single":"multiple",chip.values)}>{chip.label}<small>{chip.values.length}</small></button>)}</div>}
+        onClick={()=>update(chip.values.length===1?"single":"multiple",chip.values,chip.id)}>{chip.label}<small>{chip.values.length}</small></button>)}</div>}
       {toggle&&<button type="button" className="refined-scope-trigger" aria-expanded={open} onClick={toggle}>已选 {ids.length} 个来源<IChevR size={14} className={open?"is-open":""}/></button>}
     </div>
     {open&&<>
@@ -309,12 +314,18 @@ export function PluginSearch({open,manage}:{open:OpenMedia;manage:()=>void}) {
   const seenIds=useRef(new Map<string,Set<string>>());
   const [warnings,setWarnings]=useState<Record<string,string>>({});
   const [viewMode,setViewMode]=useState<"grid"|"detail">("grid");
-  const [showScope,setShowScope]=useState(false),[runId,setRunId]=useState(0),inputRef=useRef<HTMLInputElement>(null);
+  const [showScope,setShowScope]=useState(false),[runId,setRunId]=useState(0),inputRef=useRef<HTMLInputElement>(null),scrollRef=useRef<HTMLDivElement>(null);
   const [history,setHistory]=useState<string[]>(()=>{try{const saved=JSON.parse(localStorage.getItem("hpp.searchHistory")||"[]");return Array.isArray(saved)?[...new Set<string>(saved.filter((v:unknown):v is string=>typeof v==="string"&&!!v.trim()))].slice(0,20):[];}catch{return [];}});
   useEffect(()=>{try{localStorage.setItem("hpp.searchHistory",JSON.stringify(history));}catch{/* Search remains usable if storage is unavailable. */}},[history]);
   useEffect(()=>{if(!/Android|iPhone|iPad/i.test(navigator.userAgent))inputRef.current?.focus();},[]);
 
-  const available=sources.filter(p=>p.methods.includes("search.search")),chosen=prefs.searchMode==="all"?available:prefs.searchIds.flatMap(id=>available.find(p=>p.meta.id===id)||[]).slice(0,prefs.searchMode==="single"?1:undefined),ids=chosen.map(p=>p.meta.id+p.revision).join("|");
+  const available=sources.filter(p=>p.methods.includes("search.search")),scopeGroups=prefs.groups;
+  /* 由分组快捷选择推导当前来源：分组改了、源挪走了、顺序变了都自动跟着走 */
+  const scopeGroup=prefs.searchGroupId;
+  const validScopeGroup=scopeGroup&&(scopeGroup===ALL_CHIP||scopeGroup===UNGROUPED||scopeGroups.some(g=>g.id===scopeGroup));
+  const groupIds=validScopeGroup?(scopeGroup===ALL_CHIP?available:scopeGroup===UNGROUPED?available.filter(p=>!groupOf(scopeGroups,p.meta.id)):available.filter(p=>groupOf(scopeGroups,p.meta.id)?.id===scopeGroup)).map(p=>p.meta.id):null;
+  const scopeIds=groupIds||prefs.searchIds;
+  const chosen=prefs.searchMode==="all"?available:scopeIds.flatMap(id=>available.find(p=>p.meta.id===id)||[]).slice(0,prefs.searchMode==="single"?1:undefined),ids=chosen.map(p=>p.meta.id+p.revision).join("|");
   /* 热门搜索只取「参与本次检索的来源」：以前会把范围外的源也补进来，
      点进去却搜不到那个源的结果，看着像坏了。 */
   useEffect(()=>{
@@ -326,6 +337,9 @@ export function PluginSearch({open,manage}:{open:OpenMedia;manage:()=>void}) {
   },[ids]);
   useEffect(()=>{let live=true;setFilters([]);setValues({});const p=prefs.searchMode==="single"?chosen[0]:undefined;if(p?.methods.includes("search.getFilters"))void metadata<Filter[]>("call",{id:p.meta.id,method:"search.getFilters",args:{}}).then(r=>{if(live)setFilters(r);}).catch(()=>{});return()=>{live=false;};},[ids,prefs.searchMode]);
   useEffect(()=>{let live=true;setSuggest([]);const p=prefs.searchMode==="single"?chosen[0]:undefined;const timer=window.setTimeout(()=>{if(query.trim()&&p?.methods.includes("search.suggest"))void suggestRequest<string[]>("call",{id:p.meta.id,method:"search.suggest",args:{query}}).then(r=>{if(live)setSuggest(r);}).catch(()=>{});},300);return()=>{live=false;clearTimeout(timer);suggestRequest.cancelAll();};},[query,ids,prefs.searchMode]);
+  /* 清空关键词/换检索词后回到顶部：卡片消失但还停在半截，
+     想看搜索历史或来源列表还得自己往上滚。 */
+  useEffect(()=>{scrollRef.current?.scrollTo({top:0});},[submitted]);
   useEffect(()=>{
     request.cancelAll();epoch.current++;setPages({});setErrors({});setBusy({});setSubmitted(query.trim());
     /* 换来源会重跑一次检索，但不要把「当前正在看哪个来源」重置成全部 ——
@@ -398,8 +412,8 @@ export function PluginSearch({open,manage}:{open:OpenMedia;manage:()=>void}) {
       <button type="button" aria-label="搜索来源与筛选" aria-expanded={showScope} onClick={()=>setShowScope(v=>!v)} className="w-11 h-11 shrink-0 rounded-(--r-sm) flex items-center justify-center bg-primary text-on-primary pressable elev-2"><ISettings size={19}/></button>
     </div>
     {isMobile&&<button className="search-scope-trigger" aria-expanded={showScope} onClick={()=>setShowScope(v=>!v)}><ISettings size={15}/><span>搜索范围</span><strong>{prefs.searchMode==="all"?"综合 · 全部 "+chosen.length+" 个来源":"已选 "+chosen.length+" 个来源"}</strong><IChevR size={14}/></button>}
-    <div className={"refined-search-scroll flex-1 min-h-0 scroll-y px-4 pb-6"+(isMobile&&submitted?" has-split":"")+(isMobile&&showScope?" has-scope":"")}>
-      <div className={`legacy-search-options refined-scope ${showScope?"is-open":""}`}><Scope kind="search" plugins={available} open={showScope} toggle={()=>setShowScope(v=>!v)}/><FilterControls filters={filters} values={values} change={setValues}/></div>
+    <div ref={scrollRef} className={"refined-search-scroll flex-1 min-h-0 scroll-y px-4 pb-6"+(isMobile&&submitted?" has-split":"")+(isMobile&&showScope?" has-scope":"")}>
+      <div className={`legacy-search-options refined-scope ${showScope?"is-open":""}`}><Scope kind="search" plugins={available} idsOverride={scopeIds} open={showScope} toggle={()=>setShowScope(v=>!v)}/><FilterControls filters={filters} values={values} change={setValues}/></div>
       {!!suggest.length&&query!==submitted&&<div className="flex flex-wrap gap-2 mb-3" aria-label="搜索建议">{suggest.map(s=><button className="px-3 h-8 rounded-(--r-ctl) bg-s3 text-xs text-on pressable" key={s} onClick={()=>search(s)}>{s}</button>)}</div>}
       {!submitted?<div className="refined-search-idle"><div className="refined-search-recents">
         {!!history.length&&<section className="mt-1 a-rise" aria-label="搜索历史">

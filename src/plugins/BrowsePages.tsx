@@ -252,7 +252,7 @@ function CategorySource({plugin:p,open,initialCategory,title,hideTree}:{plugin:I
     const cached=categoryTrees.get(p.meta.id)?.tree,c=cached?.find(x=>x.id===initialCategory);
     setCategory(categoryViewSelection.get(catKey)||c?.children?.[0]?.id||initialCategory);
   },[initialCategory,p.meta.id]);
-  useEffect(()=>{let live=true;setValues({});setSort("");const c=tree.flatMap(c=>[c,...c.children||[]]).find(c=>c.id===category);setFilters(c?.filters||[]);setSorts(c?.sorts||[]);if(category&&p.methods.includes("catalog.getFilters"))void metadata<{filters?:Filter[];sorts?:FilterOption[]}>("call",{id:p.meta.id,method:"catalog.getFilters",args:{categoryId:category}}).then(r=>{if(live){setFilters(r.filters||[]);setSorts(r.sorts||[]);setError("");}}).catch(e=>{if(live)setError(pluginError(e));});return()=>{live=false;};},[category]);
+  useEffect(()=>{let live=true;setValues({});setSort("");const c=tree.flatMap(c=>[c,...c.children||[]]).find(c=>c.id===category);setFilters(c?.filters||[]);setSorts(c?.sorts||[]);if(category&&p.methods.includes("catalog.getFilters"))void metadata<{filters?:Filter[];sorts?:FilterOption[]}>("call",{id:p.meta.id,method:"catalog.getFilters",args:{categoryId:category}}).then(r=>{if(live){setFilters(r.filters||[]);setSorts(r.sorts||[]);setError("");}}).catch(e=>{if(live){setError(pluginError(e));}});return()=>{live=false;};},[category]);
   // usePagedPlugin 在「同一批查询继续加载」时会保留 page，所以滚动加载、重试都不会闪；
   // 换分类/筛选/排序会清空 page，这时就该整块换成骨架屏，而不是把上一个分类的卡片留着
   // 一张张换成新图。

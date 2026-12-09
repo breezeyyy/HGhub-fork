@@ -8,7 +8,7 @@ export function usePagedPlugin<T extends { id: string }>({ plugin, method, args 
   plugin: InstalledPlugin; method: string; args?: Record<string, unknown>; limit?: number; enabled?: boolean;
 }) {
   const request = usePluginRequests(), epoch = useRef(0), lock = useRef(false), consumed = useRef(new Set<string>());
-  const current = useRef<Page<T> | null>(null), failed = useRef<string | undefined>(undefined);
+  const current = useRef<Page<T> | null>(null), failed = useRef<string | undefined>(undefined), retried = useRef(false);
   const [page, setPage] = useState<Page<T> | null>(null), [busy, setBusy] = useState(false), [error, setError] = useState(""), [warning, setWarning] = useState("");
   const key = JSON.stringify([plugin.meta.id, plugin.revision, method, args, limit, enabled]);
   const load = async (cursor?: string, refresh = false) => {
@@ -30,11 +30,21 @@ export function usePagedPlugin<T extends { id: string }>({ plugin, method, args 
       if (repeated) setWarning("来源返回了重复分页游标，已停止继续加载。");
       else if (stalled) setWarning("来源没有返回新内容，已停止继续加载。");
       current.current = { ...result, items, next: repeated || stalled ? null : result.next }; setPage(current.current);
-    } catch (e) { if (n === epoch.current && (e as { code?: string }).code !== "CANCELLED") setError(pluginError(e)); }
+    } catch (e) {
+      if (n !== epoch.current || (e as { code?: string }).code === "CANCELLED") return;
+      /* 有些源会偶发吐一次「暫時不可用」类的上游错误，紧接着就好了。
+         首屏失败先静默重试一次，别把红条挂在明明已经能播的卡片上面。 */
+      if (!retried.current && cursor === undefined && !refresh) {
+        retried.current = true;
+        window.setTimeout(() => { if (n === epoch.current) void load(undefined, true); }, 900);
+        return;
+      }
+      setError(pluginError(e));
+    }
     finally { if (n === epoch.current) { lock.current = false; setBusy(false); } }
   };
   useEffect(() => {
-    epoch.current++; lock.current = false; consumed.current.clear(); current.current = null;
+    epoch.current++; lock.current = false; retried.current = false; consumed.current.clear(); current.current = null;
     setPage(null); setError(""); setWarning(""); setBusy(false);
     if (enabled) void load();
     return () => { epoch.current++; lock.current = false; request.cancelAll(); };

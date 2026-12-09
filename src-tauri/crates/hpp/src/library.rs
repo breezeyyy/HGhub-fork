@@ -125,11 +125,29 @@ impl Library {
             }
             "put" => {
                 let plugin = ident(p, "pluginId")?;
-                let item = model::media_item(p["item"].clone(), true)
+                let mut item = model::media_item(p["item"].clone(), true)
                     .map_err(|_| PluginError::invalid("片库条目无效"))?;
                 let id = ident(&item, "id")?;
                 let k = key(&[plugin, id]);
                 let mut entry=data.entries.get(&k).cloned().unwrap_or_else(||json!({"pluginId":plugin,"mediaId":id,"favorite":false,"tracking":false,"updatedAt":now()}));
+                /* 详情页写回的是 media.getDetail 的结果，不少插件在那里不返回封面，
+                   直接覆盖会把列表里本来有的封面抹掉（收藏/历史就变成只有首字）。
+                   新值为空时保留旧值。 */
+                for field in ["cover", "backdrop", "title", "year", "type", "tags", "description", "score", "author", "status"] {
+                    let empty = match item.get(field) {
+                        None | Some(Value::Null) => true,
+                        Some(Value::String(text)) => text.trim().is_empty(),
+                        Some(Value::Array(rows)) => rows.is_empty(),
+                        _ => false,
+                    };
+                    if empty {
+                        if let Some(old) = entry["item"].get(field) {
+                            if !old.is_null() {
+                                item[field] = old.clone();
+                            }
+                        }
+                    }
+                }
                 entry["item"] = item;
                 entry["updatedAt"] = json!(now());
                 for f in ["favorite", "tracking"] {

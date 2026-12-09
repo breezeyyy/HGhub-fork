@@ -692,8 +692,8 @@ export default function Feed({media, position, active=true, preparing=false, err
                     <div className="absolute z-40 pointer-events-none" style={{ top: "38%", [levelHud.kind === "bright" ? "left" : "right"]: "8%" } as React.CSSProperties}>
                       <div className="flex flex-col items-center gap-2 px-3.5 py-3 rounded-2xl backdrop-blur-md" style={{ background: "rgba(0,0,0,.62)" }}>
                         {levelHud.kind === "bright" ? <ISparkF size={20} className="hg-ink" /> : (levelHud.value === 0 ? <IVolMute size={20} className="hg-ink" /> : <IVol size={20} className="hg-ink" />)}
-                        <div className="w-[6px] h-[92px] rounded-full overflow-hidden" style={{ background: "rgba(255,255,255,.22)" }}>
-                          <div className="w-full bg-white rounded-full" style={{ height: `${Math.round(levelHud.value * 100)}%`, marginTop: `${100 - Math.round(levelHud.value * 100)}%` }} />
+                        <div className="relative w-[6px] h-[92px] rounded-full overflow-hidden" style={{ background: "rgba(255,255,255,.22)" }}>
+                          <div className="absolute inset-x-0 bottom-0 bg-white rounded-full" style={{ height: `${Math.round(levelHud.value * 100)}%` }} />
                         </div>
                         <span className="text-[11px] font-bold hg-ink tabular-nums">{Math.round(levelHud.value * 100)}%</span>
                       </div>
@@ -742,6 +742,11 @@ export default function Feed({media, position, active=true, preparing=false, err
                   {/* 移动端：沉浸全屏控制栏（清屏 clean 模式下隐藏，单击屏幕可呼出/隐藏） */}
                   {!isDesktop && fs && !clean && !controlsLocked && (
                     <>
+                      {/* 上下压暗：全屏控件直接压在视频上，没有渐变时按钮和时间会糊在画面里 */}
+                      <div className="absolute inset-x-0 top-0 h-[24%] pointer-events-none"
+                        style={{ background: "linear-gradient(180deg, rgba(0,0,0,.58) 0, transparent 100%)" }} />
+                      <div className="absolute inset-x-0 bottom-0 h-[30%] pointer-events-none"
+                        style={{ background: "linear-gradient(0deg, rgba(0,0,0,.66) 0, transparent 100%)" }} />
                       {/* 全屏时左上角常驻标题，不用点开面板也知道在看什么 */}
                       <div className="absolute left-4 z-40 max-w-[62%]" style={{ top: vpLandscape ? 14 : "calc(var(--sat, 0px) + 8px)" }}>
                         <p className="text-[13px] font-semibold hg-ink truncate hg-ov-shadow">{title}</p>
@@ -776,7 +781,8 @@ export default function Feed({media, position, active=true, preparing=false, err
                             <div className="h-full rounded-full bg-white" style={{ width: `${barProgress * 100}%` }} />
                           </div>
                           {barPct !== null && (
-                            <div className="absolute left-1/2 -translate-x-1/2 -top-8 px-2.5 py-1 rounded-md hg-chip-strong backdrop-blur-md text-[12px] font-bold tabular-nums whitespace-nowrap">
+                            <div className="absolute -translate-x-1/2 -top-9 px-2.5 py-1 rounded-md hg-chip-strong backdrop-blur-md text-[12px] font-bold tabular-nums whitespace-nowrap"
+                              style={{ left: `calc(16px + ${barPct} * (100% - 32px))` }}>
                               {fmtTime(barPct * (duration || 0))} / {fmtTime(duration)}
                             </div>
                           )}
@@ -825,6 +831,11 @@ export default function Feed({media, position, active=true, preparing=false, err
                 </div>
               )}
 
+              {/* 播放页底部压暗：进度条和时间压在纯视频上，没渐变会看不清 */}
+              {!preview && !fs && !clean && (
+                <div className="absolute inset-x-0 bottom-0 h-[34%] pointer-events-none"
+                  style={{ background: "linear-gradient(0deg, rgba(6,8,12,.78) 0, rgba(6,8,12,.32) 55%, transparent 100%)" }} />
+              )}
               {/* 渐变压暗，保证文字可读（清屏模式下不加压暗遮罩，只显示纯视频内容） */}
               {preview && !fs && !clean && (
                 <div className="absolute inset-0 pointer-events-none"
@@ -961,6 +972,9 @@ function MobileSeekBar({ time, duration, onPreview, onCommit, onFullscreen }: {
 }) {
   const [drag, setDrag] = useState<number | null>(null);
   const barRef = useRef<HTMLDivElement>(null), lastSeek = useRef(0);
+  /* 判断「正在拖」必须用 ref：手指快速滑动时 React 还没来得及重渲染，
+     用 state 判断会把中间的 move 全丢掉，气泡就停在按下那一下的位置。 */
+  const dragging = useRef(false);
   const pctAt = (x: number) => {
     const rect = barRef.current?.getBoundingClientRect();
     if (!rect || !rect.width) return 0;
@@ -969,19 +983,22 @@ function MobileSeekBar({ time, duration, onPreview, onCommit, onFullscreen }: {
   const target = (pct: number) => Math.max(0, Math.min(Math.max(0, duration - 0.2), pct * duration));
   const move = (x: number) => {
     const pct = pctAt(x);
+    dragging.current = true;
     setDrag(pct);
     const now = Date.now();
     if (duration > 0 && now - lastSeek.current > 180) { lastSeek.current = now; onPreview(target(pct)); }
   };
   const pct = drag ?? (duration ? time / duration : 0);
-  return <div className="hg-mobile-seek" style={{ bottom: "calc(var(--sab, 0px) + 10px)" }}>
-    {drag !== null && <div className="hg-mobile-seek-bubble">{fmtTime(target(drag))} / {fmtTime(duration)}</div>}
+  /* 气泡跟着手指走：原来固定在正中，拖到哪儿都对不上。留出左右 28px 余量避免贴边被裁 */
+  const bubbleLeft = `calc(28px + ${pct} * (100% - 56px))`;
+  return <div className={`hg-mobile-seek${drag !== null ? " is-dragging" : ""}`} style={{ bottom: "calc(var(--sab, 0px) + 12px)" }}>
+    {drag !== null && <div className="hg-mobile-seek-bubble" style={{ left: bubbleLeft }}>{fmtTime(target(drag))} / {fmtTime(duration)}</div>}
     <div ref={barRef} className="hg-mobile-seek-track" role="slider" aria-label="播放进度"
       aria-valuemin={0} aria-valuemax={Math.round(duration)} aria-valuenow={Math.round(drag !== null ? target(drag) : time)}
-      onPointerDown={e => { e.currentTarget.setPointerCapture(e.pointerId); move(e.clientX); }}
-      onPointerMove={e => { if (drag !== null) move(e.clientX); }}
-      onPointerUp={e => { if (drag !== null) { onCommit(target(pctAt(e.clientX))); setDrag(null); } }}
-      onPointerCancel={() => setDrag(null)}>
+      onPointerDown={e => { try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* 合成事件没有真实指针，忽略 */ } move(e.clientX); }}
+      onPointerMove={e => { if (dragging.current) move(e.clientX); }}
+      onPointerUp={e => { if (dragging.current) { dragging.current = false; onCommit(target(pctAt(e.clientX))); setDrag(null); } }}
+      onPointerCancel={() => { dragging.current = false; setDrag(null); }}>
       <span className="hg-mobile-seek-fill" style={{ width: `${pct * 100}%` }} />
       <i className="hg-mobile-seek-knob" style={{ left: `${pct * 100}%` }} />
     </div>

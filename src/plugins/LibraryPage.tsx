@@ -12,6 +12,28 @@ import { isMobile } from "../environment";
 import { pendingUpdates } from "./updateClient";
 import { ICpu, IChevR, ISettings, IStar, IHist, IUser } from "../icons";
 
+/** 标题 → 几个可能命中的搜索词。
+ *  站点搜索是整串匹配的，带空格/标点就搜不到，所以按分隔符切成几段，
+ *  整串、首段、相邻两段拼起来、后面几段分别试，哪个先命中用哪个。 */
+function coverQueries(raw: string): string[] {
+  const title = raw.replace(/\s+/g, " ").trim();
+  if (!title) return [];
+  const parts = title.split(/[\s·|｜—–\-\/、,，。.!！?？:：（）()\[\]【】"“”'‘’]+/).filter(p => p.length >= 2);
+  const out: string[] = [];
+  const push = (value?: string) => {
+    const q = (value || "").trim();
+    if (q.length >= 2 && !out.includes(q)) out.push(q);
+  };
+  push(title.slice(0, 20));
+  push(parts[0]?.slice(0, 12));
+  push(parts[0]?.slice(0, 8));
+  if (parts[0] && parts[1]) push((parts[0] + parts[1]).slice(0, 16));
+  for (const part of parts.slice(1, 4)) push(part.slice(0, 12));
+  push(parts[0]?.slice(0, 6));
+  for (const part of parts.slice(1, 4)) push(part.slice(0, 8));
+  return out.slice(0, 8);
+}
+
 export default function LibraryPage({ open, manage, settings }: { open: OpenMedia; manage: (id?: string) => void; settings: () => void }) {
   const host = useHost(), request = usePluginRequests(), [kind, setKind] = useState<"favorite" | "cloud" | "history">("favorite");
   const [trackingOnly, setTrackingOnly] = useState(false);
@@ -43,11 +65,7 @@ export default function LibraryPage({ open, manage, settings }: { open: OpenMedi
         const plugin = host.plugins.find(p => p.meta.id === entry.pluginId);
         if (!plugin || !["ready", "unloaded"].includes(plugin.status) || !plugin.methods.includes("search.search")) continue;
         attempted.current.add(`${entry.pluginId}:${entry.mediaId}`);
-        /* 站点搜索按整串匹配，带空格/标点就搜不到：
-           先取标题第一个分隔符之前的部分（最多 12 字），没命中再退到 8 / 6 字 */
-        const title = (entry.item.title || "").trim();
-        const head = title.split(/[\s·|—\-]+/)[0] || title;
-        const queries = [head.slice(0, 12), head.slice(0, 8), head.slice(0, 6)].filter((q, i, arr) => q && arr.indexOf(q) === i);
+        const queries = coverQueries(entry.item.title || "");
         try {
           for (const query of queries) {
             const page = await pluginCommand<{ items?: MediaItem[] }>("call", {

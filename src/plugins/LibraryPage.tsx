@@ -27,7 +27,7 @@ export default function LibraryPage({ open, manage, settings }: { open: OpenMedi
      而 avtoday / 51吃瓜 这类插件的 getDetail 根本不返回封面，就把列表里本来有的封面覆盖没了。
      新写入已经会保留旧值（Rust 侧合并）；这里给已经丢掉的补回来 ——
      这些源只有列表/搜索结果里才带封面，所以按标题搜一次、按 id 对上再取封面。
-     每次进页面最多补 8 条，失败就跳过，不打扰用户。 */
+     每次进页面最多补 16 条，失败就跳过，不打扰用户。 */
   const attempted = useRef(new Set<string>());
   useEffect(() => {
     if (!host.library.length) return;
@@ -37,26 +37,33 @@ export default function LibraryPage({ open, manage, settings }: { open: OpenMedi
       /* 每次进页面补 8 条，试过的记下来：失败的下次进来还能再试，不会一直卡在同几条 */
       const missing = host.library
         .filter(e => !e.item.cover && !e.item.backdrop && e.item.title && !attempted.current.has(`${e.pluginId}:${e.mediaId}`))
-        .slice(0, 8);
-      for (const e of missing) attempted.current.add(`${e.pluginId}:${e.mediaId}`);
+        .slice(0, 16);
       for (const entry of missing) {
         if (!live) return;
         const plugin = host.plugins.find(p => p.meta.id === entry.pluginId);
-        if (!plugin || plugin.status !== "ready" || !plugin.methods.includes("search.search")) continue;
+        if (!plugin || !["ready", "unloaded"].includes(plugin.status) || !plugin.methods.includes("search.search")) continue;
+        attempted.current.add(`${entry.pluginId}:${entry.mediaId}`);
+        /* 站点搜索按整串匹配，带空格/标点就搜不到：
+           先取标题第一个分隔符之前的部分（最多 12 字），没命中再退到 8 / 6 字 */
+        const title = (entry.item.title || "").trim();
+        const head = title.split(/[\s·|—\-]+/)[0] || title;
+        const queries = [head.slice(0, 12), head.slice(0, 8), head.slice(0, 6)].filter((q, i, arr) => q && arr.indexOf(q) === i);
         try {
-          const page = await pluginCommand<{ items?: MediaItem[] }>("call", {
-            id: plugin.meta.id,
-            method: "search.search",
-            args: { query: entry.item.title.slice(0, 12), limit: 40 },
-          });
-          const hit = page?.items?.find(i => i.id === entry.mediaId);
-          const cover = hit?.cover || hit?.backdrop;
-          if (!cover) continue;
-          await pluginCommand("library.put", {
-            pluginId: entry.pluginId,
-            item: { ...entry.item, cover, backdrop: entry.item.backdrop || hit?.backdrop },
-          });
-          fixed++;
+          for (const query of queries) {
+            const page = await pluginCommand<{ items?: MediaItem[] }>("call", {
+              id: plugin.meta.id, method: "search.search", args: { query, limit: 40 },
+              requestId: crypto.randomUUID(),
+            });
+            const hit = page?.items?.find(i => i.id === entry.mediaId);
+            const cover = hit?.cover || hit?.backdrop;
+            if (!cover) continue;
+            await pluginCommand("library.put", {
+              pluginId: entry.pluginId,
+              item: { ...entry.item, cover, backdrop: entry.item.backdrop || hit?.backdrop },
+            });
+            fixed++;
+            break;
+          }
         } catch { /* 单个失败不影响其它条目 */ }
       }
       if (live && fixed) await host.refreshLibrary().catch(() => {});

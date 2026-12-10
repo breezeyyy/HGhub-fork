@@ -115,7 +115,9 @@ export default function LibraryPage({ open, manage, settings }: { open: OpenMedi
 }
 function LibraryCard({entry,open,history,fail,compact=false,selection}:{compact?:boolean;entry:LibraryEntry;open:OpenMedia;history:boolean;fail:(error:string)=>void;selection?:{checked:boolean;disabled:boolean;change:(checked:boolean)=>void}}) {
   const host=useHost(),plugin=host.sources.find(p=>p.meta.id===entry.pluginId),installed=host.plugins.find(p=>p.meta.id===entry.pluginId);
-  const urls=useAssetUrls(entry.pluginId,plugin&&entry.item.cover?[entry.item.cover]:[]),progress=entry.lastProgress;
+  /* 优先用条目顶层那份「永不覆盖」的封面快照，其次才看 item 里的 */
+  const cover=entry.cover||entry.item.cover;
+  const urls=useAssetUrls(entry.pluginId,plugin&&cover?[cover]:[]),progress=entry.lastProgress;
   /* 和首页/分类页一样：点一次在封面上静音预览，再点一次才进播放页。
      追更那种紧凑卡片不放预览，它们只是「有更新」的提示条。 */
   const [previewing,setPreviewing]=useState(false),[previewFailed,setPreviewFailed]=useState(false),[multi,setMulti]=useState(false),[menu,setMenu]=useState<{x:number;y:number}|null>(null);

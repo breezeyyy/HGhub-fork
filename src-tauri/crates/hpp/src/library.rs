@@ -148,6 +148,11 @@ impl Library {
                         }
                     }
                 }
+                /* 封面单独存一份在条目顶层，只在拿到真封面时写、永不删除。
+                   这样即便以后又有哪条路径用残缺的 item 覆盖，收藏卡也还有图。 */
+                if let Some(cover) = item.get("cover").filter(|value| !value.is_null()) {
+                    entry["cover"] = cover.clone();
+                }
                 entry["item"] = item;
                 entry["updatedAt"] = json!(now());
                 for f in ["favorite", "tracking"] {

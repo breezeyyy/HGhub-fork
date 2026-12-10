@@ -5,7 +5,12 @@ import { clearMetadataCache } from './metadataCache';
 import { emptyUpdateState, pendingUpdates, tickPluginUpdates, type UpdateState } from "./updateClient";
 
 export interface LocalProgress { pluginId: string; mediaId: string; playlistId?: string; episodeId: string; positionSec: number; durationSec?: number; at: number }
-export interface LibraryEntry { pluginId: string; mediaId: string; item: MediaItem; favorite: boolean; tracking: boolean; updatedAt: number; lastProgress?: LocalProgress; latestLabel?: string }
+export interface LibraryEntry {
+  pluginId: string; mediaId: string; item: MediaItem;
+  /** 入库时留下的封面快照（顶层单独存一份，不会被后续 item 覆盖）。 */
+  cover?: MediaItem["cover"];
+  favorite: boolean; tracking: boolean; updatedAt: number; lastProgress?: LocalProgress; latestLabel?: string;
+}
 export interface PluginGroup { id: string; name: string; pluginIds: string[] }
 /** 卡片封面比例：默认横版 16:9，专门做竖版封面的源可以单独调成 3:4 或海报原生的 2:3。 */
 export type CardRatio = "16:9" | "3:4" | "2:3";

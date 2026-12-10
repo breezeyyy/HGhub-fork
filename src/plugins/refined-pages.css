@@ -949,3 +949,12 @@
 @keyframes hpp-import-slide {0%{transform:translateX(-110%)}100%{transform:translateX(320%)}}
 .hpp-import-progress p {margin:8px 0 0;font-size:11.5px;line-height:1.5;color:var(--p-mut)}
 @media(prefers-reduced-motion:reduce) {.hpp-import-progress-track>span{animation-duration:3s}}
+
+/* 手机底部 Tab 栏会压住列表最后一张卡片，滚动容器统一留出空间 */
+@media (max-width: 640px) {
+  .hpp-page > .hpp-scroll,
+  .mobile-split-body,
+  .refined-search-scroll {
+    padding-bottom: calc(74px + env(safe-area-inset-bottom, 0px));
+  }
+}

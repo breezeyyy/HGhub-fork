@@ -766,9 +766,9 @@ export default function Feed({media, position, active=true, preparing=false, err
                     <>
                       {/* 上下压暗：全屏控件直接压在视频上，没有渐变时按钮和时间会糊在画面里 */}
                       <div className="absolute inset-x-0 top-0 h-[24%] pointer-events-none"
-                        style={{ background: "linear-gradient(180deg, rgba(0,0,0,.58) 0, transparent 100%)" }} />
+                        style={{ background: "linear-gradient(180deg, rgba(0,0,0,.78) 0, transparent 100%)" }} />
                       <div className="absolute inset-x-0 bottom-0 h-[30%] pointer-events-none"
-                        style={{ background: "linear-gradient(0deg, rgba(0,0,0,.66) 0, transparent 100%)" }} />
+                        style={{ background: "linear-gradient(0deg, rgba(0,0,0,.8) 0, transparent 100%)" }} />
                       {/* 全屏时左上角常驻标题，不用点开面板也知道在看什么 */}
                       <div className="absolute left-4 z-40 max-w-[62%]" style={{ top: vpLandscape ? 14 : "calc(var(--sat, 0px) + 8px)" }}>
                         <p className="text-[13px] font-semibold hg-ink truncate hg-ov-shadow">{title}</p>

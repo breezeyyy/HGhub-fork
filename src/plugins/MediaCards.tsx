@@ -50,44 +50,69 @@ export function metaLine(item: MediaItem) {
   ].filter(Boolean).join(" · ");
 }
 
-export function useAssetUrls(pluginId: string, assets: ImageRef[]) {
-  const [urls,setUrls]=useState<string[]>([]);
-  const encoded=JSON.stringify(assets);
-  const cache=useRef(new Map<string,string>()), sessions=useRef<string[]>([]);
-  // 换插件时旧会话失效，整体重置。
-  useEffect(()=>{
-    for(const id of sessions.current)releaseMedia(id);
-    sessions.current=[];cache.current.clear();setUrls([]);
-  },[pluginId]);
-  useEffect(()=>{
-    let disposed=false;
-    const list=JSON.parse(encoded) as ImageRef[];
-    const missing:ImageRef[]=[],queued=new Set<string>();
-    for(const asset of list){
-      const key=assetKey(asset);
-      if(cache.current.has(key)||queued.has(key))continue;
-      queued.add(key);missing.push(asset);
+/**
+ * 资源会话是宿主的有限资源（和播放会话共用），而片库里每张卡都单独准备封面时
+ * 184 张卡就是 184 个会话，直接把上限 64 撞满 —— 结果卡片预览的 media.prepare
+ * 拿到 RATE_LIMITED，表现就是「点卡片没反应」。
+ * 这里把同一批渲染里所有组件的请求合并成按插件分批的 assets.prepare，
+ * 并把 URL 按 assetKey 全局共享；一个插件通常只要 1~2 个会话。
+ */
+interface AssetRequest { assets: ImageRef[]; resolve: (urls: string[]) => void; reject: (error: unknown) => void }
+const pendingAssets = new Map<string, AssetRequest[]>();
+const sharedAssetUrls = new Map<string, string>();
+let assetFlushQueued = false;
+function flushAssets() {
+  assetFlushQueued = false;
+  for (const [pluginId, requests] of pendingAssets) {
+    pendingAssets.delete(pluginId);
+    const unique = new Map<string, ImageRef>();
+    for (const request of requests) for (const asset of request.assets) {
+      const key = assetKey(asset);
+      if (!unique.has(key) && !sharedAssetUrls.has(key)) unique.set(key, asset);
     }
-    // 只把缓存里已有的 URL 映射出来：已加载的图片地址不变，React 不会重新请求，也就不会闪。
-    const apply=()=>{if(!disposed)setUrls(list.map(asset=>cache.current.get(assetKey(asset))||""));};
-    // 立刻按新列表重算一次：否则整批换内容时，新卡片会先拿到上一批按位置残留的地址，
-    // 看起来就是「旧图一张张被换成新图」。
-    apply();
-    if(!missing.length)return;
-    void (async()=>{
-      for(let start=0;start<missing.length;start+=200){
-        const chunk=missing.slice(start,start+200);
-        const result=await pluginCommand<{sessionId:string;urls:string[]}>("assets.prepare",{id:pluginId,assets:chunk});
-        if(disposed){releaseMedia(result.sessionId);return;}
-        sessions.current.push(result.sessionId);
-        chunk.forEach((asset,index)=>{const url=result.urls[index];if(url)cache.current.set(assetKey(asset),url);});
-        apply(); // 每批回来就增量补图，已有的不动
+    const all = [...unique.values()];
+    void (async () => {
+      try {
+        for (let start = 0; start < all.length; start += 200) {
+          const chunk = all.slice(start, start + 200);
+          const result = await pluginCommand<{ sessionId: string; urls: string[] }>("assets.prepare", { id: pluginId, assets: chunk });
+          chunk.forEach((asset, index) => {
+            const url = result.urls[index];
+            if (url) sharedAssetUrls.set(assetKey(asset), url);
+          });
+        }
+        for (const request of requests) request.resolve(request.assets.map(asset => sharedAssetUrls.get(assetKey(asset)) || ""));
+      } catch (error) {
+        for (const request of requests) request.reject(error);
       }
-    })().catch(()=>{});
-    return ()=>{disposed=true;};
-  },[pluginId,encoded]);
-  // 组件卸载才释放会话，避免中途重渲染把正在显示的图片打死。
-  useEffect(()=>()=>{for(const id of sessions.current)releaseMedia(id);sessions.current=[];},[]);
+    })();
+  }
+}
+function prepareAssets(pluginId: string, assets: ImageRef[]): Promise<string[]> {
+  return new Promise((resolve, reject) => {
+    let list = pendingAssets.get(pluginId);
+    if (!list) pendingAssets.set(pluginId, list = []);
+    list.push({ assets, resolve, reject });
+    if (!assetFlushQueued) {
+      assetFlushQueued = true;
+      queueMicrotask(flushAssets);
+    }
+  });
+}
+
+export function useAssetUrls(pluginId: string, assets: ImageRef[]) {
+  const [urls, setUrls] = useState<string[]>([]);
+  const encoded = JSON.stringify(assets);
+  useEffect(() => {
+    let disposed = false;
+    const list = JSON.parse(encoded) as ImageRef[];
+    const apply = () => { if (!disposed) setUrls(list.map(asset => sharedAssetUrls.get(assetKey(asset)) || "")); };
+    apply(); // 同步先按已有缓存映射，避免换内容时按位置残留旧地址
+    const missing = list.filter(asset => !sharedAssetUrls.has(assetKey(asset)));
+    if (!missing.length) return;
+    void prepareAssets(pluginId, missing).then(apply).catch(() => {});
+    return () => { disposed = true; };
+  }, [pluginId, encoded]);
   return urls;
 }
 /**

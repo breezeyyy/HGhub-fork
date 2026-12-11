@@ -340,7 +340,7 @@ impl PluginManager {
             urls.push(prepared.unwrap_or_default());
         }
         let mut all = self.sessions.sessions.lock().unwrap();
-        if all.len() >= 64 {
+        if all.len() >= 128 {
             return Err(PluginError::new("RATE_LIMITED", "媒体会话数量超限"));
         }
         all.insert(id.clone(), session);
@@ -695,7 +695,7 @@ impl PluginManager {
         playback["subtitles"] = json!(subtitles);
         playback.as_object_mut().unwrap().remove("streams");
         let mut all = self.sessions.sessions.lock().unwrap();
-        if replacement.is_none() && all.len() >= 64 {
+        if replacement.is_none() && all.len() >= 128 {
             return Err(PluginError::new(
                 "RATE_LIMITED",
                 "媒体会话数量超限，请关闭闲置播放",

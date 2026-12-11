@@ -294,6 +294,34 @@ export default function SettingsSync() {
             </div>
           </div>
         </div>
+        {status && (
+          <div className="px-3.5 py-2.5 text-[11px] text-primary flex items-center gap-1.5">
+            <ICheck size={12} />
+            {status}
+          </div>
+        )}
+        {error && <div className="px-3.5 py-2.5 text-[11px] text-danger break-all">{error}</div>}
+        {pending && (
+          <div className="px-3.5 py-3 bg-s3/40">
+            <div className="text-[12px] text-on">确认覆盖本机设置？</div>
+            <div className="text-[10.5px] text-mut mt-1">
+              来自{pending.source} · 导出时间 {stamp(pending.doc.exportedAt)} · 版本{" "}
+              {pending.doc.version || "未知"}
+            </div>
+            <div className="text-[10.5px] text-mut mt-1">包含：{summary.join("、")}</div>
+            <div className="text-[10.5px] text-danger mt-1">
+              只覆盖上面列出的项，其余设置保持不变；应用后界面会重新加载。
+            </div>
+            <div className="mt-2 flex gap-3 text-[12px] text-primary">
+              <button className="pressable disabled:opacity-50" disabled={!!busy} onClick={confirmApply}>
+                {busy === "apply" ? "应用中…" : "确认应用"}
+              </button>
+              <button className="pressable text-mut" onClick={() => setPending(null)}>
+                取消
+              </button>
+            </div>
+          </div>
+        )}
       </section>
 
       <h2 className="text-[10.5px] font-semibold text-dim tracking-wide px-1 mt-4 mb-1.5">同步</h2>
@@ -334,34 +362,6 @@ export default function SettingsSync() {
             </div>
           )}
         </div>
-        {status && (
-          <div className="px-3.5 py-2.5 text-[11px] text-primary flex items-center gap-1.5">
-            <ICheck size={12} />
-            {status}
-          </div>
-        )}
-        {error && <div className="px-3.5 py-2.5 text-[11px] text-danger break-all">{error}</div>}
-        {pending && (
-          <div className="px-3.5 py-3 bg-s3/40">
-            <div className="text-[12px] text-on">确认覆盖本机设置？</div>
-            <div className="text-[10.5px] text-mut mt-1">
-              来自{pending.source} · 导出时间 {stamp(pending.doc.exportedAt)} · 版本{" "}
-              {pending.doc.version || "未知"}
-            </div>
-            <div className="text-[10.5px] text-mut mt-1">包含：{summary.join("、")}</div>
-            <div className="text-[10.5px] text-danger mt-1">
-              只覆盖上面列出的项，其余设置保持不变；应用后界面会重新加载。
-            </div>
-            <div className="mt-2 flex gap-3 text-[12px] text-primary">
-              <button className="pressable disabled:opacity-50" disabled={!!busy} onClick={confirmApply}>
-                {busy === "apply" ? "应用中…" : "确认应用"}
-              </button>
-              <button className="pressable text-mut" onClick={() => setPending(null)}>
-                取消
-              </button>
-            </div>
-          </div>
-        )}
       </section>
       <p className="text-[10px] text-dim px-1 mt-1.5">
         当前版本 {APP_VERSION} · 文档格式 hghub-settings-v1 · 仓库文件 {SYNC_FILE}

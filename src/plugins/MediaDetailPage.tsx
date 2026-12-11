@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { IBack, IStar, IStarF, Logo } from "../icons";
 import { pluginError } from "./client";
 import { cardMinFor, cardRatioFor, coverFitFor, ratioCss, useHost } from "./HostContext";
@@ -26,6 +26,22 @@ export default function MediaDetailPage({ pluginId, mediaId, playlistId, onBack,
   const plugin = host.sources.find(p => p.meta.id === pluginId);
   const [detail, setDetail] = useState<MediaDetail | null>(null), [error, setError] = useState("");
   const [page, setPage] = useState(0), [selectedList, setSelectedList] = useState(playlistId || "");
+  /* 换页/换播放列表时盖一层整页加载：卡片是一张张冒出来的，看起来像在逐张重排。 */
+  const [switching, setSwitching] = useState(false);
+  const gridRef = useRef<HTMLDivElement | null>(null);
+  const goPage = (next: number) => { if (next === page) return; setSwitching(true); setPage(next); };
+  const goList = (id: string) => { if (id === list?.id) return; setSwitching(true); setSelectedList(id); setPage(0); };
+  useEffect(() => {
+    if (!switching) return;
+    let ticks = 0;
+    const timer = window.setInterval(() => {
+      ticks += 1;
+      const images = [...(gridRef.current?.querySelectorAll("img") || [])];
+      const ready = images.length === 0 || images.every(image => image.complete);
+      if ((ready && ticks > 2) || ticks > 15) { window.clearInterval(timer); setSwitching(false); }
+    }, 60);
+    return () => window.clearInterval(timer);
+  }, [switching]);
   const watchStatus = useWorkWatchStatus();
   useEffect(() => {
     let live = true;
@@ -76,13 +92,13 @@ export default function MediaDetailPage({ pluginId, mediaId, playlistId, onBack,
       {error && <div role="alert" className="hg-detail-error"><p>{error}</p></div>}
       {(detail?.playlists.length || 0) > 1 && <nav className="hpp-playlists" aria-label="播放列表">
         {detail!.playlists.map(p => <button key={p.id} aria-pressed={p.id === list?.id} className={p.id === list?.id ? "selected" : ""}
-          onClick={() => { setSelectedList(p.id); setPage(0); }}>{p.label || p.id}</button>)}
+          onClick={() => goList(p.id)}>{p.label || p.id}</button>)}
       </nav>}
       {!!episodes.length && <section className="hg-detail-episodes">
         <div className="hpp-section-title"><h3>选集</h3><span>{detail?.episodeCount || episodes.length} 集</span></div>
         {maxPage > 0 && <div className="hg-episode-ranges" aria-label="分集范围">{Array.from({ length: maxPage + 1 }, (_, i) =>
-          <button key={i} aria-pressed={page === i} onClick={() => setPage(i)}>{i * perPage + 1}–{Math.min((i + 1) * perPage, episodes.length)}</button>)}</div>}
-        <div className="hpp-cards hg-episode-cards" data-ratio={cardRatio}
+          <button key={i} aria-pressed={page === i} onClick={() => goPage(i)}>{i * perPage + 1}–{Math.min((i + 1) * perPage, episodes.length)}</button>)}</div>}
+        <div ref={gridRef} className="hpp-cards hg-episode-cards" data-ratio={cardRatio}
           style={{ "--hg-card-ratio": ratio, "--hg-card-min": `${cardMinFor(app.cardSize, cardRatio)}px` } as React.CSSProperties}>
           {shown.map((episode, index) =>
             <EpisodeCard key={episode.id} pluginId={pluginId} mediaId={mediaId} playlistId={list!.id}
@@ -94,6 +110,7 @@ export default function MediaDetailPage({ pluginId, mediaId, playlistId, onBack,
       </section>}
       {!episodes.length && !!detail && <p className="hpp-muted">这个来源没有提供可播放的分集。</p>}
     </div></div>
+    {switching && <div className="hg-page-loading" role="status" aria-live="polite"><div className="spinner"/><span>正在加载第 {page + 1} 页…</span></div>}
   </div>;
 }
 

@@ -46,14 +46,22 @@ function Scope({kind,plugins,open=false,toggle,idsOverride}:{kind:"home"|"search
   return <div className="hpp-scope">
     {/* 「搜索范围」和分组胶囊共用一行；片源列表（可能很多）仍然单独占下面的行 */}
     <div className="refined-scope-line">
-      <div className="refined-scope-segments" aria-label="搜索范围"><span>搜索范围</span>{([["all","综合"],["single","单个来源"],["multiple","多个来源"]] as const).map(([value,label])=><button key={value} aria-pressed={mode===value} onClick={()=>update(value,ids.length?ids:plugins.slice(0,1).map(p=>p.meta.id))}>{label}</button>)}</div>
+      <div className="refined-scope-segments" aria-label="搜索范围"><span>搜索范围</span>{([["all","综合"],["single","单个来源"],["multiple","多个来源"]] as const).map(([value,label])=><button key={value} aria-pressed={mode===value} onClick={()=>{
+          /* 从分组切到「单个来源」时要把列表收敛成一个，否则「已选 N 个来源」、
+             分组高亮、单选按钮都会停在上一组的状态上。 */
+          const next=value==="single"?ids.slice(0,1):ids;
+          update(value,next.length?next:plugins.slice(0,1).map(p=>p.meta.id));
+        }}>{label}</button>)}</div>
       {!!groups.length&&<div className="hpp-scope-groups" aria-label="按分组选择来源">{groupChips.map(chip=><button key={chip.id} disabled={!chip.values.length}
         aria-pressed={!!chip.values.length&&chip.values.length===ids.length&&chip.values.every(id=>ids.includes(id))}
         onClick={()=>update(chip.values.length===1?"single":"multiple",chip.values,chip.id)}>{chip.label}<small>{chip.values.length}</small></button>)}</div>}
       {toggle&&<button type="button" className="refined-scope-trigger" aria-expanded={open} onClick={toggle}>已选 {ids.length} 个来源<IChevR size={14} className={open?"is-open":""}/></button>}
     </div>
     {open&&<>
-      <label className="refined-scope-select">{kind==="home"?"首页来源":"搜索范围"}<select aria-label={kind==="home"?"首页来源":"搜索范围"} value={mode} onChange={e=>update(e.target.value,ids.length?ids:plugins.slice(0,1).map(p=>p.meta.id))}><option value="all">综合</option><option value="single">单个插件</option><option value="multiple">多个插件</option></select></label>
+      <label className="refined-scope-select">{kind==="home"?"首页来源":"搜索范围"}<select aria-label={kind==="home"?"首页来源":"搜索范围"} value={mode} onChange={e=>{
+        const next=e.target.value==="single"?ids.slice(0,1):ids;
+        update(e.target.value,next.length?next:plugins.slice(0,1).map(p=>p.meta.id));
+      }}><option value="all">综合</option><option value="single">单个插件</option><option value="multiple">多个插件</option></select></label>
       {mode!=="all"&&<div className="refined-scope-options">{plugins.map(p=>{const checked=ids.includes(p.meta.id);return <label key={p.meta.id} className={checked?"hpp-scope-option is-checked":"hpp-scope-option"}><input type={mode==="single"?"radio":"checkbox"} name={`${kind}-scope`} checked={checked} onChange={e=>update(mode,mode==="single"?[p.meta.id]:e.target.checked?[...ids,p.meta.id]:ids.filter(id=>id!==p.meta.id))}/>{p.meta.name}</label>;})}</div>}
     </>}
   </div>;
@@ -324,7 +332,9 @@ export function PluginSearch({open,manage}:{open:OpenMedia;manage:()=>void}) {
   const scopeGroup=prefs.searchGroupId;
   const validScopeGroup=scopeGroup&&(scopeGroup===ALL_CHIP||scopeGroup===UNGROUPED||scopeGroups.some(g=>g.id===scopeGroup));
   const groupIds=validScopeGroup?(scopeGroup===ALL_CHIP?available:scopeGroup===UNGROUPED?available.filter(p=>!groupOf(scopeGroups,p.meta.id)):available.filter(p=>groupOf(scopeGroups,p.meta.id)?.id===scopeGroup)).map(p=>p.meta.id):null;
-  const scopeIds=groupIds||prefs.searchIds;
+  /* 单选模式只应有一个来源：历史数据可能残留整组 id，这里收敛，避免
+     「已选 34 个来源」和分组高亮一起出现。 */
+  const scopeIds=groupIds||(prefs.searchMode==="single"?prefs.searchIds.slice(0,1):prefs.searchIds);
   const chosen=prefs.searchMode==="all"?available:scopeIds.flatMap(id=>available.find(p=>p.meta.id===id)||[]).slice(0,prefs.searchMode==="single"?1:undefined),ids=chosen.map(p=>p.meta.id+p.revision).join("|");
   /* 热门搜索只取「参与本次检索的来源」：以前会把范围外的源也补进来，
      点进去却搜不到那个源的结果，看着像坏了。 */

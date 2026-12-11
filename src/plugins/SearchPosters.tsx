@@ -20,8 +20,8 @@ function PosterCover({ url, title, fit }: { url?: string; title: string; fit: "c
   const timer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(timer.current), []);
   if (!url || failed) return <span aria-hidden="true" className="absolute inset-0 grid place-items-center text-mut text-3xl">{titleChars(title)}</span>;
-  return <>{fit === "contain" && <img key={`fill-${attempt}`} src={url} alt="" aria-hidden="true" loading="lazy" className="hg-cover-fill absolute inset-0 w-full h-full object-cover" />}
-    <img key={attempt} src={url} alt="" loading="lazy" className="absolute inset-0 w-full h-full object-cover"
+  return <>{fit === "contain" && <img key={`fill-${attempt}`} src={url} alt="" aria-hidden="true" loading="eager" className="hg-cover-fill absolute inset-0 w-full h-full object-cover" />}
+    <img key={attempt} src={url} alt="" loading="eager" className="absolute inset-0 w-full h-full object-cover"
       onError={() => { if (attempt > 0) setFailed(true); else timer.current = window.setTimeout(() => setAttempt(1), 800); }} /></>;
 }
 

@@ -99,7 +99,7 @@ export function CoverImage({ src, title, className, fill = false }: { src: strin
   useEffect(() => { setAttempt(0); setFailed(false); }, [src]);
   if (failed) return fill ? null : <span className={className}>{titleChars(title)}</span>;
   const retrySrc = attempt ? `${src}${src.includes("?") ? "&" : "?"}retry=${attempt}` : src;
-  return <img src={retrySrc} alt="" aria-hidden="true" loading="lazy" decoding="async" className={className}
+  return <img src={retrySrc} alt="" aria-hidden="true" loading="eager" decoding="async" className={className}
     onError={() => { if (attempt < 1) setAttempt(a => a + 1); else setFailed(true); }} />;
 }
 

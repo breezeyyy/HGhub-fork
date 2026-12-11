@@ -197,18 +197,28 @@ impl PluginManager {
         Ok(self.update_state())
     }
     pub async fn refresh_update_state(&self) -> Result<UpdateState> {
-        let plugins = self.list().await;
+        // 这里只要 id 和版本号；走 list() 会把每个插件的 JS worker 都拉起来一遍。
+        let plugins = {
+            let map = self.plugins.read().await;
+            let mut out = Vec::with_capacity(map.len());
+            for plugin in map.values() {
+                let p = plugin.lock().await;
+                out.push((p.entry.meta.id.clone(), p.entry.meta.version.clone()));
+            }
+            out
+        };
         let mut next = self.updater.data.lock().unwrap().items.clone();
         let mut removed = vec![];
         for item in next.values_mut() {
-            let plugin = plugins.iter().find(|p| p.meta.id == item.id);
-            if plugin.is_none() {
-                removed.push(item.id.clone());
-            } else if matches!(item.status.as_str(), "available" | "deferred")
-                && model::version(&plugin.unwrap().meta.version)? >= model::version(&item.version)?
-            {
-                item.status = "current".into();
-                item.error = None;
+            match plugins.iter().find(|(id, _)| *id == item.id) {
+                None => removed.push(item.id.clone()),
+                Some((_, version)) if matches!(item.status.as_str(), "available" | "deferred")
+                    && model::version(version)? >= model::version(&item.version)? =>
+                {
+                    item.status = "current".into();
+                    item.error = None;
+                }
+                Some(_) => {}
             }
         }
         for id in removed {
@@ -288,7 +298,15 @@ impl PluginManager {
             return Ok(self.update_state());
         };
         if self.updater.policy().check_on_startup {
-            let ids = self.list().await.into_iter().map(|p| p.meta.id).collect();
+            // 更新检查只需要插件 id；list() 会重新拉起全部 worker，把首页一起拖慢。
+            let ids = {
+                let plugins = self.plugins.read().await;
+                let mut ids = Vec::with_capacity(plugins.len());
+                for plugin in plugins.values() {
+                    ids.push(plugin.lock().await.entry.meta.id.clone());
+                }
+                ids
+            };
             let (items, _) = self.collect_updates(ids, request_id, true).await?;
             self.capture_updates(&items).await?;
         }

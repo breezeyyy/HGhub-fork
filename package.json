@@ -1,13 +1,14 @@
 {
   "name": "huangguo-client",
   "private": true,
-  "version": "0.1.74",
+  "version": "0.1.75",
   "license": "PolyForm-Noncommercial-1.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && tsc --project tsconfig.tests.json && vite build",
+    "build": "tsc --noEmit && tsc --project tsconfig.tests.json && node --experimental-strip-types tests/watch-status.test.ts && vite build",
     "preview": "vite preview",
+    "test:unit": "node --experimental-strip-types tests/watch-status.test.ts",
     "docs:build": "node scripts/build-docs.mjs",
     "docs:test": "node scripts/test-docs.mjs",
     "docs:preview": "node scripts/preview-docs.mjs",

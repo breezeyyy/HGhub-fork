@@ -216,12 +216,12 @@ impl Native {
                         "search" => u.set_query(if val.is_empty() {
                             None
                         } else {
-                            Some(val.trim_start_matches('?'))
+                            Some(val.strip_prefix('?').unwrap_or(&val))
                         }),
                         "hash" => u.set_fragment(if val.is_empty() {
                             None
                         } else {
-                            Some(val.trim_start_matches('#'))
+                            Some(val.strip_prefix('#').unwrap_or(&val))
                         }),
                         "protocol" => {
                             u.set_scheme(val.trim_end_matches(':'))
@@ -235,16 +235,18 @@ impl Native {
                                 .map_err(|_| PluginError::invalid("host 无效"))?;
                             u.set_host(other.host_str())
                                 .map_err(|_| PluginError::invalid("host 无效"))?;
-                            u.set_port(other.port())
-                                .map_err(|_| PluginError::invalid("port 无效"))?;
+                            // WHATWG：新 host 没带端口时保留当前端口，只有明确写了端口才替换。
+                            if let Some(port) = url::Url::parse(&format!("hghub://{val}"))
+                                .ok()
+                                .and_then(|x| x.port())
+                            {
+                                u.set_port(Some(port))
+                                    .map_err(|_| PluginError::invalid("port 无效"))?;
+                            }
                         }
                         "port" => {
-                            u.set_port(if val.is_empty() {
-                                None
-                            } else {
-                                Some(val.parse().map_err(|_| PluginError::invalid("port 无效"))?)
-                            })
-                            .map_err(|_| PluginError::invalid("port 无效"))?;
+                            // 端口 setter 在 WHATWG 里不抛错：只吃前导数字，非法值保持原端口。
+                            let _ = url::quirks::set_port(&mut u, &val);
                         }
                         "username" => {
                             u.set_username(&val)
@@ -257,7 +259,7 @@ impl Native {
                         _ => return Err(PluginError::invalid("URL 属性无效")),
                     }
                 }
-                json!({"href":u.as_str(),"origin":u.origin().ascii_serialization(),"protocol":format!("{}:",u.scheme()),"username":u.username(),"password":u.password().unwrap_or(""),"hostname":u.host_str().unwrap_or(""),"host":format!("{}{}",u.host_str().unwrap_or(""),u.port().map(|p|format!(":{p}")).unwrap_or_default()),"port":u.port().map(|p|p.to_string()).unwrap_or_default(),"pathname":u.path(),"search":u.query().map(|s|format!("?{s}")).unwrap_or_default(),"hash":u.fragment().map(|s|format!("#{s}")).unwrap_or_default()})
+                json!({"href":u.as_str(),"origin":u.origin().ascii_serialization(),"protocol":format!("{}:",u.scheme()),"username":u.username(),"password":u.password().unwrap_or(""),"hostname":u.host_str().unwrap_or(""),"host":format!("{}{}",u.host_str().unwrap_or(""),u.port().map(|p|format!(":{p}")).unwrap_or_default()),"port":u.port().map(|p|p.to_string()).unwrap_or_default(),"pathname":u.path(),"search":u.query().filter(|s|!s.is_empty()).map(|s|format!("?{s}")).unwrap_or_default(),"hash":u.fragment().filter(|s|!s.is_empty()).map(|s|format!("#{s}")).unwrap_or_default()})
             }
             "url.queryParse" => json!(url::form_urlencoded::parse(string("text")?.as_bytes())
                 .into_owned()

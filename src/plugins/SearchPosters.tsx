@@ -1,14 +1,29 @@
 import { memo, useEffect, useRef, useState } from "react";
 import { IHeartF, IPlayF } from "../icons";
-import { mayPreview, useAssetUrls } from "./MediaCards";
+import { mayPreview, titleChars, useAssetUrls } from "./MediaCards";
 import CardPreview from "./CardPreview";
 import { STOP_PREVIEWS } from "./previewBus";
 import { cardMinFor, cardRatioFor, coverFitFor, ratioCss, useHost } from "./HostContext";
 import { useStore } from "../store";
+import { WatchBadge, useObserveWatchCounts, useWorkWatchStatus } from "./WatchBadge";
 import type { SearchHit } from "./searchModel";
 
 const count = (n: number) => n >= 10000 ? `${(n / 10000).toFixed(1).replace(/\.0$/, "")}万` : String(n);
 type Poster = { hit: SearchHit; group: SearchHit[]; index: number };
+
+/**
+ * 搜索结果封面。签名链接偶发 404，直接 <img> 会永久留白：
+ * 同一地址延迟 800ms 自动重试一次，仍失败才退回标题占位。
+ */
+function PosterCover({ url, title, fit }: { url?: string; title: string; fit: "cover" | "contain" }) {
+  const [failed, setFailed] = useState(false), [attempt, setAttempt] = useState(0);
+  const timer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  if (!url || failed) return <span aria-hidden="true" className="absolute inset-0 grid place-items-center text-mut text-3xl">{titleChars(title)}</span>;
+  return <>{fit === "contain" && <img key={`fill-${attempt}`} src={url} alt="" aria-hidden="true" loading="lazy" className="hg-cover-fill absolute inset-0 w-full h-full object-cover" />}
+    <img key={attempt} src={url} alt="" loading="lazy" className="absolute inset-0 w-full h-full object-cover"
+      onError={() => { if (attempt > 0) setFailed(true); else timer.current = window.setTimeout(() => setAttempt(1), 800); }} /></>;
+}
 
 // Reuses the historical WaterfallCard presentation; each plugin prepares its own protected images in a batch.
 const SourcePosters = memo(function SourcePosters({ pluginId, posters, name, open, previewing, activate, drop, multiIds, markMulti }: {
@@ -19,10 +34,14 @@ const SourcePosters = memo(function SourcePosters({ pluginId, posters, name, ope
 }) {
   const urls = useAssetUrls(pluginId, posters.flatMap(p => p.hit.item.cover ? [p.hit.item.cover] : []));
   const host = useHost();
+  const watchStatus = useWorkWatchStatus();
   const cardRatio = cardRatioFor(host.prefs, pluginId), ratio = ratioCss(cardRatio), fit = coverFitFor(cardRatio);
   let imageIndex = 0;
   return <>{posters.map(({ hit: { item: v }, group, index }) => {
     const preview = previewing.includes(v.id);
+    // 聚合搜索里同一部作品可能有多个来源：任一来源看完就算看完。
+    const states = group.map(({ pluginId: id, item }) => watchStatus(id, item));
+    const status = states.includes("completed") ? "completed" as const : states.find(Boolean);
     const cover = v.cover ? urls[imageIndex++] : undefined;
     const badge = v.badge || (v.status === "finished" ? "已完结" : v.episodeCount ? `更新至${v.episodeCount}集` : "");
     const plays = v.stats?.plays ?? v.stats?.hot;
@@ -31,8 +50,8 @@ const SourcePosters = memo(function SourcePosters({ pluginId, posters, name, ope
       aria-label={preview ? `${v.title} · 预览中，再次点击打开` : v.title}
       className="legacy-search-poster relative w-full overflow-hidden text-left bg-s1 elev-1 pressable block rounded-(--r-sm)">
       <div className="hg-card-cover bg-s2 rounded-(--r-sm)" data-fit={fit}>
-      {cover ? <>{fit === "contain" && <img src={cover} alt="" aria-hidden="true" loading="lazy" className="hg-cover-fill absolute inset-0 w-full h-full object-cover" />}<img src={cover} alt="" loading="lazy" className="absolute inset-0 w-full h-full object-cover" onError={e => { e.currentTarget.style.visibility = "hidden"; }}/></>
-        : <span className="absolute inset-0 grid place-items-center text-mut text-3xl">{v.title.slice(0, 2)}</span>}
+      <PosterCover key={cover || v.id} url={cover} title={v.title} fit={fit}/>
+      <WatchBadge status={status}/>
 
       {badge && <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded-md text-[9px] font-bold brand-grad elev-1">{badge}</span>}
       {plays !== undefined && <span className="absolute top-1.5 right-1.5 flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-black/45 backdrop-blur-sm text-[9px] font-semibold text-white/90"><IPlayF size={9}/>{count(plays)}</span>}
@@ -56,6 +75,7 @@ export default function SearchPosters({ groups, names, open, viewMode = "grid", 
   // 判定复用分类页的 mayPreview：源里 episodeCount 大多为空，只有明确多集的才跳过预览。
   const [previewing, setPreviewing] = useState<string[]>([]), [previewFailed, setPreviewFailed] = useState<string[]>([]);
   const host = useHost(), app = useStore();
+  useObserveWatchCounts(groups.flat());
   /* 进播放页之前先把卡片上的静音预览全部停掉：预览各自占着一个媒体会话，
      不停就进播放页，宿主侧会以「媒体会话数量超限」拒绝起播。 */
   useEffect(() => {

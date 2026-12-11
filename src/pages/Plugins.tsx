@@ -23,12 +23,43 @@ export default function Plugins({onBack,focusId}: {onBack:()=>void;focusId?:stri
 }
 function PluginManagement({ plugins, reload, focusId = "", onBack }: { plugins: InstalledPlugin[]; reload: () => Promise<void>; focusId?: string; onBack: () => void }) {
   const request = usePluginRequests();
-  const { plugins: installedPlugins, prefs, setPrefs } = useHost();
+  const host = useHost();
+  const { plugins: installedPlugins, prefs, setPrefs } = host;
   const drag = useRef<{ id: string; kind: "source" | "resolver"; pointerId: number; startY: number; x: number; y: number; timer: number; active: boolean; targetId: string; after: boolean } | null>(null);
   const dragActive = useRef(false), dragPoint = useRef<{ x: number; y: number } | null>(null), updateTargetRef = useRef<(x: number, y: number) => void>(() => {});
   const autoScroll = useDragAutoScroll(dragActive, dragPoint, () => { if (dragPoint.current) updateTargetRef.current(dragPoint.current.x, dragPoint.current.y); });
   const [dragging, setDragging] = useState<{ id: string; offsetY: number } | null>(null), [dropTarget, setDropTarget] = useState<{ id: string; edge: "before" | "after" } | null>(null);
   const [error, setError] = useState(""), [notice, setNotice] = useState(""), [busy, setBusy] = useState(false);
+  /** 手动检查源更新的结果：只读 manifest，不安装。 */
+  const [updateReport, setUpdateReport] = useState<{ id: string; name: string; status: string; error?: string }[] | null>(null);
+  const updateStatusLabel: Record<string, string> = { available: "有新版本", current: "已是最新", noSource: "没有更新地址", failed: "检查失败", skipped: "已跳过", installed: "已更新", deferred: "等待播放结束后安装", lower: "源上版本更低" };
+  const checkSourceUpdates = async () => {
+    // “源”只指内容源：解析器没有自己的版本更新语义，一起查只会报无地址。
+    const ids = installedPlugins.filter(p => p.enabled && p.meta.kind !== "resolver").map(p => p.meta.id);
+    if (!ids.length) { setError("还没有已启用的内容源"); return; }
+    setBusy(true); setError(""); setNotice(""); setUpdateReport(null);
+    try {
+      const result = await request<{ preview: { token: string; items: unknown[] }; statuses: { id: string; status: string; error?: { message: string } }[] }>("updates.check", { ids });
+      // 只查不装：暂存目录里的候选直接丢掉，避免占着临时文件和 token。
+      if (result.preview?.token) void pluginCommand("distribution.discard", { token: result.preview.token }).catch(() => {});
+      setUpdateReport(result.statuses.map(s => ({ id: s.id, name: installedPlugins.find(p => p.meta.id === s.id)?.meta.name || s.id, status: s.status, error: s.error?.message })));
+      await host.refreshUpdates();
+      const available = result.statuses.filter(s => s.status === "available").length;
+      setNotice(available ? `${available} 个源有新版本，可直接在下方安装` : "已检查的源都是最新版本");
+    } catch (e) { setError(pluginError(e)); }
+    finally { setBusy(false); }
+  };
+  const installUpdateIds = async (ids: string[]) => {
+    if (!ids.length) return;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      await request("updates.install", { ids });
+      await host.refreshUpdates(); await reload();
+      setUpdateReport(old => old?.map(item => ids.includes(item.id) ? { ...item, status: "installed", error: undefined } : item) ?? null);
+      setNotice(`已更新 ${ids.length} 个源`);
+    } catch (e) { setError(pluginError(e)); }
+    finally { setBusy(false); }
+  };
   const [options, setOptions] = useState<string | null>(focusId || null);
   const [tab, setTab] = useState<"installed" | "import" | "health">("installed");
   useEffect(() => { if (focusId) { setOptions(focusId); setTab("installed"); } }, [focusId]);
@@ -182,6 +213,20 @@ function PluginManagement({ plugins, reload, focusId = "", onBack }: { plugins: 
     <nav className="plugin-kind-tabs" aria-label="插件类型">{[["all","全部"],["source","内容源"],["resolver","解析器"]].map(([id,label])=><button key={id} aria-pressed={kindFilter===id} onClick={()=>setKindFilter(id)}>{label} <small>{scoped.filter(p=>id==="all"||(p.meta.kind==="resolver"?"resolver":"source")===id).length}</small></button>)}</nav>
     <ErrorMessage error={error} />
     {notice && <p role="status" className="hpp-muted" style={{ color: "var(--p-primary)", fontSize: 12, margin: "0 0 8px" }}>{notice}</p>}
+
+    {!!plugins.length && <section className="hpp-subscriptions plugin-update-check" aria-label="源更新检查">
+      <div className="hpp-section-title"><h2>源更新</h2><span>{updateReport ? `${updateReport.filter(i => i.status === "available").length} 个可更新` : "手动检查"}</span></div>
+      <div className="hpp-subscription">
+        <div><strong>检查已启用内容源</strong><small>只读取源地址的版本信息，不会自动安装</small></div>
+        <button disabled={busy} onClick={() => void checkSourceUpdates()}>{busy ? "检查中…" : "检查源更新"}</button>
+      </div>
+      {updateReport?.map(item => <div className="hpp-subscription" key={item.id}>
+        <div><strong>{item.name} · {updateStatusLabel[item.status] || item.status}</strong><small>{item.error || (item.status === "available" ? "可安装新版本，替换时会停止该源的播放" : item.status === "noSource" ? "这个源没有提供更新地址" : item.status === "installed" ? "已更新到最新版本" : "无需处理")}</small></div>
+        {item.status === "available" && <button disabled={busy} onClick={() => void installUpdateIds([item.id])}>安装更新 · {item.name}</button>}
+      </div>)}
+      {!!updateReport?.some(i => i.status === "available") && <div className="hpp-distribution-buttons"><button className="primary" disabled={busy} onClick={() => void installUpdateIds(updateReport.filter(i => i.status === "available").map(i => i.id))}>安装全部更新（{updateReport.filter(i => i.status === "available").length}）</button></div>}
+      {updateReport && !updateReport.length && <p className="hpp-muted">没有可检查的内容源。</p>}
+    </section>}
 
     {!plugins.length && <div className="hpp-empty"><ICpu size={40}/><h2>还没有安装插件</h2><p>导入数据源开始观看，或添加解析器拓展播放能力。</p><button className="primary" onClick={() => setTab("import")}>导入插件</button></div>}
     {(["source","resolver"] as const).map(kind => <section className="hpp-plugin-group" key={kind}>{plugins.some(p => (p.meta.kind === "resolver") === (kind === "resolver") && (kindFilter==="all"||kindFilter===kind)) && <h2>{kind === "source" ? "数据源" : "解析器"}<small>{scoped.filter(p => (p.meta.kind === "resolver") === (kind === "resolver")).length}</small></h2>}<div className="hpp-installed">{orderedPlugins.filter(p => (p.meta.kind === "resolver") === (kind === "resolver") && (kindFilter==="all"||kindFilter===kind) && (!filter || p.meta.name.toLocaleLowerCase().includes(filter.toLocaleLowerCase()))).map(p => <article data-plugin-id={p.meta.id} data-plugin-kind={kind} className={`hpp-plugin ${options===p.meta.id?"is-selected":""} ${dragging?.id===p.meta.id?"is-dragging":""} ${dropTarget?.id===p.meta.id?`is-drop-${dropTarget.edge}`:""}`} style={dragging?.id===p.meta.id?({"--plugin-drag-y":`${dragging.offsetY}px`} as CSSProperties):undefined} key={p.meta.id}>

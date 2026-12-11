@@ -117,3 +117,99 @@ async fn runtime_errors_logging_and_snapshots_follow_contract() {
         .iter()
         .all(|line| line["text"].as_str().unwrap_or("").len() <= 2048));
 }
+
+/// HPP 的 URL setter 必须跟 WHATWG 一致：只去一个前导符号、空查询/片段读成空串。
+#[tokio::test]
+async fn url_search_and_hash_follow_whatwg() {
+    let dir = tempfile::tempdir().unwrap();
+    let manager = PluginManager::open(dir.path().into()).unwrap();
+    let source = r#"
+      export const meta={id:'fixture.url',name:'URL contract',version:'1.0.0',protocol:1};
+      export default ()=>({
+        media:{getDetail(){},resolvePlayback(){}},
+        search:{async search(){
+          const emptyQ=new URL('https://example.com/?');
+          const emptyH=new URL('https://example.com/#');
+          const u=new URL('https://example.com/?a=1#x');
+          u.search='??a=1'; const q2=u.search;
+          u.search='?'; const qEmpty=[u.search,u.href];
+          u.search=''; const qCleared=u.href;
+          u.hash='##top'; const h2=u.hash;
+          u.hash='#'; const hEmpty=[u.hash,u.href];
+          u.hash=''; const hCleared=u.href;
+          return {items:[{id:'x',title:JSON.stringify([emptyQ.search,emptyH.hash,q2,qEmpty,qCleared,h2,hEmpty,hCleared])}]};
+        }}
+      });"#;
+    assert_eq!(
+        manager.import_code(source.into(), None, false).await.unwrap().status,
+        "ready"
+    );
+    let value = manager
+        .call("fixture.url", "search.search", json!({"query":"url"}), "url".into())
+        .await
+        .unwrap();
+    assert_eq!(
+        value["items"][0]["title"],
+        r###"["","","??a=1",["","https://example.com/?#x"],"https://example.com/#x","##top",["","https://example.com/#"],"https://example.com/"]"###
+    );
+}
+
+#[tokio::test]
+async fn url_host_setter_keeps_port_when_value_has_none() {
+    let dir = tempfile::tempdir().unwrap();
+    let manager = PluginManager::open(dir.path().into()).unwrap();
+    let source = r#"
+      export const meta={id:'fixture.urlhost',name:'URL host contract',version:'1.0.0',protocol:1};
+      export default ()=>({
+        media:{getDetail(){},resolvePlayback(){}},
+        search:{async search(){
+          const kept=new URL('http://a.com:8080/p'); kept.host='b.com';
+          const replaced=new URL('http://a.com:8080/p'); replaced.host='b.com:90';
+          const defaulted=new URL('http://a.com:8080/p'); defaulted.host='b.com:80';
+          return {items:[{id:'x',title:JSON.stringify([kept.href,replaced.href,defaulted.href])}]};
+        }}
+      });"#;
+    assert_eq!(
+        manager.import_code(source.into(), None, false).await.unwrap().status,
+        "ready"
+    );
+    let value = manager
+        .call("fixture.urlhost", "search.search", json!({"query":"url"}), "url".into())
+        .await
+        .unwrap();
+    assert_eq!(
+        value["items"][0]["title"],
+        r#"["http://b.com:8080/p","http://b.com:90/p","http://b.com/p"]"#
+    );
+}
+
+#[tokio::test]
+async fn url_port_setter_follows_whatwg() {
+    let dir = tempfile::tempdir().unwrap();
+    let manager = PluginManager::open(dir.path().into()).unwrap();
+    let source = r#"
+      export const meta={id:'fixture.urlport',name:'URL port contract',version:'1.0.0',protocol:1};
+      export default ()=>({
+        media:{getDetail(){},resolvePlayback(){}},
+        search:{async search(){
+          const out=[];
+          for(const value of ['8080abc','8080/x','abc','65536','','443']){
+            const u=new URL('https://example.com:81/p');
+            u.port=value; out.push(u.href);
+          }
+          return {items:[{id:'x',title:JSON.stringify(out)}]};
+        }}
+      });"#;
+    assert_eq!(
+        manager.import_code(source.into(), None, false).await.unwrap().status,
+        "ready"
+    );
+    let value = manager
+        .call("fixture.urlport", "search.search", json!({"query":"url"}), "url".into())
+        .await
+        .unwrap();
+    assert_eq!(
+        value["items"][0]["title"],
+        r#"["https://example.com:8080/p","https://example.com:8080/p","https://example.com:81/p","https://example.com:81/p","https://example.com/p","https://example.com/p"]"#
+    );
+}

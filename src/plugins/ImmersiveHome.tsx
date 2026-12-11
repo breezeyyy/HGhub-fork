@@ -45,7 +45,11 @@ function HomePlayback({ open, manage, settings, active = true }: { open: OpenMed
   const host = useHost(), request = usePluginRequests(), app = useStore();
   const available = playbackSources(host.sources);
   const chosen = host.prefs.homeMode === "all" ? available : host.prefs.homeIds.flatMap(id => available.find(p => p.meta.id === id) || []).slice(0, host.prefs.homeMode === "single" ? 1 : undefined);
-  const signature = chosen.map(p => p.meta.id + p.revision).join("|");
+  // 内容身份：哪个源、哪个版本、哪个端点。缓存先画一次时 revision 会变，
+  // 用 id/version/endpoint 当签名才不会把已经拿到的首页内容丢掉重来。
+  const signature = chosen.map(p => `${p.meta.id}@${p.meta.version}:${p.endpoint?.id ?? ""}`).join("|");
+  // worker revision 和版本无关：同版本重装/重新初始化也要丢掉旧分页。
+  const revisions = chosen.map(p => `${p.meta.id}:${p.revision}`).join("|");
   const [queue, setQueue] = useState<QueueItem[]>([]), [index, setIndex] = useState(0), [busy, setBusy] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({}), [round, setRound] = useState(0);
   const pages = useRef(new Map<string, SourcePage>()), generation = useRef(0), loading = useRef(false), ids = useRef(new Set<string>());
@@ -112,10 +116,12 @@ function HomePlayback({ open, manage, settings, active = true }: { open: OpenMed
     loading.current = false; setBusy(false);
   };
   useEffect(() => {
+    // 首屏缓存画出来的片源可能是过期的，等真正的 list() 落地再请求。
+    if (!host.ready) return;
     generation.current++; request.cancelAll(); pages.current.clear(); ids.current.clear(); loading.current = false;
     setQueue([]); setIndex(0); setErrors({}); setMore(false); void load();
     return () => { generation.current++; request.cancelAll(); };
-  }, [signature, round]);
+  }, [signature, revisions, round, host.ready]);
   const next = () => { if (!active) return; if (index + 1 < queue.length) setIndex(index + 1); else if (more && !busy) void load(true); };
   const previous = () => { if (active) setIndex(Math.max(0, index - 1)); };
   const current = queue[index];

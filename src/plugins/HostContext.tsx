@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { onPluginAuthFailure, onPluginAuthSuccess, pluginCommand, pluginError, reportTiming, type InstalledPlugin } from "./client";
 import type { MediaItem } from "./protocol";
+import type { EpisodeProgress, WatchCatalogue } from "./watchStatus";
 import { clearMetadataCache } from './metadataCache';
 import { emptyUpdateState, pendingUpdates, tickPluginUpdates, type UpdateState } from "./updateClient";
 
@@ -12,7 +13,13 @@ export interface LibraryEntry {
   /** 用户指定的本地封面（data URI），优先于来源封面，随收藏一起同步。 */
   customCover?: string;
   favorite: boolean; tracking: boolean; updatedAt: number; lastProgress?: LocalProgress; latestLabel?: string;
+  /** 本地保存的每一集进度，用来在卡片上判断「看过 / 已看完」。 */
+  episodeProgress?: EpisodeProgress[];
 }
+interface WatchMetadata { count: number; catalogue?: WatchCatalogue; at: number }
+/** 观看缓存只留最近 300 部 / 约 900KB：localStorage 通常只有 5MB，写满会静默失败。 */
+const WATCH_META_MAX_ITEMS = 300;
+const WATCH_META_MAX_CHARS = 900_000;
 export interface PluginGroup { id: string; name: string; pluginIds: string[] }
 /** 卡片封面比例：默认横版 16:9，专门做竖版封面的源可以单独调成 3:4 或海报原生的 2:3。 */
 export type CardRatio = "16:9" | "3:4" | "2:3";
@@ -64,7 +71,16 @@ function readPreferences(): Preferences {
     return p;
   } catch { return defaults; }
 }
+/** 冷启动先用上次的插件列表把界面画出来，`list` 在后台重新校验。 */
+function readCachedPlugins(): InstalledPlugin[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem("hpp.plugins") || "[]");
+    return Array.isArray(raw) ? raw.filter(p => p && typeof p === "object" && p.meta?.id) : [];
+  } catch { return []; }
+}
 const Ctx = createContext<{
+  watchMetadata: Record<string, WatchMetadata>;
+  observeWatchMetadata: (items: { pluginId: string; item: MediaItem; catalogue?: WatchCatalogue }[]) => void;
   plugins: InstalledPlugin[]; sources: InstalledPlugin[]; library: LibraryEntry[]; error: string; ready: boolean;
   reload: () => Promise<void>; refreshLibrary: () => Promise<void>; prefs: Preferences; setPrefs: (p: Partial<Preferences>) => void;
   put: (pluginId: string, item: MediaItem, changes?: { favorite?: boolean; tracking?: boolean; latestLabel?: string; customCover?: string }) => Promise<void>;
@@ -74,7 +90,10 @@ const Ctx = createContext<{
 export const useHost = () => useContext(Ctx);
 export const libraryKey = (pluginId: string, mediaId: string) => JSON.stringify([pluginId, mediaId]);
 export function HostProvider({ children }: { children: React.ReactNode }) {
-  const [plugins, setPlugins] = useState<InstalledPlugin[]>([]), [library, setLibrary] = useState<LibraryEntry[]>([]), [error, setError] = useState(""), [ready, setReady] = useState(false);
+  const [cached] = useState(readCachedPlugins);
+  const [plugins, setPlugins] = useState<InstalledPlugin[]>(cached), [library, setLibrary] = useState<LibraryEntry[]>([]), [error, setError] = useState("");
+  // 缓存可以先画，但首页要等真正的 list() 回来才能起播，否则会拿过期片源去请求。
+  const [ready, setReady] = useState(false);
   const [authPrompt, setAuthPrompt] = useState<{ id: string; message: string } | null>(null);
   const [updates, setUpdates] = useState(emptyUpdateState), startup = useRef<Promise<UpdateState> | null>(null), updateBusy = useRef(false);
   const refreshUpdates = useCallback(async () => { setUpdates(await pluginCommand<UpdateState>("updates.state")); }, []);
@@ -103,15 +122,67 @@ export function HostProvider({ children }: { children: React.ReactNode }) {
   const [prefs, setPreferences] = useState<Preferences>(readPreferences);
   const setPrefs = useCallback((p: Partial<Preferences>) => setPreferences(old => ({ ...old, ...p })), []);
   useEffect(() => { try { localStorage.setItem("hpp.preferences", JSON.stringify(prefs)); } catch { setError("无法保存显示偏好"); } }, [prefs]);
-  const refreshLibrary = useCallback(async () => { setLibrary(await pluginCommand<LibraryEntry[]>("library.list")); }, []);
+  const libraryRevision = useRef(0);
+  const refreshLibrary = useCallback(async () => {
+    const revision = ++libraryRevision.current;
+    const updated = await pluginCommand<LibraryEntry[]>("library.list");
+    // 片库刷新可能并发（播放中 5 秒一次保存 + 收藏操作），只用最后一次的结果。
+    if (revision === libraryRevision.current) setLibrary(updated);
+  }, []);
+  const [watchMetadata, setWatchMetadata] = useState<Record<string, WatchMetadata>>(() => {
+    try { return JSON.parse(localStorage.getItem("hpp.watchMetadata.v1") || "{}") || {}; }
+    catch { return {}; }
+  });
+  /** 卡片只拿到 episodeCount，选集和完成度要等详情回来。这里顺手把已知的集数/目录记住，
+      下次打开列表页就能直接判断「已看完」，不用再拉一次详情。 */
+  const observeWatchMetadata = useCallback((items: { pluginId: string; item: MediaItem; catalogue?: WatchCatalogue }[]) => {
+    setWatchMetadata(old => {
+      let next = old;
+      for (const { pluginId, item, catalogue } of items) {
+        const key = libraryKey(pluginId, item.id);
+        const previous = next[key];
+        const count = Math.max(previous?.count || 0, item.episodeCount || 0,
+          catalogue?.numbered.length ?? 0, ...(catalogue?.routes.map(route => route.keys.length) ?? []));
+        /* 超长目录只记集数，目录随时能从详情重算，没必要为它占掉缓存。 */
+        const tooBig = !!catalogue && catalogue.routes.reduce((sum, route) => sum + route.keys.length, 0) > 1000;
+        const savedCatalogue = tooBig ? undefined : (catalogue ?? previous?.catalogue);
+        const same = previous?.count === count
+          && JSON.stringify(previous?.catalogue ?? null) === JSON.stringify(savedCatalogue ?? null);
+        if ((!count && !savedCatalogue) || same) continue;
+        const current: WatchMetadata = { count, catalogue: savedCatalogue, at: Date.now() };
+        if (next === old) next = { ...old };
+        next[key] = current;
+      }
+      return next;
+    });
+  }, []);
+  useEffect(() => {
+    /* 内存里保留全量，落盘时按最近访问裁剪：界面不受影响，缓存也不会撑爆配额。 */
+    let keys = Object.keys(watchMetadata).sort((a, b) => (watchMetadata[b].at || 0) - (watchMetadata[a].at || 0));
+    if (keys.length > WATCH_META_MAX_ITEMS) keys = keys.slice(0, WATCH_META_MAX_ITEMS);
+    const serialize = () => JSON.stringify(Object.fromEntries(keys.map(key => [key, watchMetadata[key]])));
+    let payload = serialize();
+    while (payload.length > WATCH_META_MAX_CHARS && keys.length > 20) {
+      keys = keys.slice(0, Math.floor(keys.length * 0.7));
+      payload = serialize();
+    }
+    try { localStorage.setItem("hpp.watchMetadata.v1", payload); } catch { /* 只是缓存，存不下就算了 */ }
+  }, [watchMetadata]);
   const reload = useCallback(async () => {
     const started = performance.now();
     try {
       const list = await pluginCommand<InstalledPlugin[]>("list");
       setPlugins(list); setError("");
+      // 缓存整份列表，下次冷启动先画这个，再等这次校验。
+      try { localStorage.setItem("hpp.plugins", JSON.stringify(list)); } catch { /* 存不下就算了 */ }
       reportTiming("perf", `插件列表 ${Math.round(performance.now() - started)}ms / ${list.length} 个`);
     }
-    catch (e) { setError(pluginError(e)); } finally { setReady(true); }
+    catch (e) {
+      setError(pluginError(e));
+      // list 失败时不能让过期缓存继续冒充可用片源。
+      try { localStorage.removeItem("hpp.plugins"); } catch { /* ignore */ }
+      setPlugins([]);
+    } finally { setReady(true); }
   }, []);
   useEffect(() => {
     void reload(); void refreshLibrary().catch(e => setError(pluginError(e)));
@@ -126,5 +197,5 @@ export function HostProvider({ children }: { children: React.ReactNode }) {
     const index = (id: string) => { const n=prefs.order.indexOf(id);return n<0?10000:n; }; return index(a.meta.id)-index(b.meta.id);
   }), [plugins, prefs]);
   const put = useCallback(async (pluginId: string, item: MediaItem, changes: { favorite?: boolean; tracking?: boolean; latestLabel?: string; customCover?: string } = {}) => { await pluginCommand("library.put", { pluginId, item, ...changes }); await refreshLibrary(); }, [refreshLibrary]);
-  return <Ctx.Provider value={{ plugins, sources, library, error, ready, reload, refreshLibrary, prefs, setPrefs, put, authPrompt, clearAuth: () => setAuthPrompt(null), updates, refreshUpdates }}>{children}</Ctx.Provider>;
+  return <Ctx.Provider value={{ watchMetadata, observeWatchMetadata, plugins, sources, library, error, ready, reload, refreshLibrary, prefs, setPrefs, put, authPrompt, clearAuth: () => setAuthPrompt(null), updates, refreshUpdates }}>{children}</Ctx.Provider>;
 }

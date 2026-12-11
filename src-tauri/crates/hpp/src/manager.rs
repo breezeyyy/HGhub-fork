@@ -9,6 +9,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use futures_util::StreamExt;
 use std::{
     collections::{BTreeMap, HashMap},
     path::PathBuf,
@@ -415,9 +416,10 @@ impl PluginManager {
             .values()
             .cloned()
             .collect::<Vec<_>>();
-        let mut out = vec![];
-        for p in all {
-            let mut p = p.lock().await;
+        // 冷启动要把每个已启用插件都跑起来：并发做，但限制在 4 个以内，
+        // 免得低端设备一次拉起全部 JS worker + 线路探测。单个慢探测也不再拖住整屏。
+        let mut out = futures_util::stream::iter(all.into_iter().map(|plugin| async move {
+            let mut p = plugin.lock().await;
             if p.entry.enabled && p.worker.is_none() && p.error.is_none() {
                 // 启动时只把引擎跑起来，不做 full 初始化：full 会调用插件自己的
                 // endpoints.list 去刷线路，那一步会发网络请求。插件一多（几十个），
@@ -432,8 +434,13 @@ impl PluginManager {
                 .join(&p.entry.meta.id)
                 .join("plugin.previous.json")
                 .exists();
-            out.push(info);
-        }
+            info
+        }))
+        .buffer_unordered(4)
+        .collect::<Vec<_>>()
+        .await;
+        // buffer_unordered 是乱序完成的，这里按插件 id 还原稳定顺序。
+        out.sort_by(|a, b| a.meta.id.cmp(&b.meta.id));
         out
     }
     pub async fn initialize_enabled(&self) {

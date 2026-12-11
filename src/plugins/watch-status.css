@@ -1,0 +1,47 @@
+/* 卡片角标：贴在封面上，两种主题下都用深底白字，靠模糊底衬托可读性。 */
+.hg-watch-badge {
+  display: inline-block;
+  padding: 2px 5px;
+  border-radius: 4px;
+  background: rgba(12, 15, 20, .72);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: nowrap;
+  backdrop-filter: blur(6px);
+}
+.hg-watch-badge[data-watch-status="completed"] {
+  background: #216144;
+}
+.hg-watch-badge--poster {
+  position: absolute;
+  z-index: 2;
+  bottom: 6px;
+  left: 6px;
+}
+/* 选集按钮里空间很窄，只留一个小点，避免把集数挤掉。 */
+.hg-watch-badge--episode {
+  position: absolute;
+  bottom: 3px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 0 4px;
+  font-size: 8px;
+  line-height: 1.4;
+  opacity: .9;
+}
+.hg-watch-badge--inline {
+  margin-inline-start: 6px;
+  vertical-align: 1px;
+}
+/* 特别篇这类长标签：字号缩小一档，避免四个字撑破格子。 */
+.hg-episode-picker .hpp-episodes.hpp-episodes-labeled button,
+.legacy-panel-body .hg-episode-picker .hpp-episodes.hpp-episodes-labeled button {
+  font-size: 11px;
+  letter-spacing: -.2px;
+}
+/* 集数下面挂角标时给按钮留一点底部空间。 */
+.hg-episode-picker .hpp-episodes button:has(.hg-watch-badge--episode) {
+  padding-bottom: 12px;
+}

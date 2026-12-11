@@ -6,8 +6,13 @@ import CardPreview from "./CardPreview";
 import { STOP_PREVIEWS } from "./previewBus";
 import { cardMinFor, cardRatioFor, coverFitFor, ratioCss, useHost } from "./HostContext";
 import { useStore } from "../store";
+import { WatchBadge, useObserveWatchCounts, useWorkWatchStatus } from "./WatchBadge";
+import type { WatchStatus } from "./watchStatus";
 
 const assetKey = (asset: ImageRef) => JSON.stringify(asset);
+
+/** 标题取前 n 个字符。用 Array.from 按码点切，emoji 开头的标题不会只剩半个字。 */
+export const titleChars = (title: string, n = 2) => Array.from(title).slice(0, n).join("");
 
 /** 源返回的 type 大多是英文裸值（movie / tv），直接铺在标题下面很怪，这里转成中文。 */
 const TYPE_LABEL: Record<string, string> = {
@@ -92,7 +97,7 @@ export function useAssetUrls(pluginId: string, assets: ImageRef[]) {
 export function CoverImage({ src, title, className, fill = false }: { src: string; title: string; className?: string; fill?: boolean }) {
   const [attempt, setAttempt] = useState(0), [failed, setFailed] = useState(false);
   useEffect(() => { setAttempt(0); setFailed(false); }, [src]);
-  if (failed) return fill ? null : <span className={className}>{title.slice(0, 2)}</span>;
+  if (failed) return fill ? null : <span className={className}>{titleChars(title)}</span>;
   const retrySrc = attempt ? `${src}${src.includes("?") ? "&" : "?"}retry=${attempt}` : src;
   return <img src={retrySrc} alt="" aria-hidden="true" loading="lazy" decoding="async" className={className}
     onError={() => { if (attempt < 1) setAttempt(a => a + 1); else setFailed(true); }} />;
@@ -104,6 +109,8 @@ export default function MediaCards({ pluginId, items, open, landscape=false }: {
   /** 正在做封面预览的作品；允许多张同时播放，各自持有独立的播放会话。 */
   const [previewing,setPreviewing]=useState<string[]>([]),[previewFailed,setPreviewFailed]=useState<string[]>([]),[multiIds,setMultiIds]=useState<string[]>([]);
   const host=useHost(),app=useStore();
+  const watchStatus=useWorkWatchStatus();
+  useObserveWatchCounts(items.map(item=>({pluginId,item})));
   const cardRatio=cardRatioFor(host.prefs,pluginId),ratio=ratioCss(cardRatio);
   // 横版分区（banner / imageAspect=landscape）的容器被强制成 16:9，封面就还是铺满
   const fit=landscape?"cover":coverFitFor(cardRatio);
@@ -129,11 +136,11 @@ export default function MediaCards({ pluginId, items, open, landscape=false }: {
       if(mayPreview(item)){setPreviewing(old=>[...old,item.id]);return;}
       stopAll();open(item);
     };
-    return <button className="hpp-media-card" key={`${item.id}-${index}`} title={item.title} onClick={click} aria-label={preview?`${item.title} · 预览中，再次点击播放`:mayPreview(item)?`${item.title} · 点击预览，再点播放`:`${item.title}`}><div className="hpp-poster" data-fit={fit}>{cover?<>{fit==="contain"&&<CoverImage src={cover} title={item.title} className="hg-cover-fill" fill/>}<CoverImage src={cover} title={item.title}/></>:<span>{item.title.slice(0,2)}</span>}{item.badge&&<small>{item.badge}</small>}{preview&&<CardPreview pluginId={pluginId} mediaId={item.id} onNotSingle={()=>{setPreviewing(old=>old.filter(id=>id!==item.id));open(item);}} onKind={m=>setMultiIds(old=>m?(old.includes(item.id)?old:[...old,item.id]):old.filter(id=>id!==item.id))} onFail={()=>{setPreviewing(old=>old.filter(id=>id!==item.id));setPreviewFailed(old=>old.includes(item.id)?old:[...old,item.id]);}}/>}</div><strong>{item.title}</strong>{meta?<p>{meta}</p>:null}</button>;
+    return <button className="hpp-media-card" key={`${item.id}-${index}`} title={item.title} onClick={click} aria-label={preview?`${item.title} · 预览中，再次点击播放`:mayPreview(item)?`${item.title} · 点击预览，再点播放`:`${item.title}`}><div className="hpp-poster" data-fit={fit}>{cover?<>{fit==="contain"&&<CoverImage src={cover} title={item.title} className="hg-cover-fill" fill/>}<CoverImage src={cover} title={item.title}/></>:<span>{titleChars(item.title)}</span>}{item.badge&&<small>{item.badge}</small>}<WatchBadge status={watchStatus(pluginId,item)}/>{preview&&<CardPreview pluginId={pluginId} mediaId={item.id} onNotSingle={()=>{setPreviewing(old=>old.filter(id=>id!==item.id));open(item);}} onKind={m=>setMultiIds(old=>m?(old.includes(item.id)?old:[...old,item.id]):old.filter(id=>id!==item.id))} onFail={()=>{setPreviewing(old=>old.filter(id=>id!==item.id));setPreviewFailed(old=>old.includes(item.id)?old:[...old,item.id]);}}/>}</div><strong>{item.title}</strong>{meta?<p>{meta}</p>:null}</button>;
   })}</div>;
 }
 
-export function RowCard({ v, pluginId, onOpen, cover, ratio = "16 / 9" }: { v: MediaItem; pluginId: string; onOpen: (play?: boolean) => void; cover?: string; ratio?: string }) {
+export function RowCard({ v, pluginId, onOpen, cover, ratio = "16 / 9", status }: { v: MediaItem; pluginId: string; onOpen: (play?: boolean) => void; cover?: string; ratio?: string; status?: WatchStatus }) {
   const fit = ratio.startsWith("16") ? "cover" : "contain";
   /* 横排卡片以前点一下直接进详情/播放页，分类页「全部概览」里的分区全是这种卡片，
      所以很多人根本点不到预览。这里和海报卡片保持一致：先播片段，再点才打开。 */
@@ -146,11 +153,12 @@ export function RowCard({ v, pluginId, onOpen, cover, ratio = "16 / 9" }: { v: M
   return (
     <button onClick={click} className="legacy-row-card text-left pressable group" title={v.title} aria-label={previewing?`${v.title} · 预览中，再次点击播放`:`${v.title} · 点击预览，再点播放`}>
       <div className="hg-cover-box relative w-full rounded-(--r-sm) overflow-hidden bg-s1 elev-1" style={{ aspectRatio: ratio }} data-fit={fit}>
-        {cover ? <>{fit === "contain" && <CoverImage src={cover} title={v.title} fill className="hg-cover-fill absolute inset-0 w-full h-full object-cover" />}<CoverImage src={cover} title={v.title} className="absolute inset-0 w-full h-full object-cover" /></> : <span className="absolute inset-0 grid place-items-center text-mut">{v.title.slice(0,2)}</span>}
+        {cover ? <>{fit === "contain" && <CoverImage src={cover} title={v.title} fill className="hg-cover-fill absolute inset-0 w-full h-full object-cover" />}<CoverImage src={cover} title={v.title} className="absolute inset-0 w-full h-full object-cover" /></> : <span className="absolute inset-0 grid place-items-center text-mut">{titleChars(v.title)}</span>}
         <div className="absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-t from-black/75 to-transparent" />
         <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded-md text-[8.5px] font-bold brand-grad">
           {v.badge || (v.status === "finished" ? "完结" : v.episodeCount ? `${v.episodeCount}集` : v.type || "")}
         </span>
+        <WatchBadge status={status}/>
         <span className="absolute bottom-1.5 right-1.5 flex items-center gap-0.5 text-[9px] font-semibold text-white/90 tsh"><IPlayF size={9} />{v.stats?.plays ?? ""}</span>
         {previewing&&<CardPreview pluginId={pluginId} mediaId={v.id} onNotSingle={()=>{setPreviewing(false);onOpen();}} onKind={setMulti} onFail={()=>{setPreviewing(false);setPreviewFailed(true);}}/>}
       </div>
@@ -161,4 +169,4 @@ export function RowCard({ v, pluginId, onOpen, cover, ratio = "16 / 9" }: { v: M
 }
 
 
-export function MediaRow({pluginId,items,open}:{pluginId:string;items:MediaItem[];open:(item:MediaItem,play?:boolean)=>void}) {const urls=useAssetUrls(pluginId,items.flatMap(i=>i.cover?[i.cover]:[]));const host=useHost();const ratio=ratioCss(cardRatioFor(host.prefs,pluginId));let index=0;return <>{items.map(item=><RowCard key={item.id} v={item} pluginId={pluginId} cover={item.cover?urls[index++]:undefined} onOpen={play=>open(item,play)} ratio={ratio}/>)}</>;}
+export function MediaRow({pluginId,items,open}:{pluginId:string;items:MediaItem[];open:(item:MediaItem,play?:boolean)=>void}) {const urls=useAssetUrls(pluginId,items.flatMap(i=>i.cover?[i.cover]:[]));const host=useHost();const watchStatus=useWorkWatchStatus();useObserveWatchCounts(items.map(item=>({pluginId,item})));const ratio=ratioCss(cardRatioFor(host.prefs,pluginId));let index=0;return <>{items.map(item=><RowCard key={item.id} v={item} pluginId={pluginId} status={watchStatus(pluginId,item)} cover={item.cover?urls[index++]:undefined} onOpen={play=>open(item,play)} ratio={ratio}/>)}</>;}

@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import { IBack, IStar, IStarF, Logo } from "../icons";
 import { pluginError } from "./client";
-import { useHost } from "./HostContext";
+import { cardMinFor, cardRatioFor, coverFitFor, ratioCss, useHost } from "./HostContext";
 import { titleChars, useAssetUrls } from "./MediaCards";
 import CardPreview from "./CardPreview";
 import { WatchBadge, progressList, useWorkWatchStatus } from "./WatchBadge";
+import { useStore } from "../store";
 import { buildCatalogue, episodeIdentity, progressByEpisode, type WatchStatus } from "./watchStatus";
 import { readMetadata } from "./metadataCache";
 import { usePluginRequests } from "./usePluginRequests";
@@ -21,7 +22,7 @@ type Open = (pluginId: string, mediaId: string, start?: { playlistId: string; ep
 export default function MediaDetailPage({ pluginId, mediaId, playlistId, onBack, open, active }: {
   pluginId: string; mediaId: string; playlistId?: string; onBack: () => void; open: Open; active: boolean;
 }) {
-  const host = useHost(), request = usePluginRequests();
+  const host = useHost(), app = useStore(), request = usePluginRequests();
   const plugin = host.sources.find(p => p.meta.id === pluginId);
   const [detail, setDetail] = useState<MediaDetail | null>(null), [error, setError] = useState("");
   const [page, setPage] = useState(0), [selectedList, setSelectedList] = useState(playlistId || "");
@@ -36,6 +37,7 @@ export default function MediaDetailPage({ pluginId, mediaId, playlistId, onBack,
     return () => { live = false; };
   }, [plugin?.meta.id, plugin?.revision, mediaId, playlistId]);
 
+  const cardRatio = cardRatioFor(host.prefs, pluginId), ratio = ratioCss(cardRatio), fit = coverFitFor(cardRatio);
   const coverAsset = detail?.cover;
   const urls = useAssetUrls(pluginId, coverAsset ? [coverAsset] : []);
   const poster = urls[0] || "";
@@ -80,22 +82,24 @@ export default function MediaDetailPage({ pluginId, mediaId, playlistId, onBack,
         <div className="hpp-section-title"><h3>选集</h3><span>{detail?.episodeCount || episodes.length} 集</span></div>
         {maxPage > 0 && <div className="hg-episode-ranges" aria-label="分集范围">{Array.from({ length: maxPage + 1 }, (_, i) =>
           <button key={i} aria-pressed={page === i} onClick={() => setPage(i)}>{i * perPage + 1}–{Math.min((i + 1) * perPage, episodes.length)}</button>)}</div>}
-        <div className="hpp-cards hg-episode-cards">{shown.map((episode, index) =>
-          <EpisodeCard key={episode.id} pluginId={pluginId} mediaId={mediaId} playlistId={list!.id}
-            episode={episode} page={page * perPage + index + 1}
-            fallbackPoster={poster}
-            status={states.get(episodeIdentity(catalogue ?? undefined, list!.id, episode.id))}
-            active={active}
-            open={open} />)}</div>
+        <div className="hpp-cards hg-episode-cards" data-ratio={cardRatio}
+          style={{ "--hg-card-ratio": ratio, "--hg-card-min": `${cardMinFor(app.cardSize, cardRatio)}px` } as React.CSSProperties}>
+          {shown.map((episode, index) =>
+            <EpisodeCard key={episode.id} pluginId={pluginId} mediaId={mediaId} playlistId={list!.id}
+              episode={episode} page={page * perPage + index + 1}
+              fallbackPoster={poster} fit={fit}
+              status={states.get(episodeIdentity(catalogue ?? undefined, list!.id, episode.id))}
+              active={active}
+              open={open} />)}</div>
       </section>}
       {!episodes.length && !!detail && <p className="hpp-muted">这个来源没有提供可播放的分集。</p>}
     </div></div>
   </div>;
 }
 
-function EpisodeCard({ pluginId, mediaId, playlistId, episode, page, fallbackPoster, status, active, open }: {
+function EpisodeCard({ pluginId, mediaId, playlistId, episode, page, fallbackPoster, fit, status, active, open }: {
   pluginId: string; mediaId: string; playlistId: string; episode: Episode; page: number;
-  fallbackPoster: string; status?: WatchStatus; active: boolean; open: Open;
+  fallbackPoster: string; fit: "cover" | "contain"; status?: WatchStatus; active: boolean; open: Open;
 }) {
   const [previewing, setPreviewing] = useState(false), [failed, setFailed] = useState(false);
   const assets = episode.thumbnail ? [episode.thumbnail] : [];
@@ -111,7 +115,8 @@ function EpisodeCard({ pluginId, mediaId, playlistId, episode, page, fallbackPos
   return <button className="hpp-media-card hg-episode-card" disabled={episode.locked} title={episode.lockReason || episode.title || label}
     aria-label={previewing ? `${label} · 预览中，再次点击播放` : `${label} · 点击预览，再点播放`}
     onClick={click}>
-    <div className="hpp-poster" data-fit="cover">
+    <div className="hpp-poster" data-fit={fit}>
+      {fit === "contain" && cover && <img src={cover} alt="" aria-hidden="true" className="hg-cover-fill"/>}
       <span>{titleChars(label)}</span>
       {cover && !failed && <img src={cover} alt="" onError={() => setFailed(true)}/>}
       <small>{episode.locked ? "不可用" : status === "completed" ? "已看完" : status === "watched" ? "看过" : label}</small>
@@ -119,7 +124,8 @@ function EpisodeCard({ pluginId, mediaId, playlistId, episode, page, fallbackPos
       {previewing && active && <CardPreview pluginId={pluginId} mediaId={mediaId} episodeId={episode.id} playlistId={playlistId}
         onNotSingle={() => { setPreviewing(false); play(); }} onKind={() => {}} onFail={() => { setPreviewing(false); setFailed(true); }}/>}
     </div>
-    <strong>{label}</strong>
-    {episode.title && <p>{episode.title}</p>}
+    {/* 标题在上、集数在下：长文本占主标题位，TOP n / 第 n 集放次要位置 */}
+    {episode.title && <strong>{episode.title}</strong>}
+    <p>{label}</p>
   </button>;
 }

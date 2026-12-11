@@ -129,7 +129,9 @@ export function CategorySourceTree({ sources, groups, chipOrder, sourceOrder, ac
     <nav className="category-tree-nav" ref={navRef}>
       {nodes.map(id => {
         const isActive = activeGroup === (id === ALL_CHIP ? null : id);
-        const open = expanded[id] ?? (isActive || id === ALL_CHIP);
+        /* 默认只展开排序后的第一个节点；以前写死 id === ALL_CHIP，
+           导致「全部」即使被拖到后面也总是展开着。 */
+        const open = expanded[id] ?? (activeGroup === null ? id === nodes[0] : isActive);
         const gp = itemProps("group", id);
         return <div className="category-tree-node" key={id}>
           <button {...gp} className={`category-tree-group${isActive ? " is-active" : ""}${dragClass(id)}`}

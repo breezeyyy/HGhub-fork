@@ -96,9 +96,17 @@ export default function PluginMediaDetail({ plugin, mediaId, onBack, manage, act
     if (detail && watchCount > (detail.episodeCount ?? Math.max(0, ...detail.playlists.map(list => list.episodes.length)))) {
       setDetailRound(round => round + 1);
     }
-    setNeedsDetail(true); setDetailOpen(true);
+    /* 多集作品改用独立详情页，不再盖一个弹窗在播放页上 */
+    app.push({ kind: "detail", pluginId: plugin.meta.id, mediaId, playlistId: playlist });
   };
   const [playlist, setPlaylist] = useState(""), [episode, setEpisode] = useState<Episode | null>(null);
+  /* 从卡片点开的多集作品：详情拿到后直接把当前栈页换成新详情页，
+     这样返回键回到列表，而不是退回一个盖着弹窗的播放页。 */
+  useEffect(() => {
+    if (!detail || singleEpisode || !detailOpen || homePreview || fullPlayback || start || autoPlay || !active) return;
+    app.replace({ kind: "detail", pluginId: plugin.meta.id, mediaId, playlistId: playlist });
+  }, [detail, singleEpisode, detailOpen, homePreview, fullPlayback, start, autoPlay, active, plugin.meta.id, mediaId, playlist]);
+
   const [media, setMedia] = useState<PreparedMedia | null>(null), [busy, setBusy] = useState(false);
   const [choices, setChoices] = useState<PreparedMedia["choices"] | null>(null);
   const [switching, setSwitching] = useState(false), startedFromSource = useRef(false);

@@ -1,0 +1,125 @@
+import { useEffect, useMemo, useState } from "react";
+import { IBack, IStar, IStarF, Logo } from "../icons";
+import { pluginError } from "./client";
+import { useHost } from "./HostContext";
+import { titleChars, useAssetUrls } from "./MediaCards";
+import CardPreview from "./CardPreview";
+import { WatchBadge, progressList, useWorkWatchStatus } from "./WatchBadge";
+import { buildCatalogue, episodeIdentity, progressByEpisode, type WatchStatus } from "./watchStatus";
+import { readMetadata } from "./metadataCache";
+import { usePluginRequests } from "./usePluginRequests";
+import type { Episode, MediaDetail, Playlist } from "./protocol";
+import "./watch-status.css";
+
+type Open = (pluginId: string, mediaId: string, start?: { playlistId: string; episodeId: string }) => void;
+
+/**
+ * 多集作品的新详情页：整页取代过去的详情弹窗。
+ * 头部是原来的简介/收藏/评分，下面把「集数按钮」换成作品卡片——
+ * 和首页/分类卡片一样支持静音预览、看过角标，点开按指定集起播。
+ */
+export default function MediaDetailPage({ pluginId, mediaId, playlistId, onBack, open, active }: {
+  pluginId: string; mediaId: string; playlistId?: string; onBack: () => void; open: Open; active: boolean;
+}) {
+  const host = useHost(), request = usePluginRequests();
+  const plugin = host.sources.find(p => p.meta.id === pluginId);
+  const [detail, setDetail] = useState<MediaDetail | null>(null), [error, setError] = useState("");
+  const [page, setPage] = useState(0), [selectedList, setSelectedList] = useState(playlistId || "");
+  const watchStatus = useWorkWatchStatus();
+  useEffect(() => {
+    let live = true;
+    setDetail(null); setError(""); setPage(0); setSelectedList(playlistId || "");
+    if (!plugin) { setError("来源不可用，可能已被移除或禁用"); return; }
+    void request.read<MediaDetail>(plugin, "media.getDetail", { id: mediaId })
+      .then(value => { if (live) setDetail(value); })
+      .catch(e => { if (live) setError(pluginError(e)); });
+    return () => { live = false; };
+  }, [plugin?.meta.id, plugin?.revision, mediaId, playlistId]);
+
+  const coverAsset = detail?.cover;
+  const urls = useAssetUrls(pluginId, coverAsset ? [coverAsset] : []);
+  const poster = urls[0] || "";
+  const entry = host.library.find(e => e.pluginId === pluginId && e.mediaId === mediaId);
+  const catalogue = useMemo(() => detail && buildCatalogue(detail.playlists), [detail]);
+  const states = useMemo(() => progressByEpisode(catalogue ?? undefined, progressList(entry)), [catalogue, entry]);
+  const playlists: Playlist[] = (detail?.playlists || []).filter(p => p.id === selectedList || (!selectedList && p.kind !== "extra"));
+  const list = playlists.find(p => p.id === selectedList) || playlists[0];
+  const episodes = list?.episodes || [];
+  const perPage = 50, maxPage = Math.max(0, Math.ceil(episodes.length / perPage) - 1);
+  const shown = episodes.slice(page * perPage, (page + 1) * perPage);
+  const favorite = !!entry?.favorite;
+  const toggleFavorite = () => {
+    if (!detail) return;
+    void host.put(pluginId, detail, { favorite: !favorite }).catch(e => setError(pluginError(e)));
+  };
+  return <div className="hpp-page hpp-detail-page refined-page">
+    <header className="hpp-header hpp-detail-page-header">
+      <button aria-label="返回" onClick={onBack}><IBack size={21}/></button>
+      <h1>作品详情</h1>
+      <button aria-label={favorite ? "取消本地收藏" : "本地收藏"} aria-pressed={favorite} onClick={toggleFavorite}>
+        {favorite ? <IStarF size={21}/> : <IStar size={21}/>}
+      </button>
+    </header>
+    <div className="hpp-scroll"><div className="hpp-content">
+      <section className="hg-detail-hero">
+        <div className="hg-detail-cover">{poster ? <img src={poster} alt=""/> : <Logo size={36}/>}</div>
+        <div>
+          <h2>{detail?.title || entry?.item.title || "正在读取作品…"}</h2>
+          <p>{[detail?.year || entry?.item.year, detail?.episodeCount || entry?.item.episodeCount ? `共 ${detail?.episodeCount || entry?.item.episodeCount} 集` : "", plugin?.meta.name].filter(Boolean).join(" · ")}</p>
+          {detail?.score !== undefined && <strong className="hg-detail-score">★ {detail.score.toFixed(1)} <small>分</small></strong>}
+          <div className="hg-detail-tags">{detail?.tags?.map(tag => <span key={tag}>{tag}</span>)}</div>
+        </div>
+      </section>
+      <div className="hg-synopsis"><p>{detail?.description || entry?.item.description || "暂无简介"}</p></div>
+      {error && <div role="alert" className="hg-detail-error"><p>{error}</p></div>}
+      {(detail?.playlists.length || 0) > 1 && <nav className="hpp-playlists" aria-label="播放列表">
+        {detail!.playlists.map(p => <button key={p.id} aria-pressed={p.id === list?.id} className={p.id === list?.id ? "selected" : ""}
+          onClick={() => { setSelectedList(p.id); setPage(0); }}>{p.label || p.id}</button>)}
+      </nav>}
+      {!!episodes.length && <section className="hg-detail-episodes">
+        <div className="hpp-section-title"><h3>选集</h3><span>{detail?.episodeCount || episodes.length} 集</span></div>
+        {maxPage > 0 && <div className="hg-episode-ranges" aria-label="分集范围">{Array.from({ length: maxPage + 1 }, (_, i) =>
+          <button key={i} aria-pressed={page === i} onClick={() => setPage(i)}>{i * perPage + 1}–{Math.min((i + 1) * perPage, episodes.length)}</button>)}</div>}
+        <div className="hpp-cards hg-episode-cards">{shown.map((episode, index) =>
+          <EpisodeCard key={episode.id} pluginId={pluginId} mediaId={mediaId} playlistId={list!.id}
+            episode={episode} page={page * perPage + index + 1}
+            fallbackPoster={poster}
+            status={states.get(episodeIdentity(catalogue ?? undefined, list!.id, episode.id))}
+            active={active}
+            open={open} />)}</div>
+      </section>}
+      {!episodes.length && !!detail && <p className="hpp-muted">这个来源没有提供可播放的分集。</p>}
+    </div></div>
+  </div>;
+}
+
+function EpisodeCard({ pluginId, mediaId, playlistId, episode, page, fallbackPoster, status, active, open }: {
+  pluginId: string; mediaId: string; playlistId: string; episode: Episode; page: number;
+  fallbackPoster: string; status?: WatchStatus; active: boolean; open: Open;
+}) {
+  const [previewing, setPreviewing] = useState(false), [failed, setFailed] = useState(false);
+  const assets = episode.thumbnail ? [episode.thumbnail] : [];
+  const urls = useAssetUrls(pluginId, assets);
+  const cover = urls[0] || fallbackPoster;
+  const label = episode.label || (episode.episodeNumber !== undefined ? `第 ${episode.episodeNumber} 集` : `第 ${page} 集`);
+  const play = () => open(pluginId, mediaId, { playlistId, episodeId: episode.id });
+  const click = () => {
+    if (previewing) { setPreviewing(false); play(); return; }
+    if (failed || episode.locked) { play(); return; }
+    setPreviewing(true);
+  };
+  return <button className="hpp-media-card hg-episode-card" disabled={episode.locked} title={episode.lockReason || episode.title || label}
+    aria-label={previewing ? `${label} · 预览中，再次点击播放` : `${label} · 点击预览，再点播放`}
+    onClick={click}>
+    <div className="hpp-poster" data-fit="cover">
+      <span>{titleChars(label)}</span>
+      {cover && !failed && <img src={cover} alt="" onError={() => setFailed(true)}/>}
+      <small>{episode.locked ? "不可用" : status === "completed" ? "已看完" : status === "watched" ? "看过" : label}</small>
+      <WatchBadge status={status}/>
+      {previewing && active && <CardPreview pluginId={pluginId} mediaId={mediaId} episodeId={episode.id} playlistId={playlistId}
+        onNotSingle={() => { setPreviewing(false); play(); }} onKind={() => {}} onFail={() => { setPreviewing(false); setFailed(true); }}/>}
+    </div>
+    <strong>{label}</strong>
+    {episode.title && <p>{episode.title}</p>}
+  </button>;
+}

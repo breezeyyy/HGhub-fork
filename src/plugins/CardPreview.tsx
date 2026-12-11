@@ -40,12 +40,17 @@ function planSegments(duration: number): number[] | null {
 export default function CardPreview({
   pluginId,
   mediaId,
+  episodeId,
+  playlistId,
   onNotSingle,
   onFail,
   onKind,
 }: {
   pluginId: string;
   mediaId: string;
+  /** 指定集预览：详情页的分集卡片会传，普通作品卡片留空（播第一集）。 */
+  episodeId?: string;
+  playlistId?: string;
   /** 详情里一个可播的剧集都没有时，交回给卡片走原来的详情页。 */
   onNotSingle: () => void;
   /** 预览本身播不出来（解码失败、拉流失败）时只收起预览，**不要**跳播放页。 */
@@ -77,6 +82,8 @@ export default function CardPreview({
   broken.current = onFail || (() => {});
   const kind = useRef<(multi: boolean) => void>(() => {});
   kind.current = onKind || (() => {});
+  const requested = useRef({ episodeId, playlistId });
+  requested.current = { episodeId, playlistId };
 
   useEffect(() => {
     let disposed = false;
@@ -113,8 +120,15 @@ export default function CardPreview({
           ? await readMetadata<MediaDetail>(pluginRef.current, "media.getDetail", { id: mediaId })
           : await call<MediaDetail>("call", { id: pluginId, method: "media.getDetail", args: { id: mediaId } });
         if (disposed) return;
-        const list = detail?.playlists?.find((p) => p.episodes.some((e) => !e.locked));
-        const episode = list?.episodes.find((e) => !e.locked);
+        const wanted = requested.current;
+        const target = wanted.episodeId
+          ? detail?.playlists?.find(p => p.id === wanted.playlistId && p.episodes.some(e => e.id === wanted.episodeId))
+            || detail?.playlists?.find(p => p.episodes.some(e => e.id === wanted.episodeId))
+          : undefined;
+        const list = target || detail?.playlists?.find((p) => p.episodes.some((e) => !e.locked));
+        const episode = wanted.episodeId
+          ? list?.episodes.find((e) => e.id === wanted.episodeId && !e.locked)
+          : list?.episodes.find((e) => !e.locked);
         /* 多集作品也先播第一集的片段：以前这里要求「全站只有一集」才肯预览，
            结果大部分剧集/长视频源点一下就直接跳走，看不到片段。
            现在只要有可播的这一集就预览；真的拿不到才交回卡片走详情页。 */
@@ -243,7 +257,7 @@ export default function CardPreview({
       for (const requestId of requestIds) void pluginCommand("cancel", { requestId }).catch(() => {});
       stop();
     };
-  }, [pluginId, mediaId]);
+  }, [pluginId, mediaId, episodeId, playlistId]);
 
   return (
     <div className="hg-card-preview" aria-hidden="true" ref={wrapRef}>

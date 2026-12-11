@@ -8,6 +8,7 @@ import { HostProvider, useHost } from "./plugins/HostContext";
 import { mergeOrder } from "./plugins/groups";
 import { BrowseFrame, PluginRecommendations, PluginCategory, PluginSearch, SearchSourceTree } from "./plugins/BrowsePages";
 import PluginMediaDetail from "./plugins/PluginMediaDetail";
+import MediaDetailPage from "./plugins/MediaDetailPage";
 import LibraryPage from "./plugins/LibraryPage";
 import ApplicationSettings from "./plugins/ApplicationSettings";
 import SectionPage from "./plugins/SectionPage";
@@ -117,7 +118,7 @@ function Application() {
       {stackPages.map(page=>{
         const i=app.stack.findIndex(p=>p.key===page.key),inStack=i>=0,isTop=i===app.stack.length-1;
         return <div key={page.key} hidden={!inStack} inert={!inStack} className={`absolute inset-0 ${page.kind==="media"?"":"bg-bg"} ${isTop?"z-30":i===app.stack.length-2&&top?.kind==="media"&&!app.watching?"pointer-events-none":"invisible pointer-events-none"}`}>
-          {page.kind==="plugins"?<Plugins onBack={app.pop} focusId={page.focusId}/>:page.kind==="settings"?<ApplicationSettings onBack={app.pop}/>:page.kind==="section"?<SectionRoute {...page} open={open} onBack={app.pop}/>:page.kind==="media"?<MediaPage pluginId={page.pluginId} mediaId={page.mediaId} start={page.start} autoPlay={page.autoPlay} onBack={app.pop} manage={manage} active={isTop} onSwitch={(pluginId,mediaId,start)=>app.replace({kind:"media",pluginId,mediaId,start})}/>:<ContentRoute page={page} active={isTop}/>}
+          {page.kind==="plugins"?<Plugins onBack={app.pop} focusId={page.focusId}/>:page.kind==="settings"?<ApplicationSettings onBack={app.pop}/>:page.kind==="section"?<SectionRoute {...page} open={open} onBack={app.pop}/>:page.kind==="detail"?<MediaDetailPage pluginId={page.pluginId} mediaId={page.mediaId} playlistId={page.playlistId} onBack={app.pop} open={(pluginId,mediaId,start)=>app.push({kind:"media",pluginId,mediaId,start})} active={isTop}/>:page.kind==="media"?<MediaPage pluginId={page.pluginId} mediaId={page.mediaId} start={page.start} autoPlay={page.autoPlay} onBack={app.pop} manage={manage} active={isTop} onSwitch={(pluginId,mediaId,start)=>app.replace({kind:"media",pluginId,mediaId,start})}/>:<ContentRoute page={page} active={isTop}/>}
         </div>;
       })}
       {host.authPrompt&&<div className="hpp-global-auth" role="status"><span>{host.authPrompt.message}</span><button onClick={()=>manage(host.authPrompt?.id)}>前往插件登录</button><button onClick={host.clearAuth}>关闭</button></div>}

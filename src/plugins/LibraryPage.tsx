@@ -19,7 +19,7 @@ import { ICpu, IChevR, ISettings, IStar, IHist, IUser } from "../icons";
 function coverQueries(raw: string): string[] {
   const title = raw.replace(/\s+/g, " ").trim();
   if (!title) return [];
-  const parts = title.split(/[\s·|｜—–\-\/、,，。.!！?？:：（）()\[\]【】"“”'‘’]+/).filter(p => p.length >= 2);
+  const parts = title.split(/[\s·|｜—–\-\/、,，。.!！?？:：；;（）()\[\]【】"“”'‘’]+/).filter(p => p.length >= 2);
   const out: string[] = [];
   const push = (value?: string) => {
     const q = (value || "").trim();
@@ -33,6 +33,14 @@ function coverQueries(raw: string): string[] {
   push(parts[0]?.slice(0, 6));
   for (const part of parts.slice(1, 4)) push(part.slice(0, 8));
   return out.slice(0, 8);
+}
+
+/** 封面补全的失败记录：同一个条目 30 分钟内不重复请求（按会话保存，重启后清空）。 */
+function readCoverAttempts(): Record<string, number> {
+  try { return JSON.parse(sessionStorage.getItem("hpp.coverBackfill") || "{}"); } catch { return {}; }
+}
+function writeCoverAttempts(map: Record<string, number>) {
+  try { sessionStorage.setItem("hpp.coverBackfill", JSON.stringify(map)); } catch { /* 忽略配额错误 */ }
 }
 
 export default function LibraryPage({ open, manage, settings }: { open: OpenMedia; manage: (id?: string) => void; settings: () => void }) {
@@ -96,45 +104,63 @@ export default function LibraryPage({ open, manage, settings }: { open: OpenMedi
   /* 老条目的封面补全：以前详情页写回 library.put 时用的是 media.getDetail 的结果，
      而 avtoday / 51吃瓜 这类插件的 getDetail 根本不返回封面，就把列表里本来有的封面覆盖没了。
      新写入已经会保留旧值（Rust 侧合并）；这里给已经丢掉的补回来 ——
-     这些源只有列表/搜索结果里才带封面，所以按标题搜一次、按 id 对上再取封面。
-     每次进页面最多补 16 条，失败就跳过，不打扰用户。 */
-  const attempted = useRef(new Set<string>());
+     这些源只有列表/搜索结果里才带封面，所以按标题搜、按 id 对上再取封面。
+
+     收藏和历史用的是同一套卡片，所以这里按「所有缺封面的条目」处理，不区分收藏/历史。
+     失败记录写在 sessionStorage（30 分钟内不重试），避免每次进页面都对着一个挂掉的源猛打。 */
+  const attempted = useRef<Record<string, number>>(readCoverAttempts());
+  const backfilling = useRef(false);
   useEffect(() => {
-    if (!host.library.length) return;
+    if (!host.library.length || backfilling.current) return;
+    backfilling.current = true;
     let live = true;
     void (async () => {
       let fixed = 0;
-      /* 每次进页面补 8 条，试过的记下来：失败的下次进来还能再试，不会一直卡在同几条 */
-      const missing = host.library
-        .filter(e => !e.item.cover && !e.item.backdrop && e.item.title && !attempted.current.has(`${e.pluginId}:${e.mediaId}`))
-        .slice(0, 16);
-      for (const entry of missing) {
-        if (!live) return;
-        const plugin = host.plugins.find(p => p.meta.id === entry.pluginId);
-        if (!plugin || !["ready", "unloaded"].includes(plugin.status) || !plugin.methods.includes("search.search")) continue;
-        attempted.current.add(`${entry.pluginId}:${entry.mediaId}`);
-        const queries = coverQueries(entry.item.title || "");
-        try {
-          for (const query of queries) {
-            const page = await pluginCommand<{ items?: MediaItem[] }>("call", {
-              id: plugin.meta.id, method: "search.search", args: { query, limit: 40 },
-              requestId: crypto.randomUUID(),
-            });
-            const hit = page?.items?.find(i => i.id === entry.mediaId);
-            const cover = hit?.cover || hit?.backdrop;
-            if (!cover) continue;
-            await pluginCommand("library.put", {
-              pluginId: entry.pluginId,
-              item: { ...entry.item, cover, backdrop: entry.item.backdrop || hit?.backdrop },
-            });
-            fixed++;
-            break;
-          }
-        } catch { /* 单个失败不影响其它条目 */ }
+      /* 分批跑完所有缺封面的条目（手机上历史条目可能有几百条），每批 6 条、间隔 200ms */
+      for (let round = 0; round < 60 && live; round += 1) {
+        const now = Date.now();
+        const batch = host.library
+          .filter(entry => !entry.cover && !entry.customCover && !entry.item.cover && !entry.item.backdrop && entry.item.title)
+          .filter(entry => {
+            const last = attempted.current[`${entry.pluginId}:${entry.mediaId}`];
+            return !last || now - last > 30 * 60 * 1000;
+          })
+          .slice(0, 6);
+        if (!batch.length) break;
+        for (const entry of batch) {
+          if (!live) return;
+          const key = `${entry.pluginId}:${entry.mediaId}`;
+          attempted.current[key] = Date.now();
+          const plugin = host.plugins.find(p => p.meta.id === entry.pluginId);
+          if (!plugin || !["ready", "unloaded"].includes(plugin.status) || !plugin.methods.includes("search.search")) continue;
+          /* 站点搜索按整串匹配，带空格/标点就搜不到：按分隔符切段后轮着试 */
+          const queries = coverQueries(entry.item.title || "");
+          try {
+            for (const query of queries) {
+              const page = await pluginCommand<{ items?: MediaItem[] }>("call", {
+                id: plugin.meta.id, method: "search.search", args: { query, limit: 40 },
+                requestId: crypto.randomUUID(),
+              });
+              const hit = page?.items?.find(i => i.id === entry.mediaId);
+              const cover = hit?.cover || hit?.backdrop;
+              if (!cover) continue;
+              await pluginCommand("library.put", {
+                pluginId: entry.pluginId,
+                item: { ...entry.item, cover, backdrop: entry.item.backdrop || hit?.backdrop },
+              });
+              fixed += 1;
+              break;
+            }
+          } catch { /* 单个失败不影响其它条目，30 分钟后会再试 */ }
+        }
+        writeCoverAttempts(attempted.current);
+        await new Promise(resolve => setTimeout(resolve, 200));
       }
+      writeCoverAttempts(attempted.current);
       if (live && fixed) await host.refreshLibrary().catch(() => {});
+      backfilling.current = false;
     })();
-    return () => { live = false; };
+    return () => { live = false; backfilling.current = false; };
   }, [host.library.length, host.plugins, host.refreshLibrary]);
   const selectedEntries = visible.filter(entry => selected.includes(libraryKey(entry.pluginId, entry.mediaId)));
   const removeHistory = async (all: boolean) => {

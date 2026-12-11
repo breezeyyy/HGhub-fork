@@ -9,6 +9,8 @@ export interface LibraryEntry {
   pluginId: string; mediaId: string; item: MediaItem;
   /** 入库时留下的封面快照（顶层单独存一份，不会被后续 item 覆盖）。 */
   cover?: MediaItem["cover"];
+  /** 用户指定的本地封面（data URI），优先于来源封面，随收藏一起同步。 */
+  customCover?: string;
   favorite: boolean; tracking: boolean; updatedAt: number; lastProgress?: LocalProgress; latestLabel?: string;
 }
 export interface PluginGroup { id: string; name: string; pluginIds: string[] }
@@ -65,7 +67,7 @@ function readPreferences(): Preferences {
 const Ctx = createContext<{
   plugins: InstalledPlugin[]; sources: InstalledPlugin[]; library: LibraryEntry[]; error: string; ready: boolean;
   reload: () => Promise<void>; refreshLibrary: () => Promise<void>; prefs: Preferences; setPrefs: (p: Partial<Preferences>) => void;
-  put: (pluginId: string, item: MediaItem, changes?: { favorite?: boolean; tracking?: boolean; latestLabel?: string }) => Promise<void>;
+  put: (pluginId: string, item: MediaItem, changes?: { favorite?: boolean; tracking?: boolean; latestLabel?: string; customCover?: string }) => Promise<void>;
   authPrompt: { id: string; message: string } | null; clearAuth: () => void;
   updates: UpdateState; refreshUpdates: () => Promise<void>;
 }>(null!);
@@ -123,6 +125,6 @@ export function HostProvider({ children }: { children: React.ReactNode }) {
   const sources = useMemo(() => plugins.filter(p => p.enabled && p.meta.kind !== "resolver" && !prefs.blacklist.includes(p.meta.id) && ["ready", "unloaded"].includes(p.status) && (prefs.mature || !p.meta.mature)).sort((a,b) => {
     const index = (id: string) => { const n=prefs.order.indexOf(id);return n<0?10000:n; }; return index(a.meta.id)-index(b.meta.id);
   }), [plugins, prefs]);
-  const put = useCallback(async (pluginId: string, item: MediaItem, changes = {}) => { await pluginCommand("library.put", { pluginId, item, ...changes }); await refreshLibrary(); }, [refreshLibrary]);
+  const put = useCallback(async (pluginId: string, item: MediaItem, changes: { favorite?: boolean; tracking?: boolean; latestLabel?: string; customCover?: string } = {}) => { await pluginCommand("library.put", { pluginId, item, ...changes }); await refreshLibrary(); }, [refreshLibrary]);
   return <Ctx.Provider value={{ plugins, sources, library, error, ready, reload, refreshLibrary, prefs, setPrefs, put, authPrompt, clearAuth: () => setAuthPrompt(null), updates, refreshUpdates }}>{children}</Ctx.Provider>;
 }

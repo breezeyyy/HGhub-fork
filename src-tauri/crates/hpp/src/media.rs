@@ -335,7 +335,7 @@ impl PluginManager {
                     effective_headers(&meta, &asset["headers"])?,
                     "image",
                 )?)?;
-                Ok(format!("{base}/hpp/{id}/{index}"))
+                Ok(format!("{base}/hpp/{id}/{index}.jpg"))
             })();
             urls.push(prepared.unwrap_or_default());
         }
@@ -751,11 +751,19 @@ fn cors(mut r: Response<Body>) -> Response<Body> {
 }
 async fn serve_resource(
     State(weak): State<Weak<PluginManager>>,
-    Path((id, index)): Path<(String, usize)>,
+    Path((id, resource)): Path<(String, String)>,
     Query(query): Query<HashMap<String, String>>,
     method: Method,
     headers: HeaderMap,
 ) -> Response<Body> {
+    /* 允许 /hpp/<id>/<index>.jpg 这种带扩展名的写法：Chromium 保存图片时
+       默认文件名取 URL 最后一段，没有扩展名就会存成打不开的无后缀文件。 */
+    let Some(index) = resource.split('.').next().and_then(|value| value.parse::<usize>().ok()) else {
+        return Response::builder()
+            .status(400)
+            .body(Body::from("媒体资源编号无效"))
+            .unwrap();
+    };
     let result = async {
         let manager = weak.upgrade().ok_or_else(PluginError::cancelled)?;
         let session = manager

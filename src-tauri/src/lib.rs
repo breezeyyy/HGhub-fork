@@ -207,6 +207,7 @@ pub fn run() {
             plugins::save_share_bundle,
             plugins::pick_share_bundle,
             plugins::save_text_file,
+            plugins::save_binary_file,
             plugins::pick_text_file,
             settings_git::settings_git_push,
             settings_git::settings_git_pull,

@@ -100,7 +100,18 @@ function PluginManagement({ plugins, reload, focusId = "", onBack }: { plugins: 
     const sourceIds=kind==="source"?reordered:orderIds("source");
     const resolverIds=kind==="resolver"?reordered:orderIds("resolver");
     const installedIds=new Set(installedPlugins.map(p=>p.meta.id));
-    setPrefs({order:[...sourceIds,...resolverIds,...prefs.order.filter(id=>!installedIds.has(id))]});
+    /* 分类/检索页按 sourceOrder 和分组内的 pluginIds 排序，只写 order 的话那边不会变。
+       这里把三处一起写，保证插件中心调完顺序，其它页立刻跟着变。 */
+    const nextGroups=kind==="source"
+      ? groups.map(group=>({...group,pluginIds:[...group.pluginIds].sort((a,b)=>{
+          const ai=sourceIds.indexOf(a),bi=sourceIds.indexOf(b);
+          return (ai<0?1e6:ai)-(bi<0?1e6:bi);
+        })}))
+      : groups;
+    setPrefs({
+      order:[...sourceIds,...resolverIds,...prefs.order.filter(id=>!installedIds.has(id))],
+      ...(kind==="source"?{sourceOrder:sourceIds,groups:nextGroups}:{}),
+    });
   };
   const clearDrag = () => {
     const current=drag.current;
@@ -153,7 +164,8 @@ function PluginManagement({ plugins, reload, focusId = "", onBack }: { plugins: 
   };
   const keyMove = (id: string, kind: "source" | "resolver", direction: -1 | 1) => {
     const ids=orderIds(kind), index=ids.indexOf(id), target=ids[index+direction];
-    if(target)commitOrder(kind,id,target,direction<0);
+    /* 向下移动要插到目标之后，之前传反了，按方向键往下永远不动 */
+    if(target)commitOrder(kind,id,target,direction>0);
   };
   return <><header className="hpp-header"><button aria-label="返回" onClick={()=>isMobile&&selectedPlugin&&tab==="installed"?setOptions(null):onBack()}><IBack size={20}/></button><div><h1>{isMobile&&selectedPlugin&&tab==="installed"?selectedPlugin.meta.name:"插件中心"}</h1>{!isMobile&&<p>管理内容来源、解析器、站点线路与 HPP 协议声明的插件界面</p>}</div>{isMobile&&<button className="plugin-mobile-import" aria-label="导入插件" onClick={()=>setTab("import")}><IPlus size={22}/></button>}</header><nav className="hpp-provider-tabs" aria-label="插件中心分栏" hidden={isMobile&&!!selectedPlugin&&tab==="installed"}>
     <div className="plugin-management-segments">

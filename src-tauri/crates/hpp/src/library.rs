@@ -160,6 +160,17 @@ impl Library {
                         entry[f] = json!(value);
                     }
                 }
+                /* 用户指定的本地封面（data URI）：传空串表示恢复默认封面。 */
+                if let Some(v) = p.get("customCover") {
+                    let value = v
+                        .as_str()
+                        .ok_or_else(|| PluginError::invalid("customCover 必须为文本"))?;
+                    if value.is_empty() {
+                        entry.as_object_mut().map(|row| row.remove("customCover"));
+                    } else {
+                        entry["customCover"] = json!(value);
+                    }
+                }
                 if let Some(v) = p.get("latestLabel") {
                     entry["latestLabel"] = json!(v
                         .as_str()

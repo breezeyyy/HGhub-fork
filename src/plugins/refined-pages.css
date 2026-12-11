@@ -958,3 +958,25 @@
     padding-bottom: calc(74px + env(safe-area-inset-bottom, 0px));
   }
 }
+
+/* 收藏卡菜单：右键/长按共用，固定在视口坐标 */
+.library-card-menu-fixed { z-index: 130; }
+.refined-mobile .library-card-menu { min-width: 190px; }
+.refined-mobile .library-card-menu button { padding: 12px 12px; font-size: 14px; }
+/* 取消收藏的二次确认（自带弹窗，中文按钮，移动端也不用系统英文按钮） */
+.library-confirm-mask {
+  position: fixed; inset: 0; z-index: 140; display: grid; place-items: center;
+  padding: 20px; background: rgba(0, 0, 0, .52); backdrop-filter: blur(3px);
+}
+.library-confirm {
+  width: min(360px, 100%); padding: 18px 18px 14px;
+  background: var(--p-s1); color: var(--p-on);
+  border: 1px solid var(--surface-border, #8883); border-radius: 14px;
+  box-shadow: 0 18px 50px #0007;
+}
+.library-confirm h3 { margin: 0 0 8px; font-size: 15px; }
+.library-confirm p { margin: 0 0 16px; font-size: 12.5px; line-height: 1.6; color: var(--p-mut); }
+.library-confirm > div { display: flex; gap: 8px; justify-content: flex-end; }
+.library-confirm button { padding: 8px 14px; border-radius: 8px; font-size: 12.5px; background: var(--p-s3); color: var(--p-on); }
+.library-confirm button.danger { background: #d2453f; color: #fff; }
+.refined-mobile .library-confirm button { padding: 11px 16px; font-size: 14px; }

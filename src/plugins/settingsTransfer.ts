@@ -44,7 +44,7 @@ export const SYNC_ITEMS: SyncItem[] = [
   {
     key: "favorites",
     label: "收藏的视频",
-    detail: "只同步收藏状态，不同步观看进度；合并时只做并集，不会删掉任何一边的收藏",
+    detail: "以仓库为准，不同步观看进度；一处删除会同步到其它设备，自定义封面也一起同步",
     on: true,
   },
   {
@@ -286,6 +286,8 @@ export interface FavoriteEntry {
   mediaId: string;
   title: string;
   item: unknown;
+  /** 用户指定的本地封面（data URI），跟着收藏一起同步。 */
+  customCover?: string;
 }
 
 function readLocal(key: string): unknown {
@@ -351,6 +353,7 @@ export async function collectSettings(
         mediaId: entry.mediaId,
         title: entry.item.title,
         item: entry.item,
+        ...(entry.customCover ? { customCover: entry.customCover } : {}),
       }));
   }
   if (scope.includes("plugins")) {
@@ -481,25 +484,41 @@ export async function applySettings(
     applied.push("network");
   }
   if (scope.includes("favorites") && usable.includes("favorites") && doc.favorites) {
-    // 只做并集：本机已有的收藏不动，远端多出来的补进来，任何一边都不会被删掉。
-    const have = new Set(library.filter((e) => e.favorite).map((e) => libraryKey(e.pluginId, e.mediaId)));
-    let added = 0;
-    for (const favorite of doc.favorites) {
-      if (!favorite?.pluginId || !favorite?.item) continue;
-      if (have.has(libraryKey(favorite.pluginId, favorite.mediaId))) continue;
+    /* 以仓库为准（覆盖式）：仓库里有的补成收藏，仓库里没有的取消收藏，
+       这样在任意一台设备上删掉收藏，其它设备同步后也会删掉。
+       只在「本机没有 / 不是收藏 / 自定义封面不同」时才写，避免几百条全量重写。 */
+    const remote = new Map(
+      doc.favorites
+        .filter((favorite) => favorite?.pluginId && favorite?.item)
+        .map((favorite) => [libraryKey(favorite.pluginId, favorite.mediaId), favorite]),
+    );
+    let added = 0, removed = 0;
+    for (const [key, favorite] of remote) {
+      const local = library.find((entry) => libraryKey(entry.pluginId, entry.mediaId) === key);
+      if (local?.favorite && (local.customCover || "") === (favorite.customCover || "")) continue;
       try {
         await pluginCommand("library.put", {
           pluginId: favorite.pluginId,
           item: favorite.item,
           favorite: true,
+          ...(favorite.customCover !== undefined ? { customCover: favorite.customCover } : {}),
         });
-        added += 1;
+        if (!local?.favorite) added += 1;
       } catch {
         notes.push(`收藏「${favorite.title || favorite.mediaId}」未能写入`);
       }
     }
+    for (const entry of library) {
+      if (!entry.favorite || remote.has(libraryKey(entry.pluginId, entry.mediaId))) continue;
+      try {
+        await pluginCommand("library.put", { pluginId: entry.pluginId, item: entry.item, favorite: false });
+        removed += 1;
+      } catch {
+        notes.push(`收藏「${entry.item.title}」未能移除`);
+      }
+    }
     applied.push("favorites");
-    if (added) notes.push(`新增 ${added} 条收藏`);
+    if (added || removed) notes.push(`收藏已与仓库对齐：新增 ${added} 条，移除 ${removed} 条`);
   }
   if (scope.includes("plugins") && usable.includes("plugins") && doc.plugins) {
     const local = new Map(plugins.map((p) => [p.meta.id, p]));

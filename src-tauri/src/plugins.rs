@@ -126,6 +126,55 @@ pub async fn save_text_file(
     .map_err(|_| hghub_hpp::PluginError::internal("无法打开保存对话框"))?
 }
 
+/// 保存二进制文件（保存封面图用）：桌面端弹系统保存框，移动端走 SAF。
+#[tauri::command]
+pub async fn save_binary_file(
+    app: tauri::AppHandle,
+    suggested_name: String,
+    data_base64: String,
+    filter_name: Option<String>,
+    filter_exts: Option<Vec<String>>,
+) -> Result<bool> {
+    use base64::Engine;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data_base64.as_bytes())
+        .map_err(|_| hghub_hpp::PluginError::invalid("图片数据无效"))?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut builder = app.dialog().file().set_file_name(suggested_name);
+        let exts = filter_exts.unwrap_or_else(|| vec!["jpg".into()]);
+        let refs: Vec<&str> = exts.iter().map(String::as_str).collect();
+        builder = builder.add_filter(filter_name.as_deref().unwrap_or("图片"), &refs);
+        let Some(picked) = builder.blocking_save_file() else {
+            return Ok(false);
+        };
+        write_picked_bytes(&app, picked, &bytes)?;
+        Ok(true)
+    })
+    .await
+    .map_err(|_| hghub_hpp::PluginError::internal("无法打开保存对话框"))?
+}
+
+fn write_picked_bytes(
+    app: &tauri::AppHandle,
+    file: tauri_plugin_fs::FilePath,
+    bytes: &[u8],
+) -> Result<()> {
+    use std::io::Write;
+    let mut options = tauri_plugin_fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    let mut writer = app
+        .fs()
+        .open(file, options)
+        .map_err(|e| hghub_hpp::PluginError::invalid(format!("写入文件失败：{e}")))?;
+    writer
+        .write_all(bytes)
+        .map_err(|e| hghub_hpp::PluginError::invalid(format!("写入文件失败：{e}")))?;
+    writer
+        .flush()
+        .map_err(|e| hghub_hpp::PluginError::invalid(format!("写入文件失败：{e}")))?;
+    Ok(())
+}
+
 /// 通用的「选择文本文件并读出内容」，分享包与设置导入共用。
 #[tauri::command]
 pub async fn pick_text_file(

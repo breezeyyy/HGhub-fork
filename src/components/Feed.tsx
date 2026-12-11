@@ -164,6 +164,8 @@ export default function Feed({media, position, active=true, preparing=false, err
   const [levelHud, setLevelHud] = useState<{ kind: "bright" | "volume"; value: number } | null>(null);
   /* 横拖定位时按节流去 seek，让画面跟着手指走；松开再从这一帧接着播 */
   const lastScrubSeek = useRef(0);
+  /* 全屏拖进度条时也要「画面跟着手指」：记一下拖动前是否在播，松手恢复 */
+  const barWasPlaying = useRef(false);
   const gesture = useRef<{
     x: number; y: number; startX: number; startY: number; t: number; timer: number | null;
     mode: "idle" | "hold" | "scrub" | "pan" | "level"; base: number; width: number; playing: boolean;
@@ -583,12 +585,26 @@ export default function Feed({media, position, active=true, preparing=false, err
     const pct = barPctAt(barEl, clientX, clientY);
     if (pct == null) return null;
     setBarPct(pct);
+    /* 全屏进度条：拖动过程中先暂停、节流 seek，画面就停在手指指向的那一帧 */
+    const total = duration || 0;
+    if (total > 0) {
+      const video = videoRef.current?.el();
+      if (video) {
+        if (!video.paused) video.pause();
+        const now = performance.now();
+        if (now - lastScrubSeek.current > 140) {
+          lastScrubSeek.current = now;
+          videoRef.current?.seek(pct * total, "mobile_bar");
+        }
+      }
+    }
     return pct;
   };
   const onBarDown = (e: React.PointerEvent<HTMLDivElement>) => {
     e.stopPropagation();
     wake();
     barScrub.current = true;
+    barWasPlaying.current = videoRef.current?.el()?.paused === false;
     const el = e.currentTarget as HTMLElement;
     try { el.setPointerCapture(e.pointerId); } catch { /* ignore */ }
     barSeekTo(el, e.clientX, e.clientY);
@@ -610,6 +626,9 @@ export default function Feed({media, position, active=true, preparing=false, err
       setTime(target);
       videoRef.current?.seek(target, "mobile_bar");
     }
+    /* 拖动时是暂停的，松手从这一帧接着播 */
+    if (barWasPlaying.current) videoRef.current?.play();
+    barWasPlaying.current = false;
   };
 
   const togglePip = async () => {

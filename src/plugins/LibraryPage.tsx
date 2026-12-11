@@ -138,8 +138,8 @@ function LibraryCard({entry,open,history,fail,compact=false,selection}:{compact?
   const urls=useAssetUrls(entry.pluginId,plugin&&cover?[cover]:[]),progress=entry.lastProgress;
   /* 封面还没加载完（lazy）或加载失败（加密图源失效）时都显示首字占位，
      不然卡片就是一整块灰底，什么都看不到。 */
-  const [imgFailed,setImgFailed]=useState(false),[imgLoaded,setImgLoaded]=useState(false);
-  useEffect(()=>{setImgFailed(false);setImgLoaded(false);},[urls[0]]);
+  const [imgFailed,setImgFailed]=useState(false);
+  useEffect(()=>setImgFailed(false),[urls[0]]);
   /* 和首页/分类页一样：点一次在封面上静音预览，再点一次才进播放页。
      追更那种紧凑卡片不放预览，它们只是「有更新」的提示条。 */
   const [previewing,setPreviewing]=useState(false),[previewFailed,setPreviewFailed]=useState(false),[multi,setMulti]=useState(false),[menu,setMenu]=useState<{x:number;y:number}|null>(null);
@@ -178,7 +178,7 @@ function LibraryCard({entry,open,history,fail,compact=false,selection}:{compact?
     onContextMenu={e=>{ if(!entry.favorite)return; e.preventDefault(); setMenu({x:e.clientX,y:e.clientY}); }}>
     {selection&&<label className="history-selection"><input type="checkbox" aria-label={"选择历史 · "+entry.item.title} checked={selection.checked} disabled={selection.disabled} onChange={e=>selection.change(e.target.checked)}/>选择</label>}
     <button className="hpp-library-cover" aria-label={canPreview?(previewing?"预览中，再次点击播放":"点击预览片段"):(history?"继续观看":"查看作品")} disabled={!plugin?.methods.includes("media.getDetail")} onClick={activate}>
-      <div className="hpp-poster">{(!urls[0]||imgFailed||!imgLoaded)&&<span>{entry.item.title.slice(0,2)}</span>}{urls[0]&&!imgFailed&&<img src={urls[0]} alt="" loading="lazy" style={imgLoaded?undefined:{display:"none"}} onLoad={()=>setImgLoaded(true)} onError={()=>setImgFailed(true)}/>}{!compact&&<small>{badge}</small>}{progress?.durationSec&&<progress max={progress.durationSec} value={progress.positionSec}/>}
+      <div className="hpp-poster"><span>{entry.item.title.slice(0,2)}</span>{urls[0]&&!imgFailed&&<img src={urls[0]} alt="" loading="lazy" onError={()=>setImgFailed(true)}/>}{!compact&&<small>{badge}</small>}{progress?.durationSec&&<progress max={progress.durationSec} value={progress.positionSec}/>}
         {previewing&&<CardPreview pluginId={entry.pluginId} mediaId={entry.mediaId} onNotSingle={()=>{setPreviewing(false);open(entry.pluginId,entry.mediaId);}} onKind={setMulti} onFail={()=>{setPreviewing(false);setPreviewFailed(true);}}/>}
       </div>
       <h3>{entry.item.title}</h3>

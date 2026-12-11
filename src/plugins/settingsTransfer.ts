@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { compareVersions } from "../appUpdates";
 import { pluginCommand, type InstalledPlugin } from "./client";
 import { libraryKey, type LibraryEntry } from "./HostContext";
 import { APP_VERSION } from "../environment";
@@ -531,6 +532,19 @@ export async function applySettings(
           });
         }
         continue;
+      }
+      /* 本地已装、但仓库里的版本更新：把源码也更新过来。
+         以前只同步启用状态和设置项，所以本机打过的插件补丁永远传不到另一台设备。 */
+      if (snapshot.version && compareVersions(snapshot.version, plugin.meta.version) > 0) {
+        const code = codes[snapshot.id] || snapshot.code;
+        if (code) {
+          try {
+            await pluginCommand("import", { code, source: "设置同步", allowDowngrade: false });
+            notes.push(`${snapshot.name || snapshot.id} 已更新到 ${snapshot.version}`);
+          } catch {
+            notes.push(`${snapshot.name || snapshot.id} 更新失败`);
+          }
+        }
       }
       if (plugin.enabled !== snapshot.enabled) {
         await pluginCommand("enable", { id: snapshot.id, enabled: snapshot.enabled }).catch(() => {

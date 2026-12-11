@@ -993,4 +993,6 @@
 /* 详情页换页/换列表：分类页同款卡片占位，避免整屏模糊和卡片逐张冒出 */
 .hg-episode-stage { position: relative; }
 .hg-episode-stage .hg-episode-cards.is-loading { visibility: hidden; }
-.hg-episode-skeleton { position: absolute; inset: 0; overflow: hidden; }
+.hg-episode-skeleton { position: absolute; inset: 0; overflow: hidden;
+  /* 骨架层撑满整块舞台，默认 stretch 会把每行拉到和整页一样高，中间出现大片空白 */
+  align-content: start; grid-auto-rows: max-content; }

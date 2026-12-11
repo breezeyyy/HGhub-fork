@@ -29,10 +29,20 @@ use tokio_util::sync::CancellationToken;
 const MAX_RESOURCE: usize = 8 * 1024 * 1024;
 static MEDIA_TRANSFERS: once_cell::sync::Lazy<Arc<tokio::sync::Semaphore>> =
     once_cell::sync::Lazy::new(|| Arc::new(tokio::sync::Semaphore::new(6)));
-/* 封面走的独立并发槽：以前只有 2 条，几十上百张卡片时要排队很久，
-   看起来就是「部分源封面加载不出来」，但视频走 MEDIA_TRANSFERS 是好的。 */
-static IMAGE_TRANSFERS: once_cell::sync::Lazy<Arc<tokio::sync::Semaphore>> =
-    once_cell::sync::Lazy::new(|| Arc::new(tokio::sync::Semaphore::new(8)));
+/* 封面并发：全局 32 条，但每个源单独再限 8 条。
+   以前是所有源共用 8 条，一个慢源（比如某个采集站图片要好几秒）就能把槽位全占住，
+   切到别的分类后新源的封面只能排在它后面，表现就是「封面一直转圈」。 */
+static IMAGE_TOTAL: once_cell::sync::Lazy<Arc<tokio::sync::Semaphore>> =
+    once_cell::sync::Lazy::new(|| Arc::new(tokio::sync::Semaphore::new(32)));
+static IMAGE_GATES: once_cell::sync::Lazy<Mutex<HashMap<String, Arc<tokio::sync::Semaphore>>>> =
+    once_cell::sync::Lazy::new(|| Mutex::new(HashMap::new()));
+fn image_gate(provider: &str) -> Arc<tokio::sync::Semaphore> {
+    let mut gates = IMAGE_GATES.lock().unwrap();
+    gates
+        .entry(provider.to_string())
+        .or_insert_with(|| Arc::new(tokio::sync::Semaphore::new(8)))
+        .clone()
+}
 mod preload;
 mod refresh;
 mod subtitles;
@@ -810,8 +820,9 @@ async fn serve_resource(
             .get(index)
             .cloned()
             .ok_or_else(|| PluginError::new("NOT_FOUND", "媒体资源不存在"))?;
+        let own_gate = (resource.kind == "image").then(|| image_gate(&resource.provider));
         let (gate, foreground) = if resource.kind == "image" {
-            (&*IMAGE_TRANSFERS, None)
+            (&*IMAGE_TOTAL, None)
         } else {
             // Foreground media can interrupt speculative I/O, not just jump a queue.
             let sessions = manager.sessions.sessions.lock().unwrap();
@@ -821,6 +832,14 @@ async fn serve_resource(
             }
             (&*MEDIA_TRANSFERS, Some(Foreground(manager.sessions.foreground.clone())))
         };
+        /* 先拿「本源的 8 条」再拿全局槽：慢源最多占 8 条，剩下的留给别的源。 */
+        let own_permit = match &own_gate {
+            Some(own) => Some(tokio::select! {
+                _ = session.cancel.cancelled() => return Err(PluginError::cancelled()),
+                value = own.clone().acquire_owned() => value.map_err(|_| PluginError::cancelled())?,
+            }),
+            None => None,
+        };
         let permit = tokio::select! {
             _ = session.cancel.cancelled() => return Err(PluginError::cancelled()),
             value = gate.clone().acquire_owned() => value.map_err(|_| PluginError::cancelled())?,
@@ -829,7 +848,7 @@ async fn serve_resource(
         let (parts, body) = response.into_parts();
         // Keep the permit for the streamed body, not only until response headers.
         let stream = body.into_data_stream().map(move |chunk| {
-            let _keep = (&permit, &foreground);
+            let _keep = (&permit, &own_permit, &foreground);
             chunk
         });
         Ok(Response::from_parts(parts, Body::from_stream(stream)))

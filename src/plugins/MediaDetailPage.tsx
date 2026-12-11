@@ -98,19 +98,25 @@ export default function MediaDetailPage({ pluginId, mediaId, playlistId, onBack,
         <div className="hpp-section-title"><h3>选集</h3><span>{detail?.episodeCount || episodes.length} 集</span></div>
         {maxPage > 0 && <div className="hg-episode-ranges" aria-label="分集范围">{Array.from({ length: maxPage + 1 }, (_, i) =>
           <button key={i} aria-pressed={page === i} onClick={() => goPage(i)}>{i * perPage + 1}–{Math.min((i + 1) * perPage, episodes.length)}</button>)}</div>}
-        <div ref={gridRef} className="hpp-cards hg-episode-cards" data-ratio={cardRatio}
+        {/* 换页时用分类页同款的卡片占位，而不是整屏模糊遮罩 */}
+        <div className="hg-episode-stage" data-ratio={cardRatio}
           style={{ "--hg-card-ratio": ratio, "--hg-card-min": `${cardMinFor(app.cardSize, cardRatio)}px` } as React.CSSProperties}>
-          {shown.map((episode, index) =>
-            <EpisodeCard key={episode.id} pluginId={pluginId} mediaId={mediaId} playlistId={list!.id}
-              episode={episode} page={page * perPage + index + 1}
-              fallbackPoster={poster} fit={fit}
-              status={states.get(episodeIdentity(catalogue ?? undefined, list!.id, episode.id))}
-              active={active}
-              open={open} />)}</div>
+          <div ref={gridRef} className={`hpp-cards hg-episode-cards${switching ? " is-loading" : ""}`}>
+            {shown.map((episode, index) =>
+              <EpisodeCard key={episode.id} pluginId={pluginId} mediaId={mediaId} playlistId={list!.id}
+                episode={episode} page={page * perPage + index + 1}
+                fallbackPoster={poster} fit={fit}
+                status={states.get(episodeIdentity(catalogue ?? undefined, list!.id, episode.id))}
+                active={active}
+                open={open} />)}
+          </div>
+          {switching && <div className="hpp-preview-skeleton hg-episode-skeleton" role="status" aria-label="正在加载分集">
+            {Array.from({ length: Math.min(Math.max(shown.length, 6), 18) }, (_, index) => <span className="hpp-skeleton" key={index}/>)}
+          </div>}
+        </div>
       </section>}
       {!episodes.length && !!detail && <p className="hpp-muted">这个来源没有提供可播放的分集。</p>}
     </div></div>
-    {switching && <div className="hg-page-loading" role="status" aria-live="polite"><div className="spinner"/><span>正在加载第 {page + 1} 页…</span></div>}
   </div>;
 }
 

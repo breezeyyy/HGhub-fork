@@ -990,7 +990,7 @@
 .hg-detail-episodes .hg-episode-ranges button { padding: 5px 10px; border-radius: 7px; background: var(--p-s2); color: var(--p-mut); font-size: 11px; }
 .hg-detail-episodes .hg-episode-ranges button[aria-pressed="true"] { background: var(--p-primary); color: var(--p-bg); }
 
-/* 详情页换页/换列表：整页遮罩，避免卡片逐张冒出来 */
-.hg-page-loading { position: fixed; inset: 0; z-index: 45; display: grid; place-content: center; justify-items: center; gap: 10px;
-  background: color-mix(in srgb, var(--p-bg) 72%, transparent); backdrop-filter: blur(3px); color: var(--p-mut); font-size: 12px; }
-.hg-page-loading .spinner { width: 26px; height: 26px; border-width: 2px; }
+/* 详情页换页/换列表：分类页同款卡片占位，避免整屏模糊和卡片逐张冒出 */
+.hg-episode-stage { position: relative; }
+.hg-episode-stage .hg-episode-cards.is-loading { visibility: hidden; }
+.hg-episode-skeleton { position: absolute; inset: 0; overflow: hidden; }

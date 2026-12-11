@@ -5,6 +5,8 @@ import { onPluginAuthFailure, onPluginAuthSuccess, pluginCommand, pluginError, t
 import { invoke } from "@tauri-apps/api/core";
 import { usePluginRequests } from "./usePluginRequests";
 import { mayPreview, titleChars, useAssetUrls } from "./MediaCards";
+import { cardRoute } from "./cardRoute";
+import { useStore } from "../store";
 import CardPreview from "./CardPreview";
 import type { UserProfile } from "./protocol";
 import type { MediaItem } from "./protocol";
@@ -228,7 +230,7 @@ export default function LibraryPage({ open, manage, settings }: { open: OpenMedi
 </div>;
 }
 function LibraryCard({entry,open,history,fail,compact=false,selection,onMenu}:{compact?:boolean;entry:LibraryEntry;open:OpenMedia;history:boolean;fail:(error:string)=>void;selection?:{checked:boolean;disabled:boolean;change:(checked:boolean)=>void};onMenu:(entry:LibraryEntry,x:number,y:number,src:string)=>void}) {
-  const host=useHost(),plugin=host.sources.find(p=>p.meta.id===entry.pluginId),installed=host.plugins.find(p=>p.meta.id===entry.pluginId);
+  const host=useHost(),app=useStore(),plugin=host.sources.find(p=>p.meta.id===entry.pluginId),installed=host.plugins.find(p=>p.meta.id===entry.pluginId);
   /* 优先用条目顶层那份「永不覆盖」的封面快照，其次才看 item 里的 */
   const cover=entry.cover||entry.item.cover;
   const urls=useAssetUrls(entry.pluginId,plugin&&cover?[cover]:[]),progress=entry.lastProgress;
@@ -267,8 +269,13 @@ function LibraryCard({entry,open,history,fail,compact=false,selection,onMenu}:{c
     if(previewing){setPreviewing(false);open(entry.pluginId,entry.mediaId,!multi);return;}
     // 预览失败过就不再重试，再点直接进详情页
     if(previewFailed){open(entry.pluginId,entry.mediaId);return;}
-    if(canPreview){setPreviewing(true);return;}
-    open(entry.pluginId,entry.mediaId);
+    if(!canPreview){open(entry.pluginId,entry.mediaId);return;}
+    /* 多集作品直接进详情页（详情页里的分集卡片自己会预览），单集才在卡片上预览 */
+    const target=host.plugins.find(p=>p.meta.id===entry.pluginId);
+    void cardRoute(target,entry.item).then(route=>{
+      if(route==="detail"){app.push({kind:"detail",pluginId:entry.pluginId,mediaId:entry.mediaId});return;}
+      setPreviewing(true);
+    });
   };
   const badge=!plugin?"来源不可用":entry.latestLabel||(history?"继续观看":entry.tracking?"追更中":"已收藏");
   return <article className={"hpp-local-entry"+(compact?" library-tracking-card":"")}

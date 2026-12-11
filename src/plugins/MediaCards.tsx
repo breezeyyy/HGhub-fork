@@ -6,6 +6,7 @@ import CardPreview from "./CardPreview";
 import { STOP_PREVIEWS } from "./previewBus";
 import { cardMinFor, cardRatioFor, coverFitFor, ratioCss, useHost } from "./HostContext";
 import { useStore } from "../store";
+import { cardRoute } from "./cardRoute";
 import { WatchBadge, useObserveWatchCounts, useWorkWatchStatus } from "./WatchBadge";
 import type { WatchStatus } from "./watchStatus";
 
@@ -158,8 +159,14 @@ export default function MediaCards({ pluginId, items, open, landscape=false }: {
       if(preview){stopAll();open(item,!multiIds.includes(item.id));return;}
       // 这个源刚才是「预览失败」，再点就不要反复重试，直接进详情页
       if(previewFailed.includes(item.id)){stopAll();open(item);return;}
-      if(mayPreview(item)){setPreviewing(old=>[...old,item.id]);return;}
-      stopAll();open(item);
+      /* 第一次点击先分辨单集/多集：多集直接进详情页（详情页里的卡片自己会预览），
+         单集才在卡片上播片段。 */
+      const plugin=host.plugins.find(p=>p.meta.id===pluginId);
+      void cardRoute(plugin,item).then(route=>{
+        if(route==="detail"){app.push({kind:"detail",pluginId,mediaId:item.id});return;}
+        if(mayPreview(item)){setPreviewing(old=>old.includes(item.id)?old:[...old,item.id]);return;}
+        stopAll();open(item);
+      });
     };
     return <button className="hpp-media-card" key={`${item.id}-${index}`} title={item.title} onClick={click} aria-label={preview?`${item.title} · 预览中，再次点击播放`:mayPreview(item)?`${item.title} · 点击预览，再点播放`:`${item.title}`}><div className="hpp-poster" data-fit={fit}>{cover?<>{fit==="contain"&&<CoverImage src={cover} title={item.title} className="hg-cover-fill" fill/>}<CoverImage src={cover} title={item.title}/></>:<span>{titleChars(item.title)}</span>}{item.badge&&<small>{item.badge}</small>}<WatchBadge status={watchStatus(pluginId,item)}/>{preview&&<CardPreview pluginId={pluginId} mediaId={item.id} onNotSingle={()=>{setPreviewing(old=>old.filter(id=>id!==item.id));open(item);}} onKind={m=>setMultiIds(old=>m?(old.includes(item.id)?old:[...old,item.id]):old.filter(id=>id!==item.id))} onFail={()=>{setPreviewing(old=>old.filter(id=>id!==item.id));setPreviewFailed(old=>old.includes(item.id)?old:[...old,item.id]);}}/>}</div><strong>{item.title}</strong>{meta?<p>{meta}</p>:null}</button>;
   })}</div>;
@@ -170,10 +177,16 @@ export function RowCard({ v, pluginId, onOpen, cover, ratio = "16 / 9", status }
   /* 横排卡片以前点一下直接进详情/播放页，分类页「全部概览」里的分区全是这种卡片，
      所以很多人根本点不到预览。这里和海报卡片保持一致：先播片段，再点才打开。 */
   const [previewing,setPreviewing]=useState(false),[previewFailed,setPreviewFailed]=useState(false),[multi,setMulti]=useState(false);
+  const host=useHost(),app=useStore();
   const click=()=>{
     if(previewing){setPreviewing(false);onOpen(!multi);return;}
     if(previewFailed){onOpen();return;}
-    setPreviewing(true);
+    /* 多集直接进详情页，单集保持原位预览 */
+    const plugin=host.plugins.find(p=>p.meta.id===pluginId);
+    void cardRoute(plugin,v).then(route=>{
+      if(route==="detail"){app.push({kind:"detail",pluginId,mediaId:v.id});return;}
+      setPreviewing(true);
+    });
   };
   return (
     <button onClick={click} className="legacy-row-card text-left pressable group" title={v.title} aria-label={previewing?`${v.title} · 预览中，再次点击播放`:`${v.title} · 点击预览，再点播放`}>

@@ -6,6 +6,7 @@ import { STOP_PREVIEWS } from "./previewBus";
 import { cardMinFor, cardRatioFor, coverFitFor, ratioCss, useHost } from "./HostContext";
 import { useStore } from "../store";
 import { WatchBadge, useObserveWatchCounts, useWorkWatchStatus } from "./WatchBadge";
+import { cardRoute } from "./cardRoute";
 import type { SearchHit } from "./searchModel";
 
 const count = (n: number) => n >= 10000 ? `${(n / 10000).toFixed(1).replace(/\.0$/, "")}万` : String(n);
@@ -89,8 +90,15 @@ export default function SearchPosters({ groups, names, open, viewMode = "grid", 
     // 多集作品第二次点击回详情页选集数，单集才直接起播
     if (previewing.includes(v.id)) { setPreviewing([]); open(group, play && !multiIds.includes(v.id)); return; }
     if (previewFailed.includes(v.id)) { setPreviewing([]); open(group); return; }
-    if (mayPreview(v)) { setPreviewing(old => [...old, v.id]); return; }
-    setPreviewing([]); open(group);
+    /* 聚合里同一作品有多个来源时先让用户选来源；单一来源的多集作品直接进详情页 */
+    if (group.length > 1) { open(group); return; }
+    const hit = group[0];
+    const plugin = host.plugins.find(p => p.meta.id === hit.pluginId);
+    void cardRoute(plugin, v).then(route => {
+      if (route === "detail") { app.push({ kind: "detail", pluginId: hit.pluginId, mediaId: v.id }); return; }
+      if (mayPreview(v)) { setPreviewing(old => [...old, v.id]); return; }
+      setPreviewing([]); open(group);
+    });
   };
   const drop = (id: string) => { setPreviewing(old => old.filter(x => x !== id)); setPreviewFailed(old => old.includes(id) ? old : [...old, id]); };
   const batches = new Map<string, Poster[]>();

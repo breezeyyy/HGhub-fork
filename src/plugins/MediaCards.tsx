@@ -67,12 +67,16 @@ const sharedAssetUrls = new Map<string, string>();
 const sharedAssetSessions = new Map<string, string>();
 const sharedAssetRefs = new Map<string, number>();
 function dropAsset(key: string) {
-  sharedAssetUrls.delete(key);
-  const session = sharedAssetSessions.get(key);
-  if (!session) return;
-  sharedAssetSessions.delete(key);
-  /* 同一个会话通常带一批图，等这一轮渲染结束再看还有没有别的 key 在用 */
+  /* 必须延后到本轮渲染结束再判断：翻页时 encoded 变了会先跑一次 cleanup（引用减到 0），
+     紧接着同一个 effect 又挂上（引用加回来）。如果在这里立刻删 URL，
+     旧卡片会瞬间拿不到地址重新加载 —— 就是「往下滚动整页闪一下」。
+     整个 drop 都放进 microtask，加回来就什么都不做。 */
   queueMicrotask(() => {
+    if ((sharedAssetRefs.get(key) || 0) > 0) return;
+    sharedAssetUrls.delete(key);
+    const session = sharedAssetSessions.get(key);
+    if (!session) return;
+    sharedAssetSessions.delete(key);
     for (const owner of sharedAssetSessions.values()) if (owner === session) return;
     releaseMedia(session);
   });

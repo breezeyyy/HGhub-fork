@@ -61,6 +61,22 @@ export function metaLine(item: MediaItem) {
 interface AssetRequest { assets: ImageRef[]; resolve: (urls: string[]) => void; reject: (error: unknown) => void }
 const pendingAssets = new Map<string, AssetRequest[]>();
 const sharedAssetUrls = new Map<string, string>();
+/* 每个 URL 属于哪个资源会话，以及还有几个组件在用它。
+   切走某个源时组件卸载，引用归零就释放会话 —— 宿主会 cancel 该会话的
+   所有在途请求，慢源就不会继续占着封面并发槽了。 */
+const sharedAssetSessions = new Map<string, string>();
+const sharedAssetRefs = new Map<string, number>();
+function dropAsset(key: string) {
+  sharedAssetUrls.delete(key);
+  const session = sharedAssetSessions.get(key);
+  if (!session) return;
+  sharedAssetSessions.delete(key);
+  /* 同一个会话通常带一批图，等这一轮渲染结束再看还有没有别的 key 在用 */
+  queueMicrotask(() => {
+    for (const owner of sharedAssetSessions.values()) if (owner === session) return;
+    releaseMedia(session);
+  });
+}
 let assetFlushQueued = false;
 function flushAssets() {
   assetFlushQueued = false;
@@ -79,7 +95,10 @@ function flushAssets() {
           const result = await pluginCommand<{ sessionId: string; urls: string[] }>("assets.prepare", { id: pluginId, assets: chunk });
           chunk.forEach((asset, index) => {
             const url = result.urls[index];
-            if (url) sharedAssetUrls.set(assetKey(asset), url);
+            if (!url) return;
+            const key = assetKey(asset);
+            sharedAssetUrls.set(key, url);
+            sharedAssetSessions.set(key, result.sessionId);
           });
         }
         for (const request of requests) request.resolve(request.assets.map(asset => sharedAssetUrls.get(assetKey(asset)) || ""));
@@ -107,12 +126,21 @@ export function useAssetUrls(pluginId: string, assets: ImageRef[]) {
   useEffect(() => {
     let disposed = false;
     const list = JSON.parse(encoded) as ImageRef[];
-    const apply = () => { if (!disposed) setUrls(list.map(asset => sharedAssetUrls.get(assetKey(asset)) || "")); };
+    const keys = list.map(assetKey);
+    for (const key of keys) sharedAssetRefs.set(key, (sharedAssetRefs.get(key) || 0) + 1);
+    const apply = () => { if (!disposed) setUrls(keys.map(key => sharedAssetUrls.get(key) || "")); };
     apply(); // 同步先按已有缓存映射，避免换内容时按位置残留旧地址
-    const missing = list.filter(asset => !sharedAssetUrls.has(assetKey(asset)));
-    if (!missing.length) return;
-    void prepareAssets(pluginId, missing).then(apply).catch(() => {});
-    return () => { disposed = true; };
+    const missing = list.filter((_, index) => !sharedAssetUrls.has(keys[index]));
+    if (missing.length) void prepareAssets(pluginId, missing).then(apply).catch(() => {});
+    return () => {
+      disposed = true;
+      for (const key of keys) {
+        const left = (sharedAssetRefs.get(key) || 1) - 1;
+        if (left > 0) { sharedAssetRefs.set(key, left); continue; }
+        sharedAssetRefs.delete(key);
+        dropAsset(key);
+      }
+    };
   }, [pluginId, encoded]);
   return urls;
 }

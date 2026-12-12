@@ -10,3 +10,13 @@ export const STOP_PREVIEWS = "hpp.stopPreviews";
 export function stopAllPreviews() {
   window.dispatchEvent(new Event(STOP_PREVIEWS));
 }
+
+/**
+ * 只暂停、不释放：窗口被切到后台、整页被 hidden 保活时用。
+ * 播放暂停 + 停掉 HLS 拉流，回到前台/滚回视口后自己接着播。
+ */
+export const PAUSE_PREVIEWS = "hpp.pausePreviews";
+
+export function pauseAllPreviews() {
+  window.dispatchEvent(new Event(PAUSE_PREVIEWS));
+}

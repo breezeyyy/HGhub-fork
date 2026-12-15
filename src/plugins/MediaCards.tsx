@@ -179,10 +179,6 @@ export default function MediaCards({ pluginId, items, open, landscape=false }: {
     window.addEventListener(STOP_PREVIEWS,stop);
     return()=>window.removeEventListener(STOP_PREVIEWS,stop);
   },[]);
-  /* 换片源时这张网格是原地复用的（切换分类页左侧片源不会重建组件）：
-     previewing 里留着上一个源的条目 id，撞上同 id 的作品就会「切过去自己开始播」。
-     换源就把预览状态清干净。 */
-  useEffect(()=>{setPreviewing([]);setPreviewFailed([]);},[pluginId]);
   let n=0;
   return <div className={`hpp-cards ${landscape?"hpp-landscape":""}`} data-ratio={cardRatio} style={{"--hg-card-ratio":ratio,"--hg-card-min":`${cardMinFor(app.cardSize,cardRatio)}px`} as React.CSSProperties}>{items.map((item,index)=>{
     const cover=(landscape?item.backdrop||item.cover:item.cover)?urls[n++]:undefined;
@@ -214,14 +210,6 @@ export function RowCard({ v, pluginId, onOpen, cover, ratio = "16 / 9", status }
      所以很多人根本点不到预览。这里和海报卡片保持一致：先播片段，再点才打开。 */
   const [previewing,setPreviewing]=useState(false),[previewFailed,setPreviewFailed]=useState(false),[multi,setMulti]=useState(false);
   const host=useHost(),app=useStore();
-  /* 横排卡片以前不监听「停预览」：页面被 keep-alive 保活时它留在后台继续拉流、
-     继续占着媒体会话，进播放页就可能被宿主拒掉。 */
-  useEffect(()=>{
-    const stop=()=>setPreviewing(false);
-    window.addEventListener(STOP_PREVIEWS,stop);
-    return()=>window.removeEventListener(STOP_PREVIEWS,stop);
-  },[]);
-  useEffect(()=>{setPreviewing(false);setPreviewFailed(false);setMulti(false);},[v.id]);
   const click=()=>{
     if(previewing){setPreviewing(false);onOpen(!multi);return;}
     if(previewFailed){onOpen();return;}

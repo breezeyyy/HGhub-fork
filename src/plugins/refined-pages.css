@@ -90,37 +90,7 @@
 .refined-category-directory nav button[aria-pressed=true] {background:var(--p-tint);color:var(--p-primary)}
 .refined-category-directory strong,.refined-category-directory small {display:block;font-weight:500}
 .refined-category-directory small {font-size:11px;color:var(--p-dim);margin-top:4px}
-/* 子分类预览只占一行：三百多个子分类全展开会把单条目撑成一面墙，目录里其他分类全被挤下去 */
-.refined-category-directory small {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:1;line-clamp:1;overflow:hidden;word-break:break-word}
-/* ── 分类胶囊（分类页内容区顶部）──────────────────────────────────────
-   一个分类动辄几百个子分类，全铺出来会把卡片推出屏幕；组件默认只铺 10 个，
-   展开后限高内部滚动。 */
-.refined-page .hpp-category-tree .category-chip-group {display:flex;gap:6px;align-items:center;min-width:0;flex:0 1 auto;max-width:100%}
-.refined-page .hpp-category-tree .category-chip-group.is-open {flex:1 1 100%;align-items:flex-start}
-.refined-page .hpp-category-tree .category-chip-group>button small {margin-left:5px;font-size:10px;opacity:.6}
-.refined-page .hpp-category-tree .category-chip-list {display:flex;gap:5px;flex-wrap:wrap;min-width:0;flex:1}
-.refined-page .hpp-category-tree .category-chip-list[data-clip] {max-height:96px;overflow-y:auto;overflow-x:hidden;align-content:flex-start;overscroll-behavior:contain;scrollbar-width:thin}
-.refined-page .hpp-category-tree .chip-more {background:transparent;color:var(--p-primary);font-weight:600;white-space:nowrap}
-.refined-page .hpp-category-tree .chip-more:hover {background:var(--p-tint)}
-
 .refined-category-results {min-width:0}
-/* ── 筛选项（分类页 / 检索页共用）────────────────────────────────────
-   标签在左、胶囊在右。「演员」这类筛选有几百个选项，组件默认只铺 12 个，
-   展开后才全部出现，并且限高内部滚动 —— 否则内容区会被推到屏幕外。 */
-.refined-page .hpp-filters fieldset,
-.refined-page .browse-filters fieldset {display:flex;align-items:flex-start;gap:8px 12px;flex-wrap:wrap;min-width:0}
-.refined-page .hpp-filters legend,
-.refined-page .browse-filters legend {flex:0 0 auto;margin:0;padding:8px 0 0;font-size:13px;font-weight:600;opacity:.9}
-.refined-page .hpp-filters legend small,
-.refined-page .browse-filters legend small {margin-left:5px;font-size:10.5px;font-weight:500;color:var(--p-dim)}
-.refined-page .hpp-filters .filter-chips,
-.refined-page .browse-filters .filter-chips {flex:1 1 320px;min-width:0;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
-.refined-page .hpp-filters .filter-chips[data-scroll],
-.refined-page .browse-filters .filter-chips[data-scroll] {max-height:156px;overflow-y:auto;overflow-x:hidden;align-content:flex-start;overscroll-behavior:contain;scrollbar-width:thin;padding-right:2px}
-.refined-page .hpp-filters .filter-more,
-.refined-page .browse-filters .filter-more {background:transparent;color:var(--p-primary);font-weight:600}
-.refined-page .hpp-filters .filter-more:hover,
-.refined-page .browse-filters .filter-more:hover {background:var(--p-tint)}
 .refined-page .hpp-content-entries {display:flex;gap:12px;margin:0 0 24px;flex-wrap:wrap}
 .refined-page .hpp-content-entries button {justify-content:space-between;min-height:48px;padding:12px 16px;background:var(--p-s1);border:1px solid var(--surface-border);border-radius:var(--r-lg)}
 .refined-page .legacy-category-preview {margin-bottom:28px}
@@ -774,28 +744,12 @@
 }
 /* 分区预览条里的 .hpp-cards 是 display:contents（网格在 .hpp-preview-strip 上），别被上面改掉 */
 .hpp-category-page.refined-mobile .hpp-preview-strip .hpp-cards {display:contents}
-
-/* ── 手机端多集详情页（独立页面，2026-12 新增）─────────────────────────
-   以前这页没套 refined-mobile，分集卡片走的是桌面自适应网格：16:9 也被挤成 2 列，
-   封面小到看不清。这里和分类页/搜索页对齐同一套规格：竖版每行 2 个、横版每行 1 个。 */
-.hpp-detail-page.refined-mobile .hg-episode-cards,
-.hpp-detail-page.refined-mobile .hg-episode-skeleton {
-  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 8px;
-}
-.hpp-detail-page.refined-mobile .hg-episode-cards[data-ratio="16:9"],
-.hpp-detail-page.refined-mobile .hg-episode-skeleton[data-ratio="16:9"] {
-  grid-template-columns:minmax(0,1fr);gap:16px;
-}
-/* 横版一行只有一张卡，标题不再截成两行；竖版保持两行省略 */
-.hpp-detail-page.refined-mobile .hpp-cards[data-ratio="16:9"] .hpp-media-card strong {
-  display:block;height:auto;overflow:visible;white-space:normal;
-  -webkit-line-clamp:unset;line-clamp:unset;
-}
-.hpp-detail-page.refined-mobile .hpp-cards[data-ratio="3:4"] .hpp-media-card strong,
-.hpp-detail-page.refined-mobile .hpp-cards[data-ratio="2:3"] .hpp-media-card strong {
-  display:-webkit-box;height:2.7em;overflow:hidden;
-  -webkit-line-clamp:2;line-clamp:2;-webkit-box-orient:vertical;
-}
+/* 手机端骨架占位跟真实卡片同一套列数：竖版每行 2 个，横版每行 1 个；
+   以前骨架走的是桌面 auto-fill，40vw 扣掉内边距后只够 1 列。 */
+.refined-mobile .hpp-preview-skeleton {grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 8px}
+.refined-mobile .hpp-preview-skeleton[data-ratio="16:9"],
+.refined-mobile .hg-episode-stage[data-ratio="16:9"] .hpp-preview-skeleton {grid-template-columns:minmax(0,1fr);gap:16px}
+.refined-mobile .hpp-preview-skeleton>span {height:auto}
 
 .refined-search.refined-mobile .refined-results-mobile {gap:14px}
 /* 手机端搜索卡片：封面在上、标题在下，不再是小图 + 右侧详情 */

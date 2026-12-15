@@ -321,8 +321,6 @@
 .category-tree-heading small{font-size:10px;opacity:.6;margin-left:5px}
 
 /* 分类结果：标题+筛选固定，只有卡片滚动；换分类时旧卡片淡显，不闪骨架屏 */
-/* 粘性表头必须有高度上限：筛选项一多（糖心 Vlog 的演员有四百多项），表头比可视区还高，
-   它自己就盖住整屏，下面的卡片既看不见、也滚不出来。 */
-.hpp-category-desktop .category-source-head{position:sticky;top:0;z-index:4;background:var(--p-bg);padding:4px 0 10px;max-height:min(58vh,520px);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.hpp-category-desktop .category-source-head{position:sticky;top:0;z-index:4;background:var(--p-bg);padding:4px 0 10px}
 .hpp-category-desktop .category-source-title{font-size:18px;font-weight:600;margin:0 0 10px}
 .hpp-category-desktop .category-source .is-refreshing{opacity:.45;pointer-events:none;transition:opacity .15s}

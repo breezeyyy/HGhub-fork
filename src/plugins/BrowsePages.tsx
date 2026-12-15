@@ -81,26 +81,8 @@ function HomeSource({plugin:p,open,openSection,refreshToken}:{plugin:InstalledPl
 function HomeSection({plugin:p,section:s,open,openSection}:{plugin:InstalledPlugin;section:Section;open:OpenMedia;openSection:OpenSection}) {
   return <section className={`hpp-section hpp-layout-${s.layout}`}><div className="hpp-section-title"><h2>{s.title||"推荐"}<small>{p.meta.name}</small></h2>{s.more&&p.methods.includes("home.listSection")&&<button onClick={()=>openSection(p.meta.id,s.id,s.title)}>查看更多</button>}</div><MediaCards pluginId={p.meta.id} items={s.items} landscape={s.layout==="banner"||s.imageAspect==="landscape"} open={(i,play)=>open(p.meta.id,i.id,play??i.episodeCount===1)}/></section>;
 }
-/** 一组筛选项默认先铺这么多胶囊。
- *  有的源（糖心 Vlog 的「演员」有四百多条）会把筛选区撑到比可视区还高，
- *  而这块在桌面分类页是 sticky 表头——撑高之后它自己盖住整屏，卡片既看不见也滚不出来。 */
-const FILTER_CHIP_LIMIT = 12;
 export function FilterControls({filters,values,change}:{filters:Filter[];values:Record<string,string[]>;change:(v:Record<string,string[]>)=>void}) {
-  const [open,setOpen]=useState<Record<string,boolean>>({});
-  return <div className="hpp-filters browse-filters">{filters.map(f=>{
-    const picked=values[f.id]||[],many=f.options.length>FILTER_CHIP_LIMIT,expanded=!!open[f.id];
-    // 折叠时也要让已选中的项露出来，否则勾完「展开」以外的东西又收起，看不到自己选了什么
-    const shown=many&&!expanded?f.options.filter((o,i)=>i<FILTER_CHIP_LIMIT||picked.includes(o.id)):f.options;
-    return <fieldset key={f.id}>
-      <legend>{f.label}<small>{f.options.length}</small></legend>
-      <div className={`filter-chips${many&&expanded?" is-expanded":""}`} data-scroll={many&&expanded?"1":undefined}>
-        {shown.map(o=>{const checked=picked.includes(o.id);return <label key={o.id} className={checked?"is-checked":undefined}><input type={f.multiple?"checkbox":"radio"} name={`filter-${f.id}`} checked={checked} onChange={e=>change({...values,[f.id]:f.multiple?e.target.checked?[...picked,o.id]:picked.filter(id=>id!==o.id):[o.id]})}/>{o.label}</label>;})}
-        <button type="button" aria-pressed={!picked.length} onClick={()=>change({...values,[f.id]:[]})}>不限</button>
-        {many&&<button type="button" className="filter-more" aria-expanded={expanded}
-          onClick={()=>setOpen(old=>({...old,[f.id]:!expanded}))}>{expanded?"收起":`展开全部 ${f.options.length} 项`}</button>}
-      </div>
-    </fieldset>;
-  })}</div>;
+  return <div className="hpp-filters browse-filters">{filters.map(f=><fieldset key={f.id}><legend>{f.label}</legend>{f.options.map(o=>{const checked=(values[f.id]||[]).includes(o.id);return <label key={o.id} className={checked?"is-checked":undefined}><input type={f.multiple?"checkbox":"radio"} name={`filter-${f.id}`} checked={checked} onChange={e=>change({...values,[f.id]:f.multiple?e.target.checked?[...(values[f.id]||[]),o.id]:(values[f.id]||[]).filter(id=>id!==o.id):[o.id]})}/>{o.label}</label>;})}<button type="button" aria-pressed={!values[f.id]?.length} onClick={()=>change({...values,[f.id]:[]})}>不限</button></fieldset>)}</div>;
 }
 export function PluginCategory({open,manage,openContent}:{open:OpenMedia;manage:()=>void;openContent?:(kind:"live"|"articles"|"feed"|"recommendations",pluginId:string)=>void}) {
   const {sources,prefs,setPrefs}=useHost(),groups=prefs.groups,app=useStore();
@@ -199,14 +181,6 @@ function MobileCategory({visible,current,selected,setSelected,groups,prefs,setPr
     </div>
   </div>;
 }
-/** 目录项下面的子分类预览。以前全量 join 出来，糖心 Vlog 的「演员」有四百多个子分类，
- *  一个按钮被撑成几十行，把整列目录挤到只剩这一项。现在只取前几个，其余折成「等 N 个」。 */
-function childPreview(c:Category):string {
-  const kids=c.children||[];
-  if(!kids.length)return "";
-  const head=kids.slice(0,6).map(k=>k.label).join(" · ");
-  return kids.length>6?`${head} 等 ${kids.length} 个`:head;
-}
 function CategoryOverview({plugin,open}:{plugin:InstalledPlugin;open:OpenMedia}) {
   const {prefs:hostPrefs}=useHost(),app=useStore();
   const request=usePluginRequests(),[tree,setTree]=useState<Category[]>([]),[error,setError]=useState(""),[busy,setBusy]=useState(true),[attempt,setAttempt]=useState(0);
@@ -219,43 +193,39 @@ function CategoryOverview({plugin,open}:{plugin:InstalledPlugin;open:OpenMedia})
     setSelectedId(category?.id||null);
   };
   useEffect(()=>{let live=true;setBusy(true);setError("");const cached=categoryTrees.get(plugin.meta.id);const load=cached?.revision===plugin.revision?Promise.resolve(cached.tree):request<Category[]>("call",{id:plugin.meta.id,method:"catalog.getCategories",args:{}});void load.then(tree=>{if(live){categoryTrees.set(plugin.meta.id,{revision:plugin.revision,tree});setTree(tree);}}).catch(e=>{if(live)setError(pluginError(e));}).finally(()=>{if(live)setBusy(false);});return()=>{live=false;request.cancelAll();};},[plugin.meta.id,plugin.revision,attempt,request]);
-  const content=selected?<CategorySource plugin={plugin} open={open} initialCategory={selected.id} title={selected.label}/>:<><Notice error={error}/>{error&&<button onClick={()=>setAttempt(v=>v+1)}>重试分类</button>}{busy?<CategoryOverviewSkeleton/>:tree.map(category=><CategoryPreview key={category.id} plugin={plugin} category={category} open={open} all={()=>setSelected(category)}/>)}{!busy&&!error&&!tree.length&&<div className="hpp-empty"><IGrid size={36}/><h2>这里还没有分类</h2><p>片源暂未提供分类内容。</p></div>}{!!tree.length&&<p className="hpp-end-note">— 已展示全部分类 —</p>}</>;
-  const resultsRef=useRef<HTMLDivElement>(null);
   // 占位块也要用这个源的比例，否则 3:4 的源会先铺一排 16:9 的骨架再跳成竖版
   const overviewRatio=cardRatioFor(hostPrefs,plugin.meta.id);
+  const content=selected?<CategorySource plugin={plugin} open={open} initialCategory={selected.id} title={selected.label}/>:<><Notice error={error}/>{error&&<button onClick={()=>setAttempt(v=>v+1)}>重试分类</button>}{busy?<CategoryOverviewSkeleton ratio={overviewRatio}/>:tree.map(category=><CategoryPreview key={category.id} plugin={plugin} category={category} open={open} all={()=>setSelected(category)}/>)}{!busy&&!error&&!tree.length&&<div className="hpp-empty"><IGrid size={36}/><h2>这里还没有分类</h2><p>片源暂未提供分类内容。</p></div>}{!!tree.length&&<p className="hpp-end-note">— 已展示全部分类 —</p>}</>;
+  const resultsRef=useRef<HTMLDivElement>(null);
   useEffect(()=>{
     const scroller=resultsRef.current?.closest<HTMLElement>(".hpp-scroll, .refined-category-results");
     if(scroller)scroller.scrollTop=0;
   },[selected]);
-  return <div className="refined-category-layout"><aside className="refined-category-directory"><h2>分类目录</h2><nav aria-label="分类目录">{busy&&!tree.length?Array.from({length:10},(_,i)=><span className="hpp-skeleton category-dir-skeleton" key={i}/>):<><button aria-pressed={!selected} onClick={()=>setSelected(null)}><IGrid size={18}/>全部概览</button>{tree.map(c=><button key={c.id} aria-pressed={selected?.id===c.id} onClick={()=>setSelected(c)}><span><strong>{c.label}</strong><small>{childPreview(c)}</small></span><IChevR size={14}/></button>)}</>}</nav></aside><div className="refined-category-results" ref={resultsRef} style={{"--hg-card-ratio":ratioCss(overviewRatio),"--hg-card-min":`${cardMinFor(app.cardSize,overviewRatio)}px`} as React.CSSProperties}>{content}</div></div>;
+  return <div className="refined-category-layout"><aside className="refined-category-directory"><h2>分类目录</h2><nav aria-label="分类目录">{busy&&!tree.length?Array.from({length:10},(_,i)=><span className="hpp-skeleton category-dir-skeleton" key={i}/>):<><button aria-pressed={!selected} onClick={()=>setSelected(null)}><IGrid size={18}/>全部概览</button>{tree.map(c=><button key={c.id} aria-pressed={selected?.id===c.id} onClick={()=>setSelected(c)}><span><strong>{c.label}</strong><small>{c.children?.map(child=>child.label).join(" · ")}</small></span><IChevR size={14}/></button>)}</>}</nav></aside><div className="refined-category-results" ref={resultsRef} style={{"--hg-card-ratio":ratioCss(overviewRatio),"--hg-card-min":`${cardMinFor(app.cardSize,overviewRatio)}px`} as React.CSSProperties}>{content}</div></div>;
 }
 /** 分类目录还没回来时的占位：保持和真实布局一样的「左侧目录 + 右侧分区卡片」，
  *  这样数据到达时只是把灰块换成内容，不会整页闪一下。 */
-function CategoryOverviewSkeleton() {
+function CategoryOverviewSkeleton({ratio}:{ratio:string}) {
   return <>{Array.from({length:3},(_,i)=><section className="hpp-category-preview legacy-category-preview mb-5" key={i} aria-hidden="true">
     <div className="hpp-skeleton category-preview-head-skeleton"/>
-    <div className="hpp-preview-skeleton">{Array.from({length:8},(_,j)=><span className="hpp-skeleton" key={j}/>)}</div>
+    <div className="hpp-preview-skeleton" data-ratio={ratio}>{Array.from({length:8},(_,j)=><span className="hpp-skeleton" key={j}/>)}</div>
   </section>)}</>;
 }
 function CategoryPreview({plugin,category,open,all}:{plugin:InstalledPlugin;category:Category;open:OpenMedia;all:()=>void}) {
   const list=usePagedPlugin<MediaItem>({plugin,method:"catalog.list",args:{categoryId:category.children?.[0]?.id||category.id},limit:8});
-  const grid=useCardColumns<HTMLElement>();
+  const grid=useCardColumns<HTMLElement>(), host=useHost();
+  const ratio=cardRatioFor(host.prefs,plugin.meta.id);
   const Icon=CAT_ICONS[category.label]||IGrid;
   return <section ref={grid.ref} className="hpp-category-preview legacy-category-preview mb-5 a-rise" aria-label={category.label}>
-    <button onClick={all} className="legacy-category-heading w-full flex items-center gap-2.5 mb-2.5 text-left pressable group"><span className="w-[36px] h-[36px] rounded-(--r-sm) tonal flex items-center justify-center shrink-0 text-primary"><Icon size={19} strokeWidth={1.9}/></span><span className="flex-1 min-w-0"><span className="block text-[15.5px] font-semibold text-on leading-tight">{category.label}</span><span className="block text-[10.5px] text-mut mt-0.5 truncate">{childPreview(category)||plugin.meta.name}</span></span><span className="flex items-center gap-0.5 text-[11.5px] text-mut">全部<IChevR size={14}/></span></button>
+    <button onClick={all} className="legacy-category-heading w-full flex items-center gap-2.5 mb-2.5 text-left pressable group"><span className="w-[36px] h-[36px] rounded-(--r-sm) tonal flex items-center justify-center shrink-0 text-primary"><Icon size={19} strokeWidth={1.9}/></span><span className="flex-1 min-w-0"><span className="block text-[15.5px] font-semibold text-on leading-tight">{category.label}</span><span className="block text-[10.5px] text-mut mt-0.5 truncate">{category.children?.map(c=>c.label).join(" · ")||plugin.meta.name}</span></span><span className="flex items-center gap-0.5 text-[11.5px] text-mut">全部<IChevR size={14}/></span></button>
     <Notice error={list.error}/>{list.error&&<button onClick={list.retry}>重试 {category.label}</button>}
-    {list.busy&&!list.page?<div className="hpp-preview-skeleton">{Array.from({length:grid.count},(_,i)=><span className="hpp-skeleton" key={i}/>)}</div>:<div className="hpp-preview-strip"><MediaRow pluginId={plugin.meta.id} items={list.page?.items||[]} open={(item,play)=>open(plugin.meta.id,item.id,play??item.episodeCount===1)}/></div>}
+    {list.busy&&!list.page?<div className="hpp-preview-skeleton" data-ratio={ratio}>{Array.from({length:grid.count},(_,i)=><span className="hpp-skeleton" key={i}/>)}</div>:<div className="hpp-preview-strip"><MediaRow pluginId={plugin.meta.id} items={list.page?.items||[]} open={(item,play)=>open(plugin.meta.id,item.id,play??item.episodeCount===1)}/></div>}
     {!list.busy&&!list.error&&!list.page?.items.length&&<p className="hpp-muted">暂无内容</p>}
   </section>;
 }
-/** 分类胶囊默认铺这么多子分类，其余折成「还有 N 个」。
- *  糖心 Vlog 的「题材标签」有几百个子分类，全铺出来就是一整屏胶囊，
- *  而这块在桌面分类页是粘性表头——直接把下面的卡片盖住。 */
-const CHIP_LIMIT = 10;
 function CategorySource({plugin:p,open,initialCategory,title,hideTree}:{plugin:InstalledPlugin;open:OpenMedia;initialCategory?:string;title?:string;hideTree?:boolean}) {
   const {prefs:hostPrefs}=useHost(),app=useStore();
   const metadata=usePluginRequests(),[tree,setTree]=useState<Category[]>([]),[category,setCategoryState]=useState(""),[error,setError]=useState(""),[filters,setFilters]=useState<Filter[]>([]),[sorts,setSorts]=useState<FilterOption[]>([]),[values,setValues]=useState<Record<string,string[]>>({}),[sort,setSort]=useState("");
-  const [chipOpen,setChipOpen]=useState<Record<string,boolean>>({});
   const catKey=`s:${p.meta.id}:${initialCategory||""}`;
   const setCategory=(id:string)=>{ if(id)categoryViewSelection.set(catKey,id);else categoryViewSelection.delete(catKey); setCategoryState(id); };
   const list=usePagedPlugin<MediaItem>({plugin:p,method:"catalog.list",args:{categoryId:category,filters:values,sort:sort||undefined},enabled:!!category});
@@ -305,24 +275,12 @@ function CategorySource({plugin:p,open,initialCategory,title,hideTree}:{plugin:I
   return <div className="category-source" ref={rootRef}>
     <div className="category-source-head">
       {title&&!hideTree&&<h2 className="category-source-title">{title}</h2>}
-      {!hideTree&&<div className="hpp-category-tree">{tree.map(c=>{
-        const kids=c.children||[],holds=kids.some(k=>k.id===category),more=!!chipOpen[c.id];
-        const shown=more?kids:kids.slice(0,CHIP_LIMIT);
-        /* 只展开「当前选中的子分类所在的那一组」：每个分类几十上百个子标签全铺出来，
-           表头会比可视区还高，把卡片整个盖住。其余组只留分类名和数量。 */
-        return <div key={c.id} className={holds?"category-chip-group is-open":"category-chip-group"}>
-          <button aria-pressed={category===c.id} className={category===c.id?"selected":""} onClick={()=>setCategory(c.id)}>{c.label}{kids.length>CHIP_LIMIT&&<small>{kids.length}</small>}</button>
-          {holds&&<div className="category-chip-list" data-clip={more?"1":undefined}>
-            {shown.map(child=><button key={child.id} aria-pressed={category===child.id} className={category===child.id?"selected":""} onClick={()=>setCategory(child.id)}>{child.label}</button>)}
-            {kids.length>CHIP_LIMIT&&<button className="chip-more" aria-expanded={more} onClick={()=>setChipOpen(old=>({...old,[c.id]:!more}))}>{more?"收起":`还有 ${kids.length-CHIP_LIMIT} 个`}</button>}
-          </div>}
-        </div>;
-      })}</div>}
+      {!hideTree&&<div className="hpp-category-tree">{tree.map(c=><div key={c.id}><button aria-pressed={category===c.id} className={category===c.id?"selected":""} onClick={()=>setCategory(c.id)}>{c.label}</button>{c.children?.map(child=><button key={child.id} aria-pressed={category===child.id} className={category===child.id?"selected":""} onClick={()=>setCategory(child.id)}>{child.label}</button>)}</div>)}</div>}
       <FilterControls filters={filters} values={values} change={setValues}/>{!!sorts.length&&<label>排序 <select aria-label="分类排序" value={sort} onChange={e=>setSort(e.target.value)}><option value="">默认</option>{sorts.map(s=><option value={s.id} key={s.id}>{s.label}</option>)}</select></label>}
     </div>
     <Notice error={error||list.error||list.warning}/>{list.error&&<button onClick={list.retry}>重试分类</button>}
-    <div ref={grid.ref} style={{...(()=>{const r=cardRatioFor(hostPrefs,p.meta.id);return{"--hg-card-ratio":ratioCss(r),"--hg-card-min":`${cardMinFor(app.cardSize,r)}px`};})()} as React.CSSProperties}>{switching
-      ? <div className="hpp-preview-skeleton">{Array.from({length:(grid.count||6)*3},(_,i)=><span className="hpp-skeleton" key={i}/>)}</div>
+    <div ref={grid.ref} style={{"--hg-card-ratio":ratioCss(cardRatioFor(hostPrefs,p.meta.id)),"--hg-card-min":`${cardMinFor(app.cardSize,cardRatioFor(hostPrefs,p.meta.id))}px`} as React.CSSProperties}>{switching
+      ? <div className="hpp-preview-skeleton" data-ratio={cardRatioFor(hostPrefs,p.meta.id)}>{Array.from({length:(grid.count||6)*3},(_,i)=><span className="hpp-skeleton" key={i}/>)}</div>
       : <div className="a-rise" key={category}><MediaCards pluginId={p.meta.id} items={items} open={(i,play)=>open(p.meta.id,i.id,play??i.episodeCount===1)}/></div>}</div>
     {!switching&&<PageLoadMore next={list.page?.next} busy={list.busy} error={list.error} more={list.more}/>}
   </div>;

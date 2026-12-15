@@ -5,7 +5,7 @@ import { pluginCommand, releaseMedia, type PreparedMedia } from "./client";
 import { readMetadata } from "./metadataCache";
 import { useHost } from "./HostContext";
 import { hlsPlaybackPath } from "./mediaCapabilities";
-import { STOP_PREVIEWS } from "./previewBus";
+import { PAUSE_PREVIEWS, STOP_PREVIEWS } from "./previewBus";
 import { isMobile } from "../environment";
 import type { MediaDetail } from "./protocol";
 
@@ -93,6 +93,25 @@ export default function CardPreview({
     let seekTimer: number | null = null;
     const requestIds: string[] = [];
 
+    /* 预览的「该不该出声」统一由这两处决定：是否在视口里、窗口是否在前台。
+       任何一处变成否就暂停并停掉拉流（手机上滚动浏览时这点流量很实际），
+       两处都恢复后自己接着播，不需要用户再点一次。 */
+    let visible = true, pageHidden = document.hidden, started = false, loadStopped = false;
+    const hold = () => {
+      videoRef.current?.pause();
+      if (hls && !loadStopped) { hls.stopLoad(); loadStopped = true; }
+    };
+    const unhold = () => {
+      if (disposed || !started || !visible || pageHidden) return;
+      if (hls && loadStopped) { hls.startLoad(); loadStopped = false; }
+      void videoRef.current?.play().catch(() => {});
+    };
+    const sync = () => { if (visible && !pageHidden) unhold(); else hold(); };
+    const onPauseAll = () => hold();
+    const onVisibility = () => { pageHidden = document.hidden; sync(); };
+    window.addEventListener(PAUSE_PREVIEWS, onPauseAll);
+    document.addEventListener("visibilitychange", onVisibility);
+
     const call = async <T,>(action: string, params: Record<string, unknown>): Promise<T> => {
       const requestId = crypto.randomUUID();
       requestIds.push(requestId);
@@ -175,17 +194,14 @@ export default function CardPreview({
         let offsets: number[] | null = null;
         let index = 0;
         let segmentStart = 0;
-        let started = false;
 
         // 滚出视口或切到别的标签页时暂停，别在后台继续拉流
         const host = wrapRef.current;
-        let visible = true;
         const observer = host ? new IntersectionObserver((entries) => {
           const next = entries.some((entry) => entry.isIntersecting);
           if (next === visible) return;
           visible = next;
-          if (next) { if (started) void video.play().catch(() => {}); }
-          else video.pause();
+          sync();
         }) : null;
         observerRef.current = observer;
         observer?.observe(host!);
@@ -202,12 +218,12 @@ export default function CardPreview({
             seeking = false;
             if (seekTimer !== null) { window.clearTimeout(seekTimer); seekTimer = null; }
             segmentStart = performance.now();
-            void video.play().catch(() => {});
+            unhold();
           };
           video.addEventListener("seeked", done, { once: true });
           seekTimer = window.setTimeout(done, SEEK_TIMEOUT_MS);
           try { video.currentTime = target; } catch { /* 不支持跳转时保持连续播放 */ done(); }
-          void video.play().catch(() => {});
+          unhold();
         };
 
         const advance = () => {
@@ -225,7 +241,7 @@ export default function CardPreview({
           if (!offsets) {
             video.loop = true;
             video.currentTime = 0;
-            void video.play().catch(() => {});
+            unhold();
             setPhase("playing");
             return;
           }
@@ -254,6 +270,8 @@ export default function CardPreview({
     return () => {
       disposed = true;
       window.removeEventListener(STOP_PREVIEWS, onStopAll);
+      window.removeEventListener(PAUSE_PREVIEWS, onPauseAll);
+      document.removeEventListener("visibilitychange", onVisibility);
       for (const requestId of requestIds) void pluginCommand("cancel", { requestId }).catch(() => {});
       stop();
     };

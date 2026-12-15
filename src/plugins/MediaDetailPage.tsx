@@ -1,15 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { isMobile } from "../environment";
 import { IBack, IStar, IStarF, Logo } from "../icons";
 import { pluginError } from "./client";
 import { cardMinFor, cardRatioFor, coverFitFor, ratioCss, useHost } from "./HostContext";
 import { titleChars, useAssetUrls } from "./MediaCards";
 import CardPreview from "./CardPreview";
+import { STOP_PREVIEWS } from "./previewBus";
 import { WatchBadge, progressList, useWorkWatchStatus } from "./WatchBadge";
 import { useStore } from "../store";
 import { buildCatalogue, episodeIdentity, progressByEpisode, type WatchStatus } from "./watchStatus";
 import { readMetadata } from "./metadataCache";
 import { usePluginRequests } from "./usePluginRequests";
+import { isMobile } from "../environment";
 import type { Episode, MediaDetail, Playlist } from "./protocol";
 import "./watch-status.css";
 
@@ -71,7 +72,7 @@ export default function MediaDetailPage({ pluginId, mediaId, playlistId, onBack,
     if (!detail) return;
     void host.put(pluginId, detail, { favorite: !favorite }).catch(e => setError(pluginError(e)));
   };
-  return <div className={"hpp-page hpp-detail-page refined-page"+(isMobile?" refined-mobile":"")}>
+  return <div className={`hpp-page hpp-detail-page refined-page${isMobile ? " refined-mobile" : ""}`}>
     <header className="hpp-header hpp-detail-page-header">
       <button aria-label="返回" onClick={onBack}><IBack size={21}/></button>
       <h1>作品详情</h1>
@@ -102,7 +103,7 @@ export default function MediaDetailPage({ pluginId, mediaId, playlistId, onBack,
         {/* 换页时用分类页同款的卡片占位，而不是整屏模糊遮罩 */}
         <div className="hg-episode-stage" data-ratio={cardRatio}
           style={{ "--hg-card-ratio": ratio, "--hg-card-min": `${cardMinFor(app.cardSize, cardRatio)}px` } as React.CSSProperties}>
-          <div ref={gridRef} className={`hpp-cards hg-episode-cards${switching ? " is-loading" : ""}`}>
+          <div ref={gridRef} className={`hpp-cards hg-episode-cards${switching ? " is-loading" : ""}`} data-ratio={cardRatio}>
             {shown.map((episode, index) =>
               <EpisodeCard key={episode.id} pluginId={pluginId} mediaId={mediaId} playlistId={list!.id}
                 episode={episode} page={page * perPage + index + 1}
@@ -111,7 +112,7 @@ export default function MediaDetailPage({ pluginId, mediaId, playlistId, onBack,
                 active={active}
                 open={open} />)}
           </div>
-          {switching && <div className="hpp-preview-skeleton hg-episode-skeleton" role="status" aria-label="正在加载分集">
+          {switching && <div className="hpp-preview-skeleton hg-episode-skeleton" data-ratio={cardRatio} role="status" aria-label="正在加载分集">
             {Array.from({ length: Math.min(Math.max(shown.length, 6), 18) }, (_, index) => <span className="hpp-skeleton" key={index}/>)}
           </div>}
         </div>
@@ -126,6 +127,12 @@ function EpisodeCard({ pluginId, mediaId, playlistId, episode, page, fallbackPos
   fallbackPoster: string; fit: "cover" | "contain"; status?: WatchStatus; active: boolean; open: Open;
 }) {
   const [previewing, setPreviewing] = useState(false), [failed, setFailed] = useState(false);
+  // 全局停预览（进播放页、换页签、换片源）时把状态收回来，否则卡片会停在「预览中」但画面是黑的
+  useEffect(() => {
+    const stop = () => setPreviewing(false);
+    window.addEventListener(STOP_PREVIEWS, stop);
+    return () => window.removeEventListener(STOP_PREVIEWS, stop);
+  }, []);
   const assets = episode.thumbnail ? [episode.thumbnail] : [];
   const urls = useAssetUrls(pluginId, assets);
   const cover = urls[0] || fallbackPoster;

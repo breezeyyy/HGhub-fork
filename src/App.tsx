@@ -83,6 +83,11 @@ function Application() {
   /* 进播放页之前先让所有卡片预览停播：每张预览占一个媒体会话，宿主上限 64 个，
      不收手的话播放器拿不到会话，会以「媒体会话数量超限」拒绝起播（手机端表现为点了播不了）。 */
   const open=(pluginId:string,mediaId:string,autoPlay?:boolean)=>{stopAllPreviews();app.push({kind:"media",pluginId,mediaId,autoPlay});};
+  /* 换页签、换栈页面、换片源、换分组、换检索来源之后，卡片上的静音预览一律收掉。
+     四个页签是 keep-alive 的（只切 hidden），不主动停就会在后台继续拉流、继续占媒体会话，
+     切回来还会看到一张停在「预览中」的黑卡。 */
+  const previewScope=`${app.tab}|${top?.key||""}|${app.stack.length}|${app.categorySource}|${app.categoryGroup}|${app.searchSource}|${host.prefs.searchMode}`;
+  useEffect(()=>{stopAllPreviews();},[previewScope]);
   useEffect(()=>{const fn=(e:KeyboardEvent)=>{
     const target=e.target as HTMLElement;
     if(e.defaultPrevented||document.querySelector("dialog[open]")||target.closest("input,textarea,select,[contenteditable=true],[role=dialog]"))return;

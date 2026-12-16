@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useStore, type Tab, type Page } from "./store";
+import { IHome, ISearch, IGrid, IUser } from "./icons";
 import { isMobile } from "./environment";
 import { DesktopRail, DesktopTitleBar } from "./components/DesktopChrome";
 import ResizeHandles from "./components/ResizeHandles";
@@ -163,10 +164,10 @@ function Application() {
           cardRatio={host.prefs.cardRatio}
           cardRatioBySource={host.prefs.cardRatioBySource}
           onRatio={(id,ratio)=>{const next={...host.prefs.cardRatioBySource};if(ratio==="auto")delete next[id];else next[id]=ratio;host.setPrefs({cardRatioBySource:next});}}/>:null}/>}<main className={`relative flex-1 min-w-0 overflow-hidden win-main ${app.watching?"is-watching-main":app.theater?"is-theater-main":""}`}>
-      <div className="absolute inset-0" inert={app.tab!=="home"||!!top} hidden={app.tab!=="home"||!!top} style={{bottom:isMobile&&!top&&!app.fs&&!app.clean&&!app.watching?"calc(40px + var(--sab, 0px))":0}}>
+      <div className="absolute inset-0" inert={app.tab!=="home"||!!top} hidden={app.tab!=="home"||!!top}>
         <ImmersiveHome active={app.tab==="home"&&!top} open={open} manage={manage} settings={()=>app.push({kind:"settings"})}/>
       </div>
-      <div className="absolute inset-0" inert={!!top} hidden={app.tab==="home"} style={{bottom:isMobile&&!top?"var(--hg-tab-inset, calc(40px + var(--sab, 0px)))":0}}>
+      <div className="absolute inset-0" inert={!!top} hidden={app.tab==="home"}>
         {visitedTabs.includes("category")&&<div className="absolute inset-0" hidden={app.tab!=="category"} inert={app.tab!=="category"||!!top}><PluginCategory open={open} manage={manage} openContent={(kind,pluginId)=>app.push({kind,pluginId})}/></div>}
         {visitedTabs.includes("search")&&<div className="absolute inset-0" hidden={app.tab!=="search"} inert={app.tab!=="search"||!!top}><PluginSearch open={open} manage={manage}/></div>}
         {visitedTabs.includes("profile")&&<div className="absolute inset-0" hidden={app.tab!=="profile"} inert={app.tab!=="profile"||!!top}><LibraryPage open={open} manage={manage} settings={()=>app.push({kind:"settings"})}/></div>}
@@ -204,7 +205,7 @@ function MediaPage({pluginId,mediaId,onBack,manage,active,start,autoPlay,onSwitc
 }
 
 function TabBar() {
-  const { tab, setTab, theme } = useStore();
+  const { tab, setTab } = useStore();
   const { prefs: { autoHideTabBar } } = useHost();
   const [hidden, setHidden] = useState(false);
   useEffect(() => {
@@ -239,43 +240,20 @@ function TabBar() {
     document.addEventListener("scroll", onScroll, true);
     return () => document.removeEventListener("scroll", onScroll, true);
   }, [autoHideTabBar, tab]);
-  const items: { k: Tab; label: string }[] = [
-    { k: "home", label: "首页" },
-    { k: "search", label: "搜索" },
-    { k: "category", label: "分类" },
-    { k: "profile", label: "我的" },
-  ];
-  /* 细瘦纯文字分栏：只有选中项高亮，没有指示点。
-     首页是沉浸视频 → 底栏压深色；搜索/分类/我的 是浅色内容页 →
-     浅色主题下底栏跟着换成浅色，深色主题保持深色。 */
-  const overVideo = tab === "home";
-  const lightBar = !overVideo && theme === "light";
+  const items = [
+    { k: "home", label: "首页", Icon: IHome },
+    { k: "search", label: "搜索", Icon: ISearch },
+    { k: "category", label: "分类", Icon: IGrid },
+    { k: "profile", label: "我的", Icon: IUser },
+  ] as const;
   return (
-    <nav className="hg-tabbar absolute bottom-0 inset-x-0 z-30" data-hidden={autoHideTabBar && hidden} data-home={overVideo}
-      style={{
-        paddingBottom: "var(--sab, 0px)",
-        background: overVideo ? "rgba(0,0,0,1)" : "var(--hg-glass)",
-        borderTop: lightBar ? "1px solid rgba(0,0,0,.08)" : overVideo ? "none" : "1px solid rgba(255,255,255,.07)",
-        boxShadow: overVideo ? "none" : "var(--hg-glass-shadow)",
-      }}>
-      <div className="h-[40px] flex items-center px-1">
-        {items.map(({ k, label }) => {
-          const on = tab === k;
-          return (
-            <button key={k} onClick={() => setTab(k)} className="flex-1 h-full flex items-center justify-center pressable">
-              <span className="text-[12.5px] leading-none transition-colors duration-200"
-                style={{
-                  fontWeight: on ? 700 : 400,
-                  color: lightBar
-                    ? (on ? "var(--p-primary)" : "rgba(0,0,0,.45)")
-                    : (on ? "#ffffff" : "rgba(255,255,255,.6)"),
-                }}>
-                {label}
-              </span>
-            </button>
-          );
-        })}
-      </div>
+    <nav className="hg-tabbar" aria-label="主导航" data-hidden={autoHideTabBar && hidden} data-home={tab === "home"}>
+      {items.map(({ k, label, Icon }) => (
+        <button key={k} onClick={() => setTab(k)} aria-current={tab === k ? "page" : undefined}>
+          <Icon size={20}/>
+          <span>{label}</span>
+        </button>
+      ))}
     </nav>
   );
 }

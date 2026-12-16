@@ -252,7 +252,7 @@ input[type="range"].hg-range::-webkit-slider-thumb { -webkit-appearance: none; w
    安卓必须不加，否则内容比屏幕小一圈（右侧、底部各 12px 露 canvas 底）。 */
 .plat-windows .win-main,
 .plat-macos .win-main {
-  margin: 0 12px 12px 0;
+  margin: 12px;
   border-radius: 13px;
   background: var(--p-bg);
   overflow: hidden;

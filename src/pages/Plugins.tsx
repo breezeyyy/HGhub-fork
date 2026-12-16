@@ -198,7 +198,23 @@ function PluginManagement({ plugins, reload, focusId = "", onBack }: { plugins: 
     /* 向下移动要插到目标之后，之前传反了，按方向键往下永远不动 */
     if(target)commitOrder(kind,id,target,direction>0);
   };
-  return <><header className="hpp-header"><button aria-label="返回" onClick={()=>isMobile&&selectedPlugin&&tab==="installed"?setOptions(null):onBack()}><IBack size={20}/></button><div><h1>{isMobile&&selectedPlugin&&tab==="installed"?selectedPlugin.meta.name:"插件中心"}</h1>{!isMobile&&<p>管理内容来源、解析器、站点线路与 HPP 协议声明的插件界面</p>}</div>{isMobile&&<button className="plugin-mobile-import" aria-label="导入插件" onClick={()=>setTab("import")}><IPlus size={22}/></button>}</header><nav className="hpp-provider-tabs" aria-label="插件中心分栏" hidden={isMobile&&!!selectedPlugin&&tab==="installed"}>
+  const visiblePlugins = orderedPlugins.filter(p =>
+    (kindFilter === "all" || kindFilter === (p.meta.kind === "resolver" ? "resolver" : "source")) &&
+    (!filter || p.meta.name.toLocaleLowerCase().includes(filter.toLocaleLowerCase())));
+  const updates = !!plugins.length && <section className="hpp-subscriptions plugin-update-check" aria-label="源更新检查">
+      <div className="hpp-section-title"><h2>源更新</h2><span>{updateReport ? `${updateReport.filter(i => i.status === "available").length} 个可更新` : "手动检查"}</span></div>
+      <div className="hpp-subscription">
+        <div><strong>检查已启用内容源</strong><small>只读取源地址的版本信息，不会自动安装</small></div>
+        <button disabled={busy} onClick={() => void checkSourceUpdates()}>{busy ? "检查中…" : "检查源更新"}</button>
+      </div>
+      {updateReport?.map(item => <div className="hpp-subscription" key={item.id}>
+        <div><strong>{item.name} · {updateStatusLabel[item.status] || item.status}</strong><small>{item.error || (item.status === "available" ? "可安装新版本，替换时会停止该源的播放" : item.status === "noSource" ? "这个源没有提供更新地址" : item.status === "installed" ? "已更新到最新版本" : "无需处理")}</small></div>
+        {item.status === "available" && <button disabled={busy} onClick={() => void installUpdateIds([item.id])}>安装更新 · {item.name}</button>}
+      </div>)}
+      {!!updateReport?.some(i => i.status === "available") && <div className="hpp-distribution-buttons"><button className="primary" disabled={busy} onClick={() => void installUpdateIds(updateReport.filter(i => i.status === "available").map(i => i.id))}>安装全部更新（{updateReport.filter(i => i.status === "available").length}）</button></div>}
+      {updateReport && !updateReport.length && <p className="hpp-muted">没有可检查的内容源。</p>}
+  </section>;
+  return <><header className="hpp-header"><button aria-label="返回" onClick={()=>isMobile&&selectedPlugin&&tab==="installed"?setOptions(null):onBack()}><IBack size={20}/></button><div><h1>{isMobile&&selectedPlugin&&tab==="installed"?selectedPlugin.meta.name:"插件中心"}</h1>{!isMobile&&<p>已启用 {plugins.filter(p=>p.enabled).length} / {plugins.length}</p>}</div>{isMobile&&<button className="plugin-mobile-import" aria-label="导入插件" onClick={()=>setTab("import")}><IPlus size={22}/></button>}</header><nav className="hpp-provider-tabs" aria-label="插件中心分栏" hidden={isMobile&&!!selectedPlugin&&tab==="installed"}>
     <div className="plugin-management-segments">
       <button aria-pressed={tab === "installed"} onClick={() => setTab("installed")}>{isMobile?`已安装 ${plugins.length}`:`已安装插件 (${plugins.length})`}</button>
       <button aria-pressed={tab === "import"} onClick={() => setTab("import")}>{isMobile?"导入与订阅":"导入与列表订阅"}</button>
@@ -214,35 +230,44 @@ function PluginManagement({ plugins, reload, focusId = "", onBack }: { plugins: 
     <ErrorMessage error={error} />
     {notice && <p role="status" className="hpp-muted" style={{ color: "var(--p-primary)", fontSize: 12, margin: "0 0 8px" }}>{notice}</p>}
 
-    {!!plugins.length && <section className="hpp-subscriptions plugin-update-check" aria-label="源更新检查">
-      <div className="hpp-section-title"><h2>源更新</h2><span>{updateReport ? `${updateReport.filter(i => i.status === "available").length} 个可更新` : "手动检查"}</span></div>
-      <div className="hpp-subscription">
-        <div><strong>检查已启用内容源</strong><small>只读取源地址的版本信息，不会自动安装</small></div>
-        <button disabled={busy} onClick={() => void checkSourceUpdates()}>{busy ? "检查中…" : "检查源更新"}</button>
-      </div>
-      {updateReport?.map(item => <div className="hpp-subscription" key={item.id}>
-        <div><strong>{item.name} · {updateStatusLabel[item.status] || item.status}</strong><small>{item.error || (item.status === "available" ? "可安装新版本，替换时会停止该源的播放" : item.status === "noSource" ? "这个源没有提供更新地址" : item.status === "installed" ? "已更新到最新版本" : "无需处理")}</small></div>
-        {item.status === "available" && <button disabled={busy} onClick={() => void installUpdateIds([item.id])}>安装更新 · {item.name}</button>}
-      </div>)}
-      {!!updateReport?.some(i => i.status === "available") && <div className="hpp-distribution-buttons"><button className="primary" disabled={busy} onClick={() => void installUpdateIds(updateReport.filter(i => i.status === "available").map(i => i.id))}>安装全部更新（{updateReport.filter(i => i.status === "available").length}）</button></div>}
-      {updateReport && !updateReport.length && <p className="hpp-muted">没有可检查的内容源。</p>}
-    </section>}
+    {isMobile && updates}
 
+    {!isMobile && !!plugins.length && !visiblePlugins.length && <p className="plugin-no-match" role="status">当前筛选条件下没有插件</p>}
     {!plugins.length && <div className="hpp-empty"><ICpu size={40}/><h2>还没有安装插件</h2><p>导入数据源开始观看，或添加解析器拓展播放能力。</p><button className="primary" onClick={() => setTab("import")}>导入插件</button></div>}
-    {(["source","resolver"] as const).map(kind => <section className="hpp-plugin-group" key={kind}>{plugins.some(p => (p.meta.kind === "resolver") === (kind === "resolver") && (kindFilter==="all"||kindFilter===kind)) && <h2>{kind === "source" ? "数据源" : "解析器"}<small>{scoped.filter(p => (p.meta.kind === "resolver") === (kind === "resolver")).length}</small></h2>}<div className="hpp-installed">{orderedPlugins.filter(p => (p.meta.kind === "resolver") === (kind === "resolver") && (kindFilter==="all"||kindFilter===kind) && (!filter || p.meta.name.toLocaleLowerCase().includes(filter.toLocaleLowerCase()))).map(p => <article data-plugin-id={p.meta.id} data-plugin-kind={kind} className={`hpp-plugin ${options===p.meta.id?"is-selected":""} ${dragging?.id===p.meta.id?"is-dragging":""} ${dropTarget?.id===p.meta.id?`is-drop-${dropTarget.edge}`:""}`} style={dragging?.id===p.meta.id?({"--plugin-drag-y":`${dragging.offsetY}px`} as CSSProperties):undefined} key={p.meta.id}>
+    {(["source","resolver"] as const).map(kind => <section className="hpp-plugin-group" key={kind}>{plugins.some(p => (p.meta.kind === "resolver") === (kind === "resolver") && (kindFilter==="all"||kindFilter===kind)) && <h2>{kind === "source" ? "数据源" : "解析器"}<small>{scoped.filter(p => (p.meta.kind === "resolver") === (kind === "resolver")).length}</small></h2>}<div className="hpp-installed">{visiblePlugins.filter(p => (p.meta.kind === "resolver") === (kind === "resolver")).map(p => <article data-plugin-id={p.meta.id} data-plugin-kind={kind} className={`hpp-plugin ${options===p.meta.id?"is-selected":""} ${dragging?.id===p.meta.id?"is-dragging":""} ${dropTarget?.id===p.meta.id?`is-drop-${dropTarget.edge}`:""}`} style={dragging?.id===p.meta.id?({"--plugin-drag-y":`${dragging.offsetY}px`} as CSSProperties):undefined} key={p.meta.id}>
       <button className="hpp-plugin-heading plugin-select" aria-label={"查看 "+p.meta.name+" 的设置与日志"} aria-pressed={options===p.meta.id} onClick={()=>setOptions(p.meta.id)}><span className="hpp-plugin-icon refined-glyph">{p.meta.name.slice(0,1)}</span><div><h3>{p.meta.name}</h3><p>v{p.meta.version} · {p.meta.kind==="resolver"?"解析器":"内容源"}</p></div><span className={`hpp-status ${p.status}`}>{statuses[p.status]}</span></button>
       <button className="plugin-enable-switch" role="switch" aria-checked={p.enabled} aria-label={"启用 "+p.meta.name} disabled={busy} onClick={()=>void perform("enable",{id:p.meta.id,enabled:!p.enabled})}><span/></button>
       <button className="plugin-reorder-handle" aria-label={`长按拖动 ${p.meta.name} 排序`} title="长按拖动排序；键盘可用上下方向键" onPointerDown={e=>beginDrag(e,p.meta.id,kind)} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={clearDrag} onLostPointerCapture={clearDrag} onKeyDown={e=>{if(e.key==="ArrowUp"||e.key==="ArrowDown"){e.preventDefault();keyMove(p.meta.id,kind,e.key==="ArrowUp"?-1:1);}}}>⠿</button>
 
     </article>)}</div></section>)}
-    </div><aside className="refined-plugin-detail">{selectedPlugin?<><div className="plugin-overview"><span className="refined-glyph">{selectedPlugin.meta.name.slice(0,1)}</span><div><h2>{selectedPlugin.meta.name} <small>v{selectedPlugin.meta.version}</small></h2><p>{selectedPlugin.meta.id} · {statuses[selectedPlugin.status]}</p><p>{selectedPlugin.meta.description}</p><small>{selectedPlugin.origin?.manifestName||selectedPlugin.source||"粘贴代码"}</small></div><button onClick={()=>setOptions(null)}>收起</button></div><ErrorMessage error={selectedPlugin.error?.message||""}/><label className="hpp-setting">所属分组<select disabled={busy} value={groupOf(groups, selectedPlugin.meta.id)?.id || ""} onChange={e=>setPrefs({groups:assignGroup(groups, selectedPlugin.meta.id, e.target.value || null)})}><option value="">未分组</option>{groups.map(g=><option key={g.id} value={g.id}>{g.name}</option>)}</select></label><label className="hpp-setting">卡片封面比例<select disabled={busy} aria-label="卡片封面比例" value={prefs.cardRatioBySource[selectedPlugin.meta.id] || "auto"} onChange={e=>{const next={...prefs.cardRatioBySource};const v=e.target.value;if(v==="auto")delete next[selectedPlugin.meta.id];else next[selectedPlugin.meta.id]=v as CardRatio;setPrefs({cardRatioBySource:next});}}><option value="auto">跟随全局（{CARD_RATIO_LABEL[prefs.cardRatio]}）</option>{CARD_RATIOS.map(r=><option key={r} value={r}>{CARD_RATIO_LABEL[r]}</option>)}</select></label><PluginOptions key={selectedPlugin.meta.id+selectedPlugin.revision} plugin={selectedPlugin} reload={reload}><section className="plugin-maintenance"><h3>版本维护</h3>{selectedPlugin.enabled&&selectedPlugin.status!=="ready"&&<button disabled={busy} onClick={()=>void perform("retry",{id:selectedPlugin.meta.id})}>重试初始化</button>}{selectedPlugin.canRestore&&<button disabled={busy} onClick={()=>void perform("restore",{id:selectedPlugin.meta.id})}>恢复上一可用版本</button>}<button onClick={()=>setTab("import")}>插件更新与订阅</button><button disabled={busy} onClick={()=>void share([selectedPlugin])}>导出此插件</button><button className="danger" disabled={busy} onClick={()=>{if(window.confirm("移除「"+selectedPlugin.meta.name+"」及其本地存储与 Cookie？"))void perform("remove",{id:selectedPlugin.meta.id});}}>移除插件</button>
+    </div><aside className="refined-plugin-detail" key={isMobile ? "mobile" : selectedPlugin?.meta.id}>
+      {!isMobile && !selectedPlugin && updates}
+      {selectedPlugin?<><div className="plugin-overview"><span className="refined-glyph">{selectedPlugin.meta.name.slice(0,1)}</span><div><h2>{selectedPlugin.meta.name} <small>v{selectedPlugin.meta.version}</small></h2><p>{selectedPlugin.meta.id} · {statuses[selectedPlugin.status]}</p><p>{selectedPlugin.meta.description}</p><small>{selectedPlugin.origin?.manifestName||selectedPlugin.source||"粘贴代码"}</small></div><button onClick={()=>setOptions(null)}>收起</button></div><ErrorMessage error={selectedPlugin.error?.message||""}/><label className="hpp-setting">所属分组<select disabled={busy} value={groupOf(groups, selectedPlugin.meta.id)?.id || ""} onChange={e=>setPrefs({groups:assignGroup(groups, selectedPlugin.meta.id, e.target.value || null)})}><option value="">未分组</option>{groups.map(g=><option key={g.id} value={g.id}>{g.name}</option>)}</select></label><label className="hpp-setting">卡片封面比例<select disabled={busy} aria-label="卡片封面比例" value={prefs.cardRatioBySource[selectedPlugin.meta.id] || "auto"} onChange={e=>{const next={...prefs.cardRatioBySource};const v=e.target.value;if(v==="auto")delete next[selectedPlugin.meta.id];else next[selectedPlugin.meta.id]=v as CardRatio;setPrefs({cardRatioBySource:next});}}><option value="auto">跟随全局（{CARD_RATIO_LABEL[prefs.cardRatio]}）</option>{CARD_RATIOS.map(r=><option key={r} value={r}>{CARD_RATIO_LABEL[r]}</option>)}</select></label><PluginOptions key={selectedPlugin.meta.id+selectedPlugin.revision} plugin={selectedPlugin} reload={reload}><section className="plugin-maintenance"><h3>版本维护</h3>{selectedPlugin.enabled&&selectedPlugin.status!=="ready"&&<button disabled={busy} onClick={()=>void perform("retry",{id:selectedPlugin.meta.id})}>重试初始化</button>}{selectedPlugin.canRestore&&<button disabled={busy} onClick={()=>void perform("restore",{id:selectedPlugin.meta.id})}>恢复上一可用版本</button>}<button onClick={()=>setTab("import")}>插件更新与订阅</button><button disabled={busy} onClick={()=>void share([selectedPlugin])}>导出此插件</button><button className="danger" disabled={busy} onClick={()=>{if(window.confirm("移除「"+selectedPlugin.meta.name+"」及其本地存储与 Cookie？"))void perform("remove",{id:selectedPlugin.meta.id});}}>移除插件</button>
               <button className="danger" disabled={busy} onClick={()=>{
                 if(!window.confirm("把「"+selectedPlugin.meta.name+"」加入黑名单并移除？\n加入后即使重新导入或订阅刷新，也不会再出现在搜索和分类里。"))return;
                 setPrefs({blacklist:[...new Set([...prefs.blacklist,selectedPlugin.meta.id])]});
                 void perform("remove",{id:selectedPlugin.meta.id});
-              }}>加入黑名单并移除</button></section></PluginOptions></>:<div className="hpp-empty"><ICpu size={32}/><h2>插件详情</h2><p>从左侧选择插件，查看账号、线路、设置与日志。</p></div>}</aside></div>
+              }}>加入黑名单并移除</button></section></PluginOptions>{!isMobile && updates}</>:!isMobile ? <PluginDirectory plugins={visiblePlugins} select={setOptions} /> : <div className="hpp-empty"><ICpu size={32}/><h2>插件详情</h2><p>从左侧选择插件，查看账号、线路、设置与日志。</p></div>}</aside></div>
     </div>
   </div></div></>;
+}
+
+function PluginDirectory({plugins, select}: {plugins: InstalledPlugin[]; select: (id: string) => void}) {
+  const sections = [
+    {name:"需要处理", items:plugins.filter(p=>p.status==="failed" || p.status==="incompatible")},
+    {name:"账号与授权", items:plugins.filter(p=>p.methods.includes("auth.getMethods"))},
+    {name:"插件设置", items:plugins.filter(p=>p.meta.settings?.length || p.methods.includes("ui.getActions"))},
+    {name:"站点线路", items:plugins.filter(p=>p.methods.includes("endpoints.list"))},
+  ].filter(section=>section.items.length);
+  if (!sections.length && plugins.length) sections.push({name:"分组与封面", items:plugins});
+  return <div className="plugin-directory">
+    {sections.map(({name,items})=><section key={name}>
+      <h2>{name}<small>{items.length}</small></h2>
+      <div>{items.map(p=><button key={p.meta.id} onClick={()=>select(p.meta.id)}>
+        <span>{p.meta.name}</span><small>{p.status==="failed"||p.status==="incompatible"||!p.enabled ? statuses[p.status] : "›"}</small>
+      </button>)}</div>
+    </section>)}
+  </div>;
 }
 
 function PluginOptions({ plugin: p, reload, children }: { plugin: InstalledPlugin; reload: () => Promise<void>; children?: ReactNode }) {
@@ -260,6 +285,7 @@ function PluginOptions({ plugin: p, reload, children }: { plugin: InstalledPlugi
   };
   return <div className="hpp-options"><ErrorMessage error={error} />
     <div className="plugin-forms-column"><PluginForms plugin={p} /></div><div className="plugin-options-column">
+    {!isMobile && !!p.meta.settings?.length && <h3>插件设置</h3>}
     {p.meta.settings?.map(s => <div className="hpp-setting" key={s.key}><label htmlFor={`setting-${s.key}`}>{s.label}<small>{s.description}</small></label><SettingInput setting={s} value={settings[s.key]} disabled={busy || !settingsLoaded} onChange={v => setSettings(old => ({ ...old, [s.key]: v }))} /><button disabled={busy || !settingsLoaded} onClick={() => void update("settings.set", { key: s.key, value: settings[s.key] })}>保存</button></div>)}
     {notice && <p role="status" className="hpp-muted">{notice}</p>}
     {!!endpoints.length && <label className="hpp-setting">站点线路<select value={p.endpoint?.id || ""} disabled={busy} onChange={e => void update("endpoint.set", { endpointId: e.target.value })}>{endpoints.map(e => <option value={e.id} key={e.id}>{e.label || e.id} · {e.url}</option>)}</select></label>}

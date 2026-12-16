@@ -9,13 +9,14 @@ import { invoke } from "@tauri-apps/api/core";
 import { checkAppUpdate, type AppRelease } from "../appUpdates";
 import { CARD_SIZES, CARD_SIZE_LABEL, useStore, type Tab } from "../store";
 import { APP_VERSION, isMobile } from "../environment";
-import { CARD_RATIOS, CARD_RATIO_LABEL, useHost, type CardRatio } from "./HostContext";
+import { CARD_RATIOS, CARD_RATIO_LABEL, palettes, useHost, type Preferences, type CardRatio } from "./HostContext";
 import { BrowseFrame, Notice } from "./BrowsePages";
 import { pluginError } from "./client";
 import { usePluginRequests } from "./usePluginRequests";
 import type { UpdatePolicy } from "./updateClient";
 export default function ApplicationSettings({ onBack }: { onBack: () => void }) {
   const app = useStore(), host = useHost(), [error, setError] = useState("");
+  const { prefs, setPrefs } = host;
   const [picker, setPicker] = useState(false);
   const available = playbackSources(host.sources), selected = available.filter(p => host.prefs.homeIds.includes(p.meta.id));
   const request = usePluginRequests(), [resolverPrefs, setResolverPrefs] = useState<Record<string, string>>({}), [clearing, setClearing] = useState(false);
@@ -40,7 +41,30 @@ export default function ApplicationSettings({ onBack }: { onBack: () => void }) 
       </div>
     </div>
     <div className="flex-1 min-h-0 scroll-y px-4 pt-1 pb-10"><div className="refined-settings-grid"><Notice error={error||app.error}/><div className="refined-settings-column">
-      <Section title="外观"><Setting icon={app.theme==="dark"?<IMoon size={16}/>:<ISun size={16}/>} title="深色外观" description="切换应用的深色与浅色外观"><Toggle label="深色外观" on={app.theme==="dark"} onChange={on=>app.setTheme(on?"dark":"light")}/></Setting>
+      <Section title="外观"><Setting icon={app.theme==="dark"?<IMoon size={16}/>:<ISun size={16}/>} title="主题模式">
+          <select className="settings-select" aria-label="主题模式" value={prefs.themeMode} onChange={e=>setPrefs({themeMode:e.target.value as Preferences["themeMode"]})}>
+            <option value="system">跟随系统</option><option value="dark">深色</option><option value="light">浅色</option>
+          </select>
+        </Setting>
+        <Setting icon={<ISettings size={16}/>} title="主题色来源">
+          <select className="settings-select" aria-label="主题色来源" value={prefs.colorSource} onChange={e=>setPrefs({colorSource:e.target.value as Preferences["colorSource"]})}>
+            <option value="dynamic">动态取色</option><option value="preset">预设色板</option><option value="custom">自定义颜色</option>
+          </select>
+        </Setting>
+        {prefs.colorSource==="preset" ? <div className="hg-palette" role="group" aria-label="预设色板">
+          {(Object.keys(palettes) as Preferences["palette"][]).map(palette=>
+            <button key={palette} title={palette} aria-label={palette} aria-pressed={prefs.palette===palette}
+              onClick={()=>setPrefs({palette})} style={{backgroundColor:palettes[palette]}}/>)}
+        </div> : <Setting icon={<ISun size={16}/>} title={prefs.colorSource==="dynamic"?"动态主色":"自定义颜色"}>
+          <input className="hg-color" type="color" aria-label="选择主题色" value={prefs.colorSource==="dynamic"?prefs.dynamicColor:prefs.customColor}
+            onChange={e=>setPrefs(prefs.colorSource==="dynamic"?{dynamicColor:e.target.value}:{customColor:e.target.value})}/>
+        </Setting>}
+        <Setting icon={<ISun size={16}/>} title="玻璃强度">
+          <select className="settings-select" aria-label="玻璃强度" value={prefs.glass} onChange={e=>setPrefs({glass:e.target.value as Preferences["glass"]})}>
+            <option value="off">关闭</option><option value="light">轻</option><option value="medium">中</option><option value="strong">强</option>
+          </select>
+        </Setting>
+        {isMobile&&<Setting icon={<IGrid size={16}/>} title="滚动时自动隐藏底栏"><Toggle label="滚动时自动隐藏底栏" on={prefs.autoHideTabBar} onChange={autoHideTabBar=>setPrefs({autoHideTabBar})}/></Setting>}
         <Setting icon={<IGrid size={16}/>} title="卡片大小" description={`${CARD_SIZE_LABEL[app.cardSize]} · 每行张数按窗口宽度自动排列`}><select className="settings-select" aria-label="卡片大小" value={app.cardSize} onChange={e=>app.setCardSize(Number(e.target.value))}>{CARD_SIZES.map(n=><option value={n} key={n}>{CARD_SIZE_LABEL[n]}</option>)}</select></Setting>
         <Setting icon={<IGrid size={16}/>} title="卡片比例" description="默认横版 16:9；竖版会完整显示海报不裁切，专门做竖版封面的源可以在插件设置里单独改">
           <select className="settings-select is-ratio" aria-label="卡片比例" value={host.prefs.cardRatio} onChange={e=>host.setPrefs({cardRatio:e.target.value as CardRatio})}>

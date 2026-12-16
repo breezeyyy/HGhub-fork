@@ -50,11 +50,31 @@ export function cardRatioFor(prefs: Preferences, pluginId?: string): CardRatio {
   const own = pluginId ? prefs.cardRatioBySource[pluginId] : undefined;
   return own && own !== "auto" ? own : prefs.cardRatio;
 }
-export interface Preferences { homeMode: "all" | "single" | "multiple"; homeIds: string[]; order: string[]; hiddenHomeIds: string[]; hiddenSections: string[]; sectionOrder: Record<string, string[]>; searchMode: "all" | "single" | "multiple"; searchIds: string[]; searchGroupId: string; mature: boolean; playbackFallback: boolean; autoNext: boolean; homeAutoPlay: boolean; groups: PluginGroup[]; chipOrder: string[]; sourceOrder: string[]; blacklist: string[]; cardRatio: CardRatio; cardRatioBySource: Record<string, CardRatio | "auto"> }
-const defaults: Preferences = { homeMode: "all", homeIds: [], order: [], hiddenHomeIds: [], hiddenSections: [], sectionOrder: {}, searchMode: "all", searchIds: [], searchGroupId: "", mature: false, playbackFallback: true, autoNext: true, homeAutoPlay: true, groups: [], chipOrder: [], sourceOrder: [], blacklist: [], cardRatio: "16:9", cardRatioBySource: {} };
+export const palettes = { 蓝: "#327be8", 青绿: "#009981", 紫: "#8655df", 橙: "#ed791b", 粉: "#dc488c" };
+export interface Preferences {
+  themeMode: "system" | "dark" | "light";
+  colorSource: "dynamic" | "preset" | "custom";
+  palette: keyof typeof palettes;
+  dynamicColor: string;
+  customColor: string;
+  glass: "off" | "light" | "medium" | "strong";
+  autoHideTabBar: boolean;
+  homeMode: "all" | "single" | "multiple"; homeIds: string[]; order: string[]; hiddenHomeIds: string[]; hiddenSections: string[]; sectionOrder: Record<string, string[]>; searchMode: "all" | "single" | "multiple"; searchIds: string[]; searchGroupId: string; mature: boolean; playbackFallback: boolean; autoNext: boolean; homeAutoPlay: boolean; groups: PluginGroup[]; chipOrder: string[]; sourceOrder: string[]; blacklist: string[]; cardRatio: CardRatio; cardRatioBySource: Record<string, CardRatio | "auto"> }
+const defaults: Preferences = {
+  themeMode: "dark", colorSource: "preset", palette: "蓝", dynamicColor: palettes.蓝,
+  customColor: palettes.蓝, glass: "medium", autoHideTabBar: true,
+  homeMode: "all", homeIds: [], order: [], hiddenHomeIds: [], hiddenSections: [], sectionOrder: {}, searchMode: "all", searchIds: [], searchGroupId: "", mature: false, playbackFallback: true, autoNext: true, homeAutoPlay: true, groups: [], chipOrder: [], sourceOrder: [], blacklist: [], cardRatio: "16:9", cardRatioBySource: {} };
 function readPreferences(): Preferences {
   try {
     const raw = JSON.parse(localStorage.getItem("hpp.preferences") || "{}"), p = { ...defaults };
+    p.themeMode = ["system", "dark", "light"].includes(raw.themeMode) ? raw.themeMode :
+      localStorage.getItem("hpp.theme") === '"light"' ? "light" : "dark";
+    if (["dynamic", "preset", "custom"].includes(raw.colorSource)) p.colorSource = raw.colorSource;
+    if (typeof raw.palette === "string" && Object.prototype.hasOwnProperty.call(palettes, raw.palette)) p.palette = raw.palette as keyof typeof palettes;
+    for (const key of ["dynamicColor", "customColor"] as const)
+      if (typeof raw[key] === "string" && /^#[0-9a-f]{6}$/i.test(raw[key])) p[key] = raw[key];
+    if (["off", "light", "medium", "strong"].includes(raw.glass)) p.glass = raw.glass;
+    p.autoHideTabBar = raw.autoHideTabBar !== false;
     for (const key of ["homeMode", "searchMode"] as const) if (["all", "single", "multiple"].includes(raw[key])) p[key] = raw[key];
     for (const key of ["homeIds", "searchIds", "order", "hiddenHomeIds", "hiddenSections", "chipOrder", "sourceOrder", "blacklist"] as const) if (Array.isArray(raw[key])) p[key] = [...new Set<string>(raw[key].filter((v: unknown) => typeof v === "string"))];
     if (raw.sectionOrder && typeof raw.sectionOrder === "object" && !Array.isArray(raw.sectionOrder)) p.sectionOrder = Object.fromEntries(Object.entries(raw.sectionOrder).filter(([,v]) => Array.isArray(v)).map(([id,v]) => [id, [...new Set((v as unknown[]).filter((id): id is string => typeof id === "string"))]]));

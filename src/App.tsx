@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useStore, type Tab, type Page } from "./store";
 import { isMobile } from "./environment";
 import { DesktopRail, DesktopTitleBar } from "./components/DesktopChrome";
 import ResizeHandles from "./components/ResizeHandles";
 import Plugins from "./pages/Plugins";
-import { HostProvider, useHost } from "./plugins/HostContext";
+import { HostProvider, palettes, useHost, type Preferences } from "./plugins/HostContext";
 import { mergeOrder } from "./plugins/groups";
 import { BrowseFrame, PluginRecommendations, PluginCategory, PluginSearch, SearchSourceTree } from "./plugins/BrowsePages";
 import PluginMediaDetail from "./plugins/PluginMediaDetail";
@@ -31,8 +31,59 @@ import { addPluginListener, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { stopAllPreviews } from "./plugins/previewBus";
 export default function App() { return <HostProvider><SettingsAutoSync/><Application/></HostProvider>; }
+function useAppearance({themeMode, colorSource, palette, dynamicColor, customColor, glass}: Preferences) {
+  const {theme, setTheme} = useStore();
+  useLayoutEffect(() => {
+    if (themeMode !== "system") {
+      setTheme(themeMode);
+      return;
+    }
+    const system = window.matchMedia("(prefers-color-scheme: dark)");
+    const apply = () => setTheme(system.matches ? "dark" : "light");
+    apply();
+    system.addEventListener("change", apply);
+    return () => system.removeEventListener("change", apply);
+  }, [themeMode, setTheme]);
+
+  const seed = colorSource === "preset" ? palettes[palette] : colorSource === "dynamic" ? dynamicColor : customColor;
+  useLayoutEffect(() => {
+    const rgb = parseInt(seed.slice(1), 16);
+    const r = (rgb >> 16) / 255, g = ((rgb >> 8) & 255) / 255, b = (rgb & 255) / 255;
+    const max = Math.max(r,g,b), min = Math.min(r,g,b), delta = max - min;
+    /* 色相要归一化到 0~360：部分自定义颜色（如 #e04080）算出来是负的，
+       虽然浏览器会宽容处理，但写进 CSS 变量时还是给规范值。 */
+    const hue = ((!delta ? 0 : 60 * (max === r ? (g-b)/delta : max === g ? (b-r)/delta+2 : (r-g)/delta+4)) % 360 + 360) % 360;
+    const lightness = (max + min) / 2;
+    const saturation = delta ? 100 * delta / (1 - Math.abs(2 * lightness - 1)) : 0;
+    const dark = theme === "dark";
+    const tone = (l: number, s = 1, alpha = 1) =>
+      `hsl(${hue} ${Math.min(100, saturation*s)}% ${l}% / ${alpha})`;
+    const style = document.documentElement.style;
+    const put = (name: string, color: string) => style.setProperty("--p-" + name, color);
+    const luminance = [r,g,b].map(c => c <= .04045 ? c/12.92 : ((c+.055)/1.055)**2.4);
+    const brightness = .2126*luminance[0] + .7152*luminance[1] + .0722*luminance[2];
+    const keepSeed = colorSource === "custom" && (dark ? brightness >= .46 : brightness <= .13);
+    const primary = keepSeed ? lightness*100 : dark ? 78 : 33 - 7*g;
+    [94, 81, 62, 39, 21].forEach((l,i) => put("accent-"+(i+1), tone(l, .65+i*.09)));
+    put("primary", keepSeed ? seed : tone(primary));
+    put("on-primary", dark ? tone(9,.45) : tone(100));
+    put("pc", dark ? "var(--p-accent-5)" : "var(--p-accent-1)");
+    put("on-pc", dark ? "var(--p-accent-1)" : "var(--p-accent-5)");
+    put("tint", tone(primary, 1, dark ? .16 : .12));
+    put("glow", tone(primary, 1, dark ? .28 : .19));
+    const chroma = colorSource === "dynamic" ? .32 : .12;
+    const levels = dark ? [8,11,15,18,21,26] : [93,97,99,95,91,86];
+    ["canvas","bg","s1","s2","s3","s4"].forEach((name,i) => put(name,tone(levels[i],chroma)));
+    put("mut", tone(dark ? 78 : 33, .12));
+    put("dim", tone(dark ? 66 : 40, .1));
+    style.setProperty("--hg-glass", tone(dark ? 17 : 99, chroma, {off:1,light:.93,medium:.84,strong:.73}[glass]));
+    document.documentElement.dataset.glass = glass;
+  }, [theme, seed, colorSource, glass]);
+}
+
 function Application() {
   const app=useStore(),host=useHost(),[collapsed,setCollapsed]=useState(false),top=app.stack[app.stack.length-1];
+  useAppearance(host.prefs);
   const backRef=useRef(()=>{}),fwdRef=useRef(()=>{});
   backRef.current=()=>{if(runBack(10))return;if(app.fs){app.setFs(false);return;}if(document.fullscreenElement){void document.exitFullscreen();return;}if(runBack())return;if(app.stack.length)app.pop();else if(app.tab!=="home")app.setTab("home");else void invoke("plugin:app|exit",{code:0}).catch(()=>{});};
   fwdRef.current=()=>{app.forward();};
@@ -115,7 +166,7 @@ function Application() {
       <div className="absolute inset-0" inert={app.tab!=="home"||!!top} hidden={app.tab!=="home"||!!top} style={{bottom:isMobile&&!top&&!app.fs&&!app.clean&&!app.watching?"calc(40px + var(--sab, 0px))":0}}>
         <ImmersiveHome active={app.tab==="home"&&!top} open={open} manage={manage} settings={()=>app.push({kind:"settings"})}/>
       </div>
-      <div className="absolute inset-0" inert={!!top} hidden={app.tab==="home"} style={{bottom:isMobile&&!top?"calc(40px + var(--sab, 0px))":0}}>
+      <div className="absolute inset-0" inert={!!top} hidden={app.tab==="home"} style={{bottom:isMobile&&!top?"var(--hg-tab-inset, calc(40px + var(--sab, 0px)))":0}}>
         {visitedTabs.includes("category")&&<div className="absolute inset-0" hidden={app.tab!=="category"} inert={app.tab!=="category"||!!top}><PluginCategory open={open} manage={manage} openContent={(kind,pluginId)=>app.push({kind,pluginId})}/></div>}
         {visitedTabs.includes("search")&&<div className="absolute inset-0" hidden={app.tab!=="search"} inert={app.tab!=="search"||!!top}><PluginSearch open={open} manage={manage}/></div>}
         {visitedTabs.includes("profile")&&<div className="absolute inset-0" hidden={app.tab!=="profile"} inert={app.tab!=="profile"||!!top}><LibraryPage open={open} manage={manage} settings={()=>app.push({kind:"settings"})}/></div>}
@@ -129,7 +180,7 @@ function Application() {
       {host.authPrompt&&<div className="hpp-global-auth" role="status"><span>{host.authPrompt.message}</span><button onClick={()=>manage(host.authPrompt?.id)}>前往插件登录</button><button onClick={host.clearAuth}>关闭</button></div>}
       {pendingUpdates(host.updates).length>0&&!top&&<div className="hpp-global-updates" role="status"><span>{pendingUpdates(host.updates).length} 个插件有更新{host.updates.policy.autoInstall?"，将在播放结束后安装":""}</span><button onClick={()=>manage()}>查看插件更新</button></div>}
     </main></div>
-    {isMobile&&!top&&!app.fs&&!app.clean&&!app.watching&&<TabBar/>}
+    {isMobile&&!top&&!app.fs&&!app.clean&&!app.watching&&<TabBar key={app.tab}/>}
     {app.platform==="windows"&&<ResizeHandles/>}
   </div>;
 }
@@ -154,6 +205,40 @@ function MediaPage({pluginId,mediaId,onBack,manage,active,start,autoPlay,onSwitc
 
 function TabBar() {
   const { tab, setTab, theme } = useStore();
+  const { prefs: { autoHideTabBar } } = useHost();
+  const [hidden, setHidden] = useState(false);
+  useEffect(() => {
+    if (!autoHideTabBar || tab === "home") return;
+    let active: HTMLElement | null = null, last = 0, distance = 0, previousMax = 0;
+    const scrollAreas = ".mobile-split-body, .refined-search-scroll, .hpp-scroll";
+    const initial = new Map<Element, number>();
+    document.querySelectorAll(scrollAreas).forEach(el => initial.set(el, el.scrollTop));
+    const onScroll = (event: Event) => {
+      const el = event.target;
+      if (!(el instanceof HTMLElement) || !el.matches(scrollAreas) ||
+          !el.closest(".refined-mobile") || el.closest("[hidden], [inert]")) return;
+      const max = el.scrollHeight - el.clientHeight;
+      const y = Math.max(0, Math.min(el.scrollTop, max));
+      if (el !== active) {
+        active = el;
+        last = initial.get(el) ?? 0;
+        previousMax = max;
+        distance = 0;
+      }
+      // Expanding the viewport can clamp scrollTop at the end of the list.
+      if (max < previousMax) last = Math.min(last, max);
+      previousMax = max;
+      const delta = y-last;
+      initial.set(el, y);
+      last = y;
+      if (distance*delta < 0) distance = 0;
+      distance += delta;
+      if (y <= 4 || distance < -12) setHidden(false);
+      else if (distance > 22 && y > 32 && max > 48) setHidden(true);
+    };
+    document.addEventListener("scroll", onScroll, true);
+    return () => document.removeEventListener("scroll", onScroll, true);
+  }, [autoHideTabBar, tab]);
   const items: { k: Tab; label: string }[] = [
     { k: "home", label: "首页" },
     { k: "search", label: "搜索" },
@@ -166,12 +251,12 @@ function TabBar() {
   const overVideo = tab === "home";
   const lightBar = !overVideo && theme === "light";
   return (
-    <nav className="hg-tabbar absolute bottom-0 inset-x-0 z-30"
+    <nav className="hg-tabbar absolute bottom-0 inset-x-0 z-30" data-hidden={autoHideTabBar && hidden} data-home={overVideo}
       style={{
         paddingBottom: "var(--sab, 0px)",
-        background: lightBar ? "rgba(250, 250, 250, .97)" : overVideo ? "#000000" : "#141414",
+        background: overVideo ? "rgba(0,0,0,1)" : "var(--hg-glass)",
         borderTop: lightBar ? "1px solid rgba(0,0,0,.08)" : overVideo ? "none" : "1px solid rgba(255,255,255,.07)",
-        boxShadow: lightBar ? "0 -2px 14px rgba(0,0,0,.05)" : "none",
+        boxShadow: overVideo ? "none" : "var(--hg-glass-shadow)",
       }}>
       <div className="h-[40px] flex items-center px-1">
         {items.map(({ k, label }) => {

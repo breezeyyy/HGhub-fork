@@ -1,17 +1,9 @@
-/* Scoped to the five redesigned pages; immersive home and playback retain their own tokens. */
 .refined-page {
-  --p-bg:#1b1b1b; --p-s1:#232323; --p-s2:#2a2a2a; --p-s3:#323232; --p-s4:#3b3b3b;
-  --p-on:#f3f3f3; --p-mut:#b4b4b4; --p-dim:#7f7f7f; --p-primary:#62c6f2;
-  --p-on-primary:#04283a; --p-tint:rgba(98,198,242,.14); --surface-border:rgba(255,255,255,.08);
-  --r-sm:4px; --r-md:6px; --r-lg:8px; --r-ctl:4px;
-  background:var(--p-bg); color:var(--p-on);
+  --surface-border: rgba(255,255,255,.08);
+  background: var(--p-bg);
+  color: var(--p-on);
 }
-.theme-light .refined-page {
-  --p-bg:#f2f0ea; --p-s1:#faf8f2; --p-s2:#efede7; --p-s3:#e6e3dc; --p-s4:#dbd7cf;
-  --p-on:#1a1a1a; --p-mut:#5a5a5a; --p-dim:#8b8b8b; --p-primary:#0a6ac0;
-  --p-on-primary:#fff; --p-tint:rgba(10,106,192,.11); --surface-border:rgba(0,0,0,.08);
-}
-.theme-light :is(.win-titlebar,.win-sidebar) {--p-canvas:#eeece6;--p-bg:#f2f0ea;--p-s1:#faf8f2;--p-s2:#efede7;--p-s3:#e6e3dc;--p-s4:#dbd7cf}
+.theme-light .refined-page { --surface-border: rgba(0,0,0,.08); }
 .category-source-bar {display:flex;align-items:center;gap:8px;padding:0 32px 12px;min-width:0;flex-shrink:0}
 .refined-page .category-source-bar>.hpp-provider-tabs {flex:1;min-width:0;padding:3px;min-height:40px;scroll-padding-inline:3px;overscroll-behavior-x:contain}
 .refined-page .category-source-bar>.category-scroll-arrow {width:32px;height:32px;padding:0;flex-shrink:0;background:var(--p-s1);border:1px solid var(--surface-border);border-radius:var(--r-sm)}
@@ -1054,3 +1046,84 @@
 .hg-episode-skeleton { position: absolute; inset: 0; overflow: hidden;
   /* 骨架层撑满整块舞台，默认 stretch 会把每行拉到和整页一样高，中间出现大片空白 */
   align-content: start; grid-auto-rows: max-content; }
+
+/* Shared appearance */
+:root {
+  --hg-glass-blur: 16px;
+  --hg-glass-filter: blur(var(--hg-glass-blur)) saturate(145%);
+  --hg-glass-edge: rgba(255,255,255,.14);
+  --hg-glass-shade: rgba(0,0,0,.18);
+  --hg-glass-shadow: inset 0 0 0 1px var(--hg-glass-edge), 0 4px 16px var(--hg-glass-shade);
+  --hg-wash: radial-gradient(ellipse at 8% 0%, var(--p-tint), transparent 55%);
+}
+html.theme-light {
+  --hg-glass-edge: rgba(255,255,255,.93);
+  --hg-glass-shade: rgba(24,32,50,.10);
+}
+html[data-glass="light"] { --hg-glass-blur: 7px; }
+html[data-glass="strong"] { --hg-glass-blur: 26px; }
+html[data-glass="off"] {
+  --hg-glass-filter: none;
+  --hg-glass-shadow: none;
+  --hg-wash: none;
+}
+
+.win-root, .win-root .refined-page { background-image: var(--hg-wash); }
+
+.win-root :is(.win-titlebar, .win-sidebar, .win-caption-tool, .win-search-launch),
+.win-root .refined-page :is(.hpp-header, .refined-search-heading, .refined-search-console,
+  .refined-search-console form, .search-scope-trigger, .refined-scope, .browse-filters,
+  .category-source-tools, .hpp-content-entries, .hg-synopsis, .hpp-playlists,
+  .hpp-library-tabs, .library-control-bar, .hpp-library-plugins, .mobile-source-rail,
+  .refined-category-directory nav, .refined-settings-group > section, .legacy-settings > .bg-s1),
+.win-root :is(.hpp-scope-groups, .refined-scope-segments, .refined-category-directory, .hpp-provider-tabs) button:not([aria-pressed="true"]),
+.win-root .hpp-scope:not(.refined-scope .hpp-scope) {
+  background-color: var(--hg-glass);
+  -webkit-backdrop-filter: var(--hg-glass-filter);
+  backdrop-filter: var(--hg-glass-filter);
+  box-shadow: var(--hg-glass-shadow);
+}
+.win-root :is(.win-caption-tool, .win-search-launch):hover,
+.win-root :is(.hpp-scope-groups, .refined-scope-segments, .refined-category-directory, .hpp-provider-tabs) button:not([aria-pressed="true"]):hover {
+  background-color: var(--p-tint);
+}
+.refined-page .hg-palette {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-evenly;
+  padding: 12px;
+  gap: 8px;
+}
+.refined-page .hg-palette button {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px var(--hg-glass-edge);
+}
+.refined-page .hg-palette button[aria-pressed="true"] {
+  box-shadow: 0 0 0 3px var(--p-s1), 0 0 0 5px var(--p-primary);
+}
+.hg-color {
+  width: 52px;
+  height: 34px;
+  padding: 2px;
+  border-radius: var(--r-sm);
+  background: var(--p-s3);
+  cursor: pointer;
+}
+
+.hg-tabbar[data-home="false"] {
+  -webkit-backdrop-filter: var(--hg-glass-filter);
+  backdrop-filter: var(--hg-glass-filter);
+  transition: transform 220ms cubic-bezier(.2,.7,.2,1);
+}
+.hg-tabbar[data-hidden="true"]:not(:focus-visible):not(:has(:focus-visible)) {
+  transform: translateY(105%);
+  pointer-events: none;
+}
+.win-root:has(> .hg-tabbar[data-hidden="true"]:not(:has(:focus-visible))) {
+  --hg-tab-inset: var(--sab, 0px);
+}
+@media (prefers-reduced-motion: reduce) {
+  .hg-tabbar[data-home="false"] { transition: none; }
+}

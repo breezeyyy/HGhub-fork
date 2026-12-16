@@ -197,7 +197,7 @@ export default function SettingsSync() {
   return (
     <div className="refined-settings-group">
       <h2 className="text-[10.5px] font-semibold text-dim tracking-wide px-1 mt-4 mb-1.5">设置同步</h2>
-      <section className="rounded-(--r-md) bg-s2 divide-y divide-s3">
+      <section className="rounded-(--r-md) bg-s2">
         <div className="px-3.5 py-3">
           <div className="flex items-center gap-3">
             <span className="shrink-0 w-8 h-8 rounded-full bg-s3 flex items-center justify-center text-primary">
@@ -325,7 +325,7 @@ export default function SettingsSync() {
       </section>
 
       <h2 className="text-[10.5px] font-semibold text-dim tracking-wide px-1 mt-4 mb-1.5">同步</h2>
-      <section className="rounded-(--r-md) bg-s2 divide-y divide-s3">
+      <section className="rounded-(--r-md) bg-s2">
         {SYNC_ITEMS.map((item) => (
           <div className="flex items-center gap-3 px-3.5 py-3" key={item.key}>
             <div className="flex-1 min-w-0">

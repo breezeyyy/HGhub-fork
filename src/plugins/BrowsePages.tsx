@@ -1,3 +1,4 @@
+import { useTabPanel } from "./useTabPanel";
 import { isMobile } from "../environment";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { cardMinFor, cardRatioFor, ratioCss, useHost, type PluginGroup } from "./HostContext";
@@ -148,7 +149,7 @@ function MobileCategory({visible,current,selected,setSelected,groups,prefs,setPr
   const catKey=`m:${current?.meta.id||""}`;
   const [tree,setTree]=useState<Category[]>([]),[cat,setCatState]=useState("");
   const setCat=(id:string)=>{ if(id)categoryViewSelection.set(catKey,id);else categoryViewSelection.delete(catKey); setCatState(id); };
-  const request=usePluginRequests(),bodyRef=useRef<HTMLDivElement>(null),railRef=useRef<HTMLElement>(null);
+  const request=usePluginRequests(),bodyRef=useTabPanel(JSON.stringify([current?.meta.id,cat])),railRef=useRef<HTMLElement>(null);
   const hasCatalog=!!current?.methods.includes("catalog.getCategories");
   useEffect(()=>{
     setTree([]);setCatState(categoryViewSelection.get(`m:${current?.meta.id||""}`)||"");
@@ -162,7 +163,6 @@ function MobileCategory({visible,current,selected,setSelected,groups,prefs,setPr
     return()=>{live=false;};
   },[current?.meta.id,current?.revision,hasCatalog]);
   // 换源或换分类都回到顶部，否则会停在上一批的滚动位置
-  useEffect(()=>{bodyRef.current?.scrollTo({top:0});},[current?.meta.id,cat]);
   /* 同一时间只展开一个源的分类（手风琴）：换源后把展开的那一组滚进可视区，
      否则源很多时展开的分类可能在屏幕外，用户会以为没反应。 */
   useEffect(()=>{
@@ -222,11 +222,7 @@ function CategoryOverview({plugin,open}:{plugin:InstalledPlugin;open:OpenMedia})
   // 占位块也要用这个源的比例，否则 3:4 的源会先铺一排 16:9 的骨架再跳成竖版
   const overviewRatio=cardRatioFor(hostPrefs,plugin.meta.id);
   const content=selected?<CategorySource plugin={plugin} open={open} initialCategory={selected.id} title={selected.label}/>:<><Notice error={error}/>{error&&<button onClick={()=>setAttempt(v=>v+1)}>重试分类</button>}{busy?<CategoryOverviewSkeleton ratio={overviewRatio}/>:tree.map(category=><CategoryPreview key={category.id} plugin={plugin} category={category} open={open} all={()=>setSelected(category)}/>)}{!busy&&!error&&!tree.length&&<div className="hpp-empty"><IGrid size={36}/><h2>这里还没有分类</h2><p>片源暂未提供分类内容。</p></div>}{!!tree.length&&<p className="hpp-end-note">— 已展示全部分类 —</p>}</>;
-  const resultsRef=useRef<HTMLDivElement>(null);
-  useEffect(()=>{
-    const scroller=resultsRef.current?.closest<HTMLElement>(".hpp-scroll, .refined-category-results");
-    if(scroller)scroller.scrollTop=0;
-  },[selected]);
+  const resultsRef=useTabPanel(selectedId);
   return <div className="refined-category-layout"><aside className="refined-category-directory"><h2>分类目录</h2><nav aria-label="分类目录">{busy&&!tree.length?Array.from({length:10},(_,i)=><span className="hpp-skeleton category-dir-skeleton" key={i}/>):<><button aria-pressed={!selected} onClick={()=>setSelected(null)}><IGrid size={18}/>全部概览</button>{tree.map(c=><button key={c.id} aria-pressed={selected?.id===c.id} onClick={()=>setSelected(c)}><span><strong>{c.label}</strong><small>{childPreview(c)}</small></span><IChevR size={14}/></button>)}</>}</nav></aside><div className="refined-category-results" ref={resultsRef} style={{"--hg-card-ratio":ratioCss(overviewRatio),"--hg-card-min":`${cardMinFor(app.cardSize,overviewRatio)}px`} as React.CSSProperties}>{content}</div></div>;
 }
 /** 分类目录还没回来时的占位：保持和真实布局一样的「左侧目录 + 右侧分区卡片」，
@@ -393,7 +389,7 @@ export function PluginSearch({open,manage}:{open:OpenMedia;manage:()=>void}) {
   useEffect(()=>{let live=true;setSuggest([]);const p=prefs.searchMode==="single"?chosen[0]:undefined;const timer=window.setTimeout(()=>{if(query.trim()&&p?.methods.includes("search.suggest"))void suggestRequest<string[]>("call",{id:p.meta.id,method:"search.suggest",args:{query}}).then(r=>{if(live)setSuggest(r);}).catch(()=>{});},300);return()=>{live=false;clearTimeout(timer);suggestRequest.cancelAll();};},[query,ids,prefs.searchMode]);
   /* 清空关键词/换检索词后回到顶部：卡片消失但还停在半截，
      想看搜索历史或来源列表还得自己往上滚。 */
-  useEffect(()=>{scrollRef.current?.scrollTo({top:0});},[submitted]);
+  useEffect(()=>{if(isMobile)scrollRef.current?.scrollTo({top:0});},[submitted]);
   useEffect(()=>{
     request.cancelAll();epoch.current++;setPages({});setErrors({});setBusy({});setSubmitted(query.trim());
     /* 换来源会重跑一次检索，但不要把「当前正在看哪个来源」重置成全部 ——
@@ -427,8 +423,10 @@ export function PluginSearch({open,manage}:{open:OpenMedia;manage:()=>void}) {
   };
   const search=(q=query)=>{q=q.trim();if(!q||!chosen.length)return;setQuery(q);setHistory(old=>[q,...old.filter(h=>h!==q)].slice(0,20));request.cancelAll();const n=++epoch.current;locks.current.clear();consumed.current.clear();seenIds.current.clear();failedCursors.current.clear();searchFilters.current=values;setSubmitted(q);setPages({});setErrors({});setWarnings({});setBusy({});setChoice(null);setSuggest([]);setTab("all");setRunId(v=>v+1);for(const p of chosen)void load(p,q,n);};
   useEffect(()=>{if(submitted)search(submitted);},[JSON.stringify(values),ids,submitted]);
-  const hits=chosen.flatMap(p=>(pages[p.meta.id]?.items||[]).map(item=>({pluginId:p.meta.id,item}))),groups=mergeSearch(hits);
-  const visibleGroups=tab==="all"?groups:hits.filter(h=>h.pluginId===tab).map(h=>[h]);
+  const {hits,groups}=useMemo(()=>{
+    const hits=chosen.flatMap(p=>(pages[p.meta.id]?.items||[]).map(item=>({pluginId:p.meta.id,item})));
+    return {hits,groups:mergeSearch(hits)};
+  },[pages,ids]);
   // 有结果、还在搜、或者报错的源都要留在标签栏/左侧源列表里：
   // 报错的源以前被过滤掉，标签会自己跳回「全部」，看起来就是「选中的源没了」。
   // 报错的排到最后，别把正常出结果的源挤下去；没有结果也没报错的仍然不显示。
@@ -436,6 +434,7 @@ export function PluginSearch({open,manage}:{open:OpenMedia;manage:()=>void}) {
     .filter(p=>busy[p.meta.id]||(pages[p.meta.id]?.items.length||0)>0||!!errors[p.meta.id])
     .sort((a,b)=>Number(!!errors[a.meta.id])-Number(!!errors[b.meta.id]));
   const effectiveTab=tab!=="all"&&!resultSources.some(p=>p.meta.id===tab)?"all":tab;
+  const visibleGroups=useMemo(()=>effectiveTab==="all"?groups:hits.filter(h=>h.pluginId===effectiveTab).map(h=>[h]),[effectiveTab,groups,hits]);
   const activeSources=effectiveTab==="all"?resultSources:resultSources.filter(p=>p.meta.id===effectiveTab);
   const loading=activeSources.some(p=>busy[p.meta.id]);
   const failing=activeSources.filter(p=>!!errors[p.meta.id]);
@@ -448,8 +447,7 @@ export function PluginSearch({open,manage}:{open:OpenMedia;manage:()=>void}) {
     })),groups.length);
   },[sourceSig]);
   /* 换源/换关键词后右侧回到顶部，否则会停在上一批的滚动位置。 */
-  const bodyRef=useRef<HTMLDivElement>(null);
-  useEffect(()=>{bodyRef.current?.scrollTo({top:0});},[effectiveTab,submitted]);
+  const panelRef=useTabPanel(JSON.stringify([effectiveTab,runId,viewMode]));
   /* 左侧树换源时把「选择内容来源」的浮层收起来 */
   useEffect(()=>{setChoice(null);},[tab]);
   const clear=()=>{request.cancelAll();suggestRequest.cancelAll();epoch.current++;setQuery("");setSubmitted("");setPages({});setErrors({});setWarnings({});setBusy({});setChoice(null);setSuggest([]);setTab("all");inputRef.current?.focus();};
@@ -466,7 +464,7 @@ export function PluginSearch({open,manage}:{open:OpenMedia;manage:()=>void}) {
       <button type="button" aria-label="搜索来源与筛选" aria-expanded={showScope} onClick={()=>setShowScope(v=>!v)} className="w-11 h-11 shrink-0 rounded-(--r-sm) flex items-center justify-center bg-primary text-on-primary pressable elev-2"><ISettings size={19}/></button>
     </div>
     {isMobile&&<button className="search-scope-trigger" aria-expanded={showScope} onClick={()=>setShowScope(v=>!v)}><ISettings size={15}/><span>搜索范围</span><strong>{prefs.searchMode==="all"?"综合 · 全部 "+chosen.length+" 个来源":"已选 "+chosen.length+" 个来源"}</strong><IChevR size={14}/></button>}
-    <div ref={scrollRef} className={"refined-search-scroll flex-1 min-h-0 scroll-y px-4 pb-6"+(isMobile&&submitted?" has-split":"")+(isMobile&&showScope?" has-scope":"")}>
+    <div ref={isMobile?scrollRef:panelRef} className={"refined-search-scroll flex-1 min-h-0 scroll-y px-4 pb-6"+(isMobile&&submitted?" has-split":"")+(isMobile&&showScope?" has-scope":"")}>
       <div className={`legacy-search-options refined-scope ${showScope?"is-open":""}`}><Scope kind="search" plugins={available} idsOverride={scopeIds} open={showScope} toggle={()=>setShowScope(v=>!v)}/><FilterControls filters={filters} values={values} change={setValues}/></div>
       {!!suggest.length&&query!==submitted&&<div className="flex flex-wrap gap-2 mb-3" aria-label="搜索建议">{suggest.map(s=><button className="px-3 h-8 rounded-(--r-ctl) bg-s3 text-xs text-on pressable" key={s} onClick={()=>search(s)}>{s}</button>)}</div>}
       {!submitted?<div className="refined-search-idle"><div className="refined-search-recents">
@@ -485,7 +483,7 @@ export function PluginSearch({open,manage}:{open:OpenMedia;manage:()=>void}) {
             <button aria-pressed={effectiveTab==="all"} className={effectiveTab==="all"?"on":""} onClick={()=>{setTab("all");setChoice(null);}}><span className="rail-name">全部</span><small>{groups.length}</small></button>
             {resultSources.map(p=><button key={p.meta.id} aria-pressed={effectiveTab===p.meta.id} className={effectiveTab===p.meta.id?"on":""} onClick={()=>{setTab(p.meta.id);setChoice(null);}}><span className="rail-name">{p.meta.name}</span><small>{busy[p.meta.id]?"…":errors[p.meta.id]?"失败":pages[p.meta.id]?.items.length||0}</small></button>)}
           </nav>}
-          <div className={isMobile?"mobile-split-body":""} ref={bodyRef}>
+          <div className={isMobile?"mobile-split-body":""} ref={isMobile?panelRef:null}>
             <div className="refined-results-toolbar"><div className="text-[11.5px] text-mut mt-1 mb-2.5" aria-live="polite">「{submitted}」共 <span className="text-primary font-bold">{visibleGroups.length}</span> 条结果{loading?" · 搜索中…":""}</div><div className="refined-view-toggle" aria-label="结果显示方式"><button aria-pressed={viewMode==="grid"} onClick={()=>setViewMode("grid")}>海报网格</button><button aria-pressed={viewMode==="detail"} onClick={()=>setViewMode("detail")}>详细卡片</button></div></div>
             {choice?<div className="hpp-source-choice legacy-search-options"><div className="flex items-center justify-between mb-3"><h2 className="text-sm font-bold">选择内容来源</h2><button onClick={()=>setChoice(null)} className="text-primary text-xs">返回搜索</button></div>{choice.map(h=><button className="block w-full text-left p-3 mb-2 bg-s3 rounded-(--r-ctl) text-xs" key={h.pluginId+h.item.id} onClick={()=>open(h.pluginId,h.item.id,h.item.episodeCount===1)}>{sources.find(p=>p.meta.id===h.pluginId)?.meta.name} · {h.item.title}</button>)}</div>:
               <SearchPosters viewMode={isMobile?"mobile":viewMode} resetKey={runId} groups={visibleGroups} names={Object.fromEntries(sources.map(p=>[p.meta.id,p.meta.name]))} open={openGroup}/>}

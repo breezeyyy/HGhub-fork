@@ -337,7 +337,6 @@ input[type="range"].hg-range::-webkit-slider-thumb { -webkit-appearance: none; w
 .desktop-browse-inline {
   display: flex; flex-direction: column; gap: 9px; align-items: center;
   padding-bottom: 14px; margin-bottom: 4px;
-  border-bottom: 1px solid rgba(255,255,255,.10);
 }
 .desktop-browse-inline button {
   width: 40px; height: 40px; display: grid; place-items: center; border-radius: 50%;
@@ -401,8 +400,8 @@ input[type="range"].hg-range::-webkit-slider-thumb { -webkit-appearance: none; w
   position: absolute; right: 0; bottom: calc(100% + 12px); z-index: 40;
   width: 232px; max-height: min(70vh, 520px); overflow-y: auto;
   padding: 12px; border-radius: 12px;
-  background: rgba(20,23,28,.98); border: 1px solid rgba(255,255,255,.1);
-  box-shadow: 0 14px 44px rgba(0,0,0,.6);
+  background: rgba(20,23,28,.98);
+  box-shadow: 0 10px 30px rgba(0,0,0,.28);
   animation: hg-quality-pop-in .14s ease both;
 }
 .player-quality-pop-head { display: flex; align-items: center; justify-content: space-between; padding: 0 4px 8px; }
@@ -499,8 +498,8 @@ input[type="range"].hg-range::-webkit-slider-thumb { -webkit-appearance: none; w
   position: absolute; bottom: calc(100% + 8px); z-index: 30;
   width: 168px; transform: translateX(-50%);
   border-radius: 8px; overflow: hidden; pointer-events: none;
-  background: rgba(12,15,19,.94); border: 1px solid rgba(255,255,255,.12);
-  box-shadow: 0 10px 30px rgba(0,0,0,.55);
+  background: rgba(12,15,19,.94);
+  box-shadow: 0 8px 24px rgba(0,0,0,.24);
 }
 .desktop-seek-preview-frame {
   display: flex; align-items: center; justify-content: center;
@@ -522,8 +521,7 @@ input[type="range"].hg-range::-webkit-slider-thumb { -webkit-appearance: none; w
 /* —— 右侧停靠面板 —— */
 .desktop-dock {
   background: var(--p-s1); color: var(--p-on);
-  box-shadow: -20px 0 60px rgba(0,0,0,.5);
-  border-left: 1px solid rgba(255,255,255,.06);
+  box-shadow: -10px 0 36px rgba(0,0,0,.2);
 }
 
 /* —— 影院模式：隐藏侧栏阴影，内容更宽 —— */
@@ -546,11 +544,6 @@ input[type="range"].hg-range::-webkit-slider-thumb { -webkit-appearance: none; w
   border-radius: 12px;
   transform: translateZ(0);
 }
-.player-surface::after {
-  content: ""; position: absolute; inset: 0; pointer-events: none; z-index: 30;
-  border-radius: 12px;
-  box-shadow: inset 0 0 0 1px rgba(255,255,255,.055);
-}
 .player-surface .player-root,
 .player-root { background: #15181d; }
 
@@ -569,9 +562,8 @@ input[type="range"].hg-range::-webkit-slider-thumb { -webkit-appearance: none; w
   position: absolute; top: 0; right: 0; bottom: 0; width: 0; z-index: 40;
   background: var(--p-s1); overflow: hidden;
   transition: width .3s cubic-bezier(.2,0,0,1);
-  border-left: 1px solid rgba(255,255,255,.05);
 }
-.desktop-dock-panel.is-open { width: 372px; box-shadow: -14px 0 40px rgba(0,0,0,.35); }
+.desktop-dock-panel.is-open { width: 372px; box-shadow: -10px 0 30px rgba(0,0,0,.18); }
 
 .desktop-dock-inner { width: 372px; height: 100%; display: flex; flex-direction: column; }
 /* —— 吃瓜图文正文 —— */
@@ -647,6 +639,6 @@ html.theme-light .article-body { color: rgba(20,24,30,.82); }
 .hg-quality-item.is-disabled { color: #767d87; }
 .hg-quality-item.is-disabled em { background: #555c66; }
 .hg-quality-note { padding: 10px 14px 0; font-size: 12px; line-height: 1.5; color: #8a919b; }
-.hg-quality-advanced { margin-top: 14px; border-top: 1px solid rgba(255,255,255,.08); padding-top: 6px; }
+.hg-quality-advanced { margin-top: 14px; padding-top: 6px; }
 .hg-quality-advanced summary { cursor: pointer; padding: 8px 0; font-size: 12px; color: #9aa3af; }
 .hg-quality-advanced[open] summary { color: #c8ced8; }

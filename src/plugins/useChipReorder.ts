@@ -1,4 +1,4 @@
-import { useRef, useState, type PointerEvent } from "react";
+import { useEffect, useRef, useState, type PointerEvent } from "react";
 
 /**
  * 胶囊长按拖拽排序。短按照常点击；按住 350ms 后进入拖拽，
@@ -15,11 +15,27 @@ export function useChipReorder(onReorder: (ids: string[]) => void) {
   const clearTimer = () => {
     if (timer.current !== null) { window.clearTimeout(timer.current); timer.current = null; }
   };
-  const wasDragged = () => dragging.current;
+  const blockDragScroll = useRef((event: TouchEvent) => {
+    if (dragging.current && event.cancelable) event.preventDefault();
+  }).current;
+  const release = () => {
+    clearTimer();
+    start.current?.el.removeEventListener("touchmove", blockDragScroll);
+    start.current = null;
+  };
+  useEffect(() => release, []);
+  const wasDragged = () => {
+    const result = dragging.current;
+    dragging.current = false;
+    return result;
+  };
 
   const onPointerDown = (id: string) => (e: PointerEvent<HTMLElement>) => {
-    if (e.button !== 0) return;
-    clearTimer();
+    if (e.button !== 0 || !e.isPrimary) return;
+    release();
+    if (e.pointerType === "touch") {
+      e.currentTarget.addEventListener("touchmove", blockDragScroll, { passive: false });
+    }
     start.current = { id, x: e.clientX, y: e.clientY, pointerId: e.pointerId, el: e.currentTarget };
     dragging.current = false;
     timer.current = window.setTimeout(() => {
@@ -31,22 +47,23 @@ export function useChipReorder(onReorder: (ids: string[]) => void) {
 
   const onPointerMove = (e: PointerEvent<HTMLElement>) => {
     const s = start.current;
-    if (!s) return;
+    if (!s || e.pointerId !== s.pointerId) return;
     // 还没进入长按就明显移动了 → 当成普通滚动/点击，取消计时。
-    if (!dragging.current && Math.hypot(e.clientX - s.x, e.clientY - s.y) > 8) { clearTimer(); start.current = null; return; }
+    if (!dragging.current && Math.hypot(e.clientX - s.x, e.clientY - s.y) > 8) { release(); return; }
     if (!dragging.current) return;
     const el = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>("[data-chip-id]");
     const id = el?.dataset.chipId;
-    if (id && id !== s.id && id !== overId) setOverId(id);
+    if (id !== overId) setOverId(id ?? null);
   };
 
-  const finish = () => {
-    clearTimer();
+  const finish = (event: PointerEvent<HTMLElement>) => {
     const s = start.current;
-    if (dragging.current && s) {
+    if (!s || event.pointerId !== s.pointerId) return;
+    release();
+    if (dragging.current && event.type === "pointerup") {
       if (s.el.hasPointerCapture(s.pointerId)) s.el.releasePointerCapture(s.pointerId);
       const target = overId && overId !== s.id ? overId : null;
-      const strip = target ? document.querySelector(`[data-chip-id="${CSS.escape(target)}"]`)?.parentElement : null;
+      const strip = target ? s.el.parentElement : null;
       if (strip) {
         const ids = Array.from(strip.querySelectorAll<HTMLElement>("[data-chip-id]"))
           .map(el => el.dataset.chipId).filter((id): id is string => !!id);
@@ -57,10 +74,8 @@ export function useChipReorder(onReorder: (ids: string[]) => void) {
         }
       }
     }
-    start.current = null;
     setDragId(null); setOverId(null);
-    // click 在 pointerup 之后同步触发，先让 onClick 看到 dragging 再清零。
-    window.setTimeout(() => { dragging.current = false; }, 0);
+    if (event.type === "pointercancel") dragging.current = false;
   };
 
   const chipProps = (id: string) => ({

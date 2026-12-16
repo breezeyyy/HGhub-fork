@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { IBack, IStar, IStarF, Logo } from "../icons";
 import { pluginError } from "./client";
 import { cardMinFor, cardRatioFor, coverFitFor, ratioCss, useHost } from "./HostContext";
@@ -33,17 +33,28 @@ export default function MediaDetailPage({ pluginId, mediaId, playlistId, onBack,
   const gridRef = useRef<HTMLDivElement | null>(null);
   const goPage = (next: number) => { if (next === page) return; setSwitching(true); setPage(next); };
   const goList = (id: string) => { if (id === list?.id) return; setSwitching(true); setSelectedList(id); setPage(0); };
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!switching) return;
-    let ticks = 0;
-    const timer = window.setInterval(() => {
-      ticks += 1;
-      const images = [...(gridRef.current?.querySelectorAll("img") || [])];
-      const ready = images.length === 0 || images.every(image => image.complete);
-      if ((ready && ticks > 2) || ticks > 15) { window.clearInterval(timer); setSwitching(false); }
-    }, 60);
-    return () => window.clearInterval(timer);
-  }, [switching]);
+    const images = gridRef.current?.querySelectorAll<HTMLImageElement>("img:not([aria-hidden])");
+    const pending = new Set(Array.from(images || []).filter(image => !image.complete));
+    if (!pending.size) { setSwitching(false); return; }
+    const finish = (event: Event) => {
+      pending.delete(event.target as HTMLImageElement);
+      if (!pending.size) setSwitching(false);
+    };
+    for (const image of pending) {
+      image.addEventListener("load", finish);
+      image.addEventListener("error", finish);
+    }
+    const timer = window.setTimeout(() => setSwitching(false), 960);
+    return () => {
+      window.clearTimeout(timer);
+      images?.forEach(image => {
+        image.removeEventListener("load", finish);
+        image.removeEventListener("error", finish);
+      });
+    };
+  }, [switching, page, selectedList]);
   const watchStatus = useWorkWatchStatus();
   useEffect(() => {
     let live = true;

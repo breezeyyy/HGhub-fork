@@ -1,5 +1,6 @@
 import { IPlayF } from "../icons";
 import { fmtTime } from "../format";
+import { cardDurationKey, useRememberedDuration } from "./cardDurations";
 import { useEffect, useRef, useState } from "react";
 import type { ImageRef, MediaItem } from "./protocol";
 import { pluginCommand, releaseMedia } from "./client";
@@ -16,14 +17,18 @@ const assetKey = (asset: ImageRef) => JSON.stringify(asset);
 /** 标题取前 n 个字符。用 Array.from 按码点切，emoji 开头的标题不会只剩半个字。 */
 export const titleChars = (title: string, n = 2) => Array.from(title).slice(0, n).join("");
 
-/** 卡片右下角的时长。多集作品不在卡片上显示——进详情页后每个分集各自标时长。 */
+/** 多集作品不在卡片上显示时长——进详情页后每个分集各自标时长。 */
+export const isMultiCard = (item: MediaItem) => (item.episodeCount ?? 0) > 1 || (item.totalEpisodes ?? 0) > 1;
+/** 卡片右下角的时长：列表数据优先，其次用预览时记住的结果。 */
 export function durationForCard(item: MediaItem, fallback?: number) {
-  if ((item.episodeCount ?? 0) > 1 || (item.totalEpisodes ?? 0) > 1) return undefined;
+  if (isMultiCard(item)) return undefined;
   const seconds = item.durationSec ?? fallback;
   return seconds && Number.isFinite(seconds) && seconds > 0 ? seconds : undefined;
 }
-export function DurationBadge({ seconds }: { seconds?: number }) {
-  return seconds && seconds > 0 ? <b className="hg-duration-badge">{fmtTime(seconds)}</b> : null;
+export function DurationBadge({ seconds, cacheKey }: { seconds?: number; cacheKey?: string }) {
+  const remembered = useRememberedDuration(cacheKey);
+  const value = seconds && seconds > 0 ? seconds : remembered;
+  return value && value > 0 ? <b className="hg-duration-badge">{fmtTime(value)}</b> : null;
 }
 
 /** 源返回的 type 大多是英文裸值（movie / tv），直接铺在标题下面很怪，这里转成中文。 */
@@ -215,7 +220,7 @@ export default function MediaCards({ pluginId, items, open, landscape=false }: {
         stopAll();open(item);
       });
     };
-    return <button className="hpp-media-card" key={`${item.id}-${index}`} title={item.title} onClick={click} aria-label={preview?`${item.title} · 预览中，再次点击播放`:mayPreview(item)?`${item.title} · 点击预览，再点播放`:`${item.title}`}><div className="hpp-poster" data-fit={fit}>{cover?<>{fit==="contain"&&<CoverImage src={cover} title={item.title} className="hg-cover-fill" fill/>}<CoverImage src={cover} title={item.title}/></>:<span>{titleChars(item.title)}</span>}{item.badge&&<small>{item.badge}</small>}<WatchBadge status={watchStatus(pluginId,item)}/><DurationBadge seconds={durationForCard(item)}/>{preview&&<CardPreview pluginId={pluginId} mediaId={item.id} onNotSingle={()=>{setPreviewing(old=>old.filter(id=>id!==item.id));open(item);}} onKind={m=>setMultiIds(old=>m?(old.includes(item.id)?old:[...old,item.id]):old.filter(id=>id!==item.id))} onFail={()=>{setPreviewing(old=>old.filter(id=>id!==item.id));setPreviewFailed(old=>old.includes(item.id)?old:[...old,item.id]);}}/>}</div><strong>{item.title}</strong>{meta?<p>{meta}</p>:null}</button>;
+    return <button className="hpp-media-card" key={`${item.id}-${index}`} title={item.title} onClick={click} aria-label={preview?`${item.title} · 预览中，再次点击播放`:mayPreview(item)?`${item.title} · 点击预览，再点播放`:`${item.title}`}><div className="hpp-poster" data-fit={fit}>{cover?<>{fit==="contain"&&<CoverImage src={cover} title={item.title} className="hg-cover-fill" fill/>}<CoverImage src={cover} title={item.title}/></>:<span>{titleChars(item.title)}</span>}{item.badge&&<small>{item.badge}</small>}<WatchBadge status={watchStatus(pluginId,item)}/><DurationBadge seconds={durationForCard(item)} cacheKey={isMultiCard(item) ? undefined : cardDurationKey(pluginId, item.id)}/>{preview&&<CardPreview pluginId={pluginId} mediaId={item.id} onNotSingle={()=>{setPreviewing(old=>old.filter(id=>id!==item.id));open(item);}} onKind={m=>setMultiIds(old=>m?(old.includes(item.id)?old:[...old,item.id]):old.filter(id=>id!==item.id))} onFail={()=>{setPreviewing(old=>old.filter(id=>id!==item.id));setPreviewFailed(old=>old.includes(item.id)?old:[...old,item.id]);}}/>}</div><strong>{item.title}</strong>{meta?<p>{meta}</p>:null}</button>;
   })}</div>;
 }
 
@@ -254,7 +259,7 @@ export function RowCard({ v, pluginId, onOpen, cover, ratio = "16 / 9", status }
           {badgeLabel&&<span className="rounded-md px-1.5 py-0.5 text-[8.5px] font-bold brand-grad">{badgeLabel}</span>}
         </div>
         <WatchBadge status={status}/>
-        <DurationBadge seconds={durationForCard(v)}/>
+        <DurationBadge seconds={durationForCard(v)} cacheKey={isMultiCard(v) ? undefined : cardDurationKey(pluginId, v.id)}/>
         {previewing&&<CardPreview pluginId={pluginId} mediaId={v.id} onNotSingle={()=>{setPreviewing(false);onOpen();}} onKind={setMulti} onFail={()=>{setPreviewing(false);setPreviewFailed(true);}}/>}
       </div>
       <div className="mt-1.5 font-medium text-on row-card-title">{v.title}</div>

@@ -1,6 +1,7 @@
 import { memo, useEffect, useRef, useState } from "react";
 import { IHeartF, IPlayF } from "../icons";
-import { DurationBadge, durationForCard, mayPreview, titleChars, useAssetUrls } from "./MediaCards";
+import { cardDurationKey } from "./cardDurations";
+import { DurationBadge, durationForCard, isMultiCard, mayPreview, titleChars, useAssetUrls } from "./MediaCards";
 import CardPreview from "./CardPreview";
 import { STOP_PREVIEWS } from "./previewBus";
 import { cardMinFor, cardRatioFor, coverFitFor, ratioCss, useHost } from "./HostContext";
@@ -56,7 +57,7 @@ const SourcePosters = memo(function SourcePosters({ pluginId, posters, name, ope
 
       {badge && <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded-md text-[9px] font-bold brand-grad elev-1">{badge}</span>}
       {plays !== undefined && <span className="absolute top-1.5 right-1.5 flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-black/45 backdrop-blur-sm text-[9px] font-semibold text-white/90"><IPlayF size={9}/>{count(plays)}</span>}
-      <DurationBadge seconds={durationForCard(v)}/>
+      <DurationBadge seconds={durationForCard(v)} cacheKey={isMultiCard(v) ? undefined : cardDurationKey(pluginId, v.id)}/>
       {preview && <CardPreview pluginId={pluginId} mediaId={v.id} onNotSingle={() => activate(v, group, false)} onKind={m => markMulti(v.id, m)} onFail={() => drop(v.id)} />}
       </div>
       <div className="px-1 pb-2 pt-1.5">

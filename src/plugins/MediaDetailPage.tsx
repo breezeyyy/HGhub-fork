@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { IBack, IStar, IStarF, Logo } from "../icons";
 import { pluginError } from "./client";
 import { cardMinFor, cardRatioFor, coverFitFor, ratioCss, useHost } from "./HostContext";
+import { cardDurationKey } from "./cardDurations";
 import { DurationBadge, titleChars, useAssetUrls } from "./MediaCards";
 import CardPreview from "./CardPreview";
 import { STOP_PREVIEWS } from "./previewBus";
@@ -222,7 +223,7 @@ function EpisodeCard({ pluginId, mediaId, playlistId, episode, page, fallbackPos
       {cover && !failed && <img src={cover} alt="" onError={() => setFailed(true)}/>}
       <small>{episode.locked ? "不可用" : status === "completed" ? "已看完" : status === "watched" ? "看过" : label}</small>
       <WatchBadge status={status}/>
-      <DurationBadge seconds={episode.durationSec}/>
+      <DurationBadge seconds={episode.durationSec} cacheKey={cardDurationKey(pluginId, mediaId, episode.id)}/>
       {previewing && active && <CardPreview pluginId={pluginId} mediaId={mediaId} episodeId={episode.id} playlistId={playlistId}
         onNotSingle={() => { setPreviewing(false); play(); }} onKind={() => {}} onFail={() => { setPreviewing(false); setFailed(true); }}/>}
     </div>

@@ -7,7 +7,8 @@ import { useHost, libraryKey, type LibraryEntry } from "./HostContext";
 import { onPluginAuthFailure, onPluginAuthSuccess, pluginCommand, pluginError, type InstalledPlugin } from "./client";
 import { invoke } from "@tauri-apps/api/core";
 import { usePluginRequests } from "./usePluginRequests";
-import { DurationBadge, durationForCard, mayPreview, titleChars, useAssetUrls } from "./MediaCards";
+import { cardDurationKey } from "./cardDurations";
+import { DurationBadge, durationForCard, isMultiCard, mayPreview, titleChars, useAssetUrls } from "./MediaCards";
 import { cardRoute } from "./cardRoute";
 import { useStore } from "../store";
 import CardPreview from "./CardPreview";
@@ -511,7 +512,7 @@ function LibraryCard({entry,open,history,fail,compact=false,selection,onMenu,lib
     onContextMenu={e=>{ e.preventDefault(); /* 手机长按已经由 pressStart 处理；原生 contextmenu 晚几百毫秒再用另一组坐标开一次，菜单会瞬间跳走 */ if(!isMobile) onMenu(entry,e.clientX,e.clientY,coverSrc); }}>
     {selection&&<label className="history-selection"><input type="checkbox" aria-label={"选择历史 · "+entry.item.title} checked={selection.checked} disabled={selection.disabled} onChange={e=>selection.change(e.target.checked)}/>选择</label>}
     <button className="hpp-library-cover" aria-label={canPreview?(previewing?"预览中，再次点击播放":"点击预览片段"):(history?"继续观看":"查看作品")} disabled={!plugin?.methods.includes("media.getDetail")} onClick={activate}>
-      <div className="hpp-poster"><span>{titleChars(entry.item.title)}</span>{coverSrc&&!imgFailed&&<img src={coverSrc} alt="" loading="eager" onError={()=>setImgFailed(true)}/>}{!compact&&<small>{badge}</small>}{progress?.durationSec&&<progress max={progress.durationSec} value={progress.positionSec}/>}<DurationBadge seconds={durationForCard(entry.item, progress?.durationSec)}/>
+      <div className="hpp-poster"><span>{titleChars(entry.item.title)}</span>{coverSrc&&!imgFailed&&<img src={coverSrc} alt="" loading="eager" onError={()=>setImgFailed(true)}/>}{!compact&&<small>{badge}</small>}{progress?.durationSec&&<progress max={progress.durationSec} value={progress.positionSec}/>}<DurationBadge seconds={durationForCard(entry.item, progress?.durationSec)} cacheKey={isMultiCard(entry.item) ? undefined : cardDurationKey(entry.pluginId, entry.mediaId)}/>
         {previewing&&<CardPreview pluginId={entry.pluginId} mediaId={entry.mediaId} onNotSingle={()=>{setPreviewing(false);open(entry.pluginId,entry.mediaId);}} onKind={setMulti} onFail={()=>{setPreviewing(false);setPreviewFailed(true);}}/>}
       </div>
       <h3>{entry.item.title}</h3>

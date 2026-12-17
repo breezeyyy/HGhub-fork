@@ -5,6 +5,7 @@ import { pluginCommand, releaseMedia, type PreparedMedia } from "./client";
 import { readMetadata } from "./metadataCache";
 import { useHost } from "./HostContext";
 import { hlsPlaybackPath } from "./mediaCapabilities";
+import { cardDurationKey, rememberCardDuration } from "./cardDurations";
 import { PAUSE_PREVIEWS, STOP_PREVIEWS } from "./previewBus";
 import { isMobile } from "../environment";
 import type { MediaDetail } from "./protocol";
@@ -92,6 +93,7 @@ export default function CardPreview({
     let timer: number | null = null;
     let seekTimer: number | null = null;
     const requestIds: string[] = [];
+    const durationKey = cardDurationKey(pluginId, mediaId, requested.current.episodeId);
 
     /* 预览的「该不该出声」统一由这两处决定：是否在视口里、窗口是否在前台。
        任何一处变成否就暂停并停掉拉流（手机上滚动浏览时这点流量很实际），
@@ -152,6 +154,10 @@ export default function CardPreview({
            结果大部分剧集/长视频源点一下就直接跳走，看不到片段。
            现在只要有可播的这一集就预览；真的拿不到才交回卡片走详情页。 */
         if (!episode) { failed.current(); return; }
+        /* 详情/分集可能直接带片长（例如 51吃瓜 页面里的 VideoObject duration），
+           比等视频元数据更快，也让没带时长的列表卡在预览期间就有角标。 */
+        const detailDuration = episode.durationSec ?? (wanted.episodeId ? undefined : detail?.durationSec);
+        if (detailDuration) rememberCardDuration(durationKey, detailDuration);
         kind.current(!!detail?.playlists?.some(pl => pl.next || pl.episodes.length > 1));
 
         const prepare = (reason: string) => call<PreparedMedia>("media.prepare", {
@@ -168,6 +174,8 @@ export default function CardPreview({
         }
         if (disposed) { releaseMedia(prepared.sessionId); return; }
         session = prepared.sessionId;
+        const preparedDuration = prepared.playback.durationSec;
+        if (preparedDuration) rememberCardDuration(durationKey, preparedDuration);
 
         const video = videoRef.current;
         if (!video) return;
@@ -236,6 +244,7 @@ export default function CardPreview({
           if (started || disposed) return;
           started = true;
           const duration = video.duration;
+          if (Number.isFinite(duration) && duration > 0) rememberCardDuration(durationKey, duration);
           offsets = planSegments(duration);
           // 太短的片子没法跳切，直接从头循环
           if (!offsets) {

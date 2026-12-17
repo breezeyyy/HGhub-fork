@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useHost, libraryKey, type LocalProgress } from "./HostContext";
+import { cardRatioFor, useHost, libraryKey, type LocalProgress } from "./HostContext";
 import { pluginCommand, pluginError, releaseMedia, onPluginAuthSuccess, onPluginAuthFailure, type InstalledPlugin, type PreparedMedia, type PlaybackChoices } from "./client";
 import { NextEpisode } from './nextEpisode';
 import { playbackTiming } from './playbackTiming';
@@ -97,14 +97,14 @@ export default function PluginMediaDetail({ plugin, mediaId, onBack, manage, act
       setDetailRound(round => round + 1);
     }
     /* 多集作品改用独立详情页，不再盖一个弹窗在播放页上 */
-    app.push({ kind: "detail", pluginId: plugin.meta.id, mediaId, playlistId: playlist });
+    app.push({ kind: "detail", pluginId: plugin.meta.id, mediaId, playlistId: playlist, cover: detail?.cover || entryItem?.cover });
   };
   const [playlist, setPlaylist] = useState(""), [episode, setEpisode] = useState<Episode | null>(null);
   /* 从卡片点开的多集作品：详情拿到后直接把当前栈页换成新详情页，
      这样返回键回到列表，而不是退回一个盖着弹窗的播放页。 */
   useEffect(() => {
     if (!detail || singleEpisode || !detailOpen || homePreview || fullPlayback || start || autoPlay || !active) return;
-    app.replace({ kind: "detail", pluginId: plugin.meta.id, mediaId, playlistId: playlist });
+    app.replace({ kind: "detail", pluginId: plugin.meta.id, mediaId, playlistId: playlist, cover: detail.cover || entryItem?.cover });
   }, [detail, singleEpisode, detailOpen, homePreview, fullPlayback, start, autoPlay, active, plugin.meta.id, mediaId, playlist]);
 
   const [media, setMedia] = useState<PreparedMedia | null>(null), [busy, setBusy] = useState(false);
@@ -379,7 +379,7 @@ export default function PluginMediaDetail({ plugin, mediaId, onBack, manage, act
     else { setEpisode(null); if (old) setError("无法唯一对齐季集编号，请重新选集。"); }
   };
   const resume = entry?.lastProgress;
-  const cover = detail?.cover || entryItem?.cover;
+  const cover = detail?.cover || entry?.cover || entryItem?.cover || entry?.item.cover;
   const poster = useAssetUrls(plugin.meta.id, cover ? [cover] : [])[0];
   const previousEpisode = currentList?.episodes[(currentList?.episodes.findIndex(e=>e.id===episode?.id) ?? 0)-1];
   const nextEpisode = currentList?.episodes[(currentList?.episodes.findIndex(e=>e.id===episode?.id) ?? -1)+1];
@@ -527,7 +527,7 @@ export default function PluginMediaDetail({ plugin, mediaId, onBack, manage, act
       onPlaying={()=>{if(transitioning.current || (media?.sessionId!==session.current?.sessionId || media?.version!==session.current?.version))return;playing.current=true;viewing.current.started=true;progress.playing();prepareNext();}}
       onStopped={()=>{playing.current=false;prefetch.stopWarm();if(transitioning.current || (media?.sessionId!==session.current?.sessionId || media?.version!==session.current?.version))return;progress.pause();void save().catch(e=>setError(pluginError(e)));}}
       onEnded={()=>{if(transitioning.current || (media?.sessionId!==session.current?.sessionId || media?.version!==session.current?.version))return;viewing.current.status="completed";progress.end();void save().catch(()=>{});if(active&&host.prefs.autoNext){if(fullPlayback)void advanceEpisode(1);else presentation.onNext?.();}}} onFailure={failed}/>}
-    {detailOpen && detailSettled && !singleEpisode && active && <MediaDetailSheet item={detail || entryItem || null} poster={poster} source={plugin.meta.name}
+    {detailOpen && detailSettled && !singleEpisode && active && <MediaDetailSheet item={detail || entryItem || null} poster={poster} source={plugin.meta.name} coverRatio={cardRatioFor(host.prefs, plugin.meta.id)}
       favorite={!!entry?.favorite} onFavorite={favoriteAction} onClose={()=>{setDetailOpen(false);if(!homePreview&&!fullPlayback)onBack?.();}}
       onPlay={beginPlayback} busy={busy || !canPlay || !detail || (!media && !currentList?.episodes.some(ep=>!ep.locked) && !currentList?.next)}
       playLabel={busy ? "正在准备…" : episode ? `继续${episode.label || `第 ${episode.index} 集`}` : resume ? "继续观看" : "立即播放"}

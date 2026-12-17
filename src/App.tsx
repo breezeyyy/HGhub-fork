@@ -103,6 +103,20 @@ function Application() {
   /* 电脑端卡片标题允许拖选文字：选中的那一下不要顺带触发卡片点击（点别的卡片正常跳转） */
   useEffect(() => {
     if (isMobile) return;
+    /* body 是 user-select:none，点空白处（不可选中的区域）时浏览器不会自动收起选区，
+       高亮会一直留着，还会被下面的点击守卫当成「正在选字」把卡片点击吞掉。
+       按下时如果落点不在可选文本里，就主动清掉选区；落在标题/输入框里则交给浏览器拖选。 */
+    const onPointerDown = (e: PointerEvent) => {
+      const sel = window.getSelection();
+      if (!sel || sel.isCollapsed || !sel.toString().trim()) return;
+      const target = e.target instanceof Element ? e.target : null;
+      if (!target) return;
+      const style = getComputedStyle(target);
+      const selectable = style.userSelect === "text" || style.userSelect === "all"
+        || (style as CSSStyleDeclaration & { webkitUserSelect?: string }).webkitUserSelect === "text"
+        || !!target.closest("input,textarea,[contenteditable=true]");
+      if (!selectable) sel.removeAllRanges();
+    };
     const onClick = (e: MouseEvent) => {
       const sel = window.getSelection();
       if (!sel || sel.isCollapsed || !sel.toString().trim()) return;
@@ -111,8 +125,9 @@ function Application() {
       const anchor = sel.anchorNode instanceof Element ? sel.anchorNode : sel.anchorNode?.parentElement;
       if (anchor && card.contains(anchor)) { e.preventDefault(); e.stopPropagation(); }
     };
+    window.addEventListener("pointerdown", onPointerDown, true);
     window.addEventListener("click", onClick, true);
-    return () => window.removeEventListener("click", onClick, true);
+    return () => { window.removeEventListener("pointerdown", onPointerDown, true); window.removeEventListener("click", onClick, true); };
   }, []);
   // 自动同步重载后回到重载前的页签，别把人弹回启动页
   useEffect(()=>{
@@ -189,7 +204,7 @@ function Application() {
       {stackPages.map(page=>{
         const i=app.stack.findIndex(p=>p.key===page.key),inStack=i>=0,isTop=i===app.stack.length-1;
         return <div key={page.key} hidden={!inStack} inert={!inStack} className={`absolute inset-0 ${page.kind==="media"?"":"bg-bg"} ${isTop?"z-30":i===app.stack.length-2&&top?.kind==="media"&&!app.watching?"pointer-events-none":"invisible pointer-events-none"}`}>
-          {page.kind==="plugins"?<Plugins onBack={app.pop} focusId={page.focusId}/>:page.kind==="settings"?<ApplicationSettings onBack={app.pop}/>:page.kind==="section"?<SectionRoute {...page} open={open} onBack={app.pop}/>:page.kind==="detail"?<MediaDetailPage pluginId={page.pluginId} mediaId={page.mediaId} playlistId={page.playlistId} onBack={app.pop} open={(pluginId,mediaId,start)=>app.push({kind:"media",pluginId,mediaId,start})} active={isTop}/>:page.kind==="media"?<MediaPage pluginId={page.pluginId} mediaId={page.mediaId} start={page.start} autoPlay={page.autoPlay} onBack={app.pop} manage={manage} active={isTop} onSwitch={(pluginId,mediaId,start)=>app.replace({kind:"media",pluginId,mediaId,start})}/>:<ContentRoute page={page} active={isTop}/>}
+          {page.kind==="plugins"?<Plugins onBack={app.pop} focusId={page.focusId}/>:page.kind==="settings"?<ApplicationSettings onBack={app.pop}/>:page.kind==="section"?<SectionRoute {...page} open={open} onBack={app.pop}/>:page.kind==="detail"?<MediaDetailPage pluginId={page.pluginId} mediaId={page.mediaId} playlistId={page.playlistId} coverHint={page.cover} onBack={app.pop} open={(pluginId,mediaId,start)=>app.push({kind:"media",pluginId,mediaId,start})} active={isTop}/>:page.kind==="media"?<MediaPage pluginId={page.pluginId} mediaId={page.mediaId} start={page.start} autoPlay={page.autoPlay} onBack={app.pop} manage={manage} active={isTop} onSwitch={(pluginId,mediaId,start)=>app.replace({kind:"media",pluginId,mediaId,start})}/>:<ContentRoute page={page} active={isTop}/>}
         </div>;
       })}
       {host.authPrompt&&<div className="hpp-global-auth" role="status"><span>{host.authPrompt.message}</span><button onClick={()=>manage(host.authPrompt?.id)}>前往插件登录</button><button onClick={host.clearAuth}>关闭</button></div>}

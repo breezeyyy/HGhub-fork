@@ -1592,10 +1592,29 @@ html:not(.plat-android):not(.plat-ios) :is(
   user-select: text; -webkit-user-select: text; cursor: text;
 }
 
-/* 收藏页桌面端拖动排序 */
+/* 收藏页桌面端拖动排序：幽灵卡片跟随指针，原位变占位槽，其它卡片 FLIP 滑动交换 */
 .hpp-local-library.is-sortable .hpp-local-entry { cursor: grab; }
 .hpp-local-library.is-sorting { user-select: none; }
 .hpp-local-library.is-sorting .hpp-local-entry { cursor: grabbing; }
-.hpp-local-entry.is-dragging { opacity: .5; transform: scale(.97); }
-.hpp-local-entry.is-before { box-shadow: -4px 0 0 0 var(--p-primary); }
-.hpp-local-entry.is-after { box-shadow: 4px 0 0 0 var(--p-primary); }
+.hpp-local-entry.is-placeholder > * { visibility: hidden; }
+.hpp-local-entry.is-placeholder .hpp-poster {
+  visibility: visible;
+  background:
+    linear-gradient(135deg, color-mix(in srgb, var(--p-primary) 16%, transparent), transparent 62%),
+    var(--p-s2);
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--p-primary) 48%, transparent);
+}
+.hpp-local-entry.is-placeholder .hpp-poster > * { visibility: hidden; }
+.hpp-local-entry.is-placeholder .hpp-poster::after {
+  content: ""; position: absolute; inset: 10px; border-radius: calc(var(--r-md) - 6px);
+  border: 1.5px dashed color-mix(in srgb, var(--p-primary) 42%, transparent);
+}
+.hg-lib-drag-ghost {
+  position: fixed !important; left: 0; top: 0; z-index: 9999; margin: 0 !important;
+  pointer-events: none !important; will-change: transform; transform-origin: center center;
+  filter: drop-shadow(0 24px 30px rgba(0, 0, 0, .42)) drop-shadow(0 6px 10px rgba(0, 0, 0, .28));
+}
+.hg-lib-drag-ghost .hpp-poster {
+  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--p-primary) 70%, transparent);
+}
+.hg-lib-drag-ghost h3 { text-shadow: 0 1px 8px rgba(0, 0, 0, .35); }

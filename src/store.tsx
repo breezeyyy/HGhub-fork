@@ -2,9 +2,10 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 import { invoke } from "@tauri-apps/api/core";
 import { platform } from "./environment";
 import type { SourceStart } from "./plugins/sourceMatching";
+import type { ImageRef } from "./plugins/protocol";
 export type Tab = "home" | "category" | "search" | "profile";
 export type Theme = "dark" | "light";
-export type PageInput = { kind: "plugins"; focusId?: string } | { kind: "settings" } | { kind: "detail"; pluginId: string; mediaId: string; playlistId?: string } | { kind: "media"; pluginId: string; mediaId: string; start?: SourceStart; autoPlay?: boolean } | { kind: "section"; pluginId: string; sectionId: string; title?: string } | { kind: "live"; pluginId: string } | { kind: "articles"; pluginId: string } | { kind: "article"; pluginId: string; articleId: string } | { kind: "feed"; pluginId: string } | { kind: "recommendations"; pluginId: string };
+export type PageInput = { kind: "plugins"; focusId?: string } | { kind: "settings" } | { kind: "detail"; pluginId: string; mediaId: string; playlistId?: string; cover?: ImageRef } | { kind: "media"; pluginId: string; mediaId: string; start?: SourceStart; autoPlay?: boolean } | { kind: "section"; pluginId: string; sectionId: string; title?: string } | { kind: "live"; pluginId: string } | { kind: "articles"; pluginId: string } | { kind: "article"; pluginId: string; articleId: string } | { kind: "feed"; pluginId: string } | { kind: "recommendations"; pluginId: string };
 export type Page = PageInput & { key: string };
 function read<T>(key: string, fallback: T): T { try { return JSON.parse(localStorage.getItem(key) || "null") ?? fallback; } catch { return fallback; } }
 /** 自动模式下的卡片最小宽度（px），决定 4K 屏上一行能放几张。 */

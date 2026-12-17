@@ -11,7 +11,8 @@ import { buildCatalogue, episodeIdentity, progressByEpisode, type WatchStatus } 
 import { readMetadata } from "./metadataCache";
 import { usePluginRequests } from "./usePluginRequests";
 import { isMobile } from "../environment";
-import type { Episode, MediaDetail, Page, Playlist } from "./protocol";
+import { captureEpisodeFrame, episodeFrameKey, peekEpisodeFrame, watchEpisodeFrame } from "./episodeFrames";
+import type { Episode, ImageRef, MediaDetail, Page, Playlist } from "./protocol";
 import "./watch-status.css";
 
 type Open = (pluginId: string, mediaId: string, start?: { playlistId: string; episodeId: string }) => void;
@@ -21,8 +22,8 @@ type Open = (pluginId: string, mediaId: string, start?: { playlistId: string; ep
  * 头部是原来的简介/收藏/评分，下面把「集数按钮」换成作品卡片——
  * 和首页/分类卡片一样支持静音预览、看过角标，点开按指定集起播。
  */
-export default function MediaDetailPage({ pluginId, mediaId, playlistId, onBack, open, active }: {
-  pluginId: string; mediaId: string; playlistId?: string; onBack: () => void; open: Open; active: boolean;
+export default function MediaDetailPage({ pluginId, mediaId, playlistId, coverHint, onBack, open, active }: {
+  pluginId: string; mediaId: string; playlistId?: string; coverHint?: ImageRef; onBack: () => void; open: Open; active: boolean;
 }) {
   const host = useHost(), app = useStore(), request = usePluginRequests();
   const plugin = host.sources.find(p => p.meta.id === pluginId);
@@ -69,10 +70,11 @@ export default function MediaDetailPage({ pluginId, mediaId, playlistId, onBack,
   }, [plugin?.meta.id, plugin?.revision, mediaId, playlistId]);
 
   const cardRatio = cardRatioFor(host.prefs, pluginId), ratio = ratioCss(cardRatio), fit = coverFitFor(cardRatio);
-  const coverAsset = detail?.cover;
+  const entry = host.library.find(e => e.pluginId === pluginId && e.mediaId === mediaId);
+  /* 有些源（如分页版 51吃瓜）的多集详情不返回封面：依次退回主卡片带过来的封面、片库条目封面，别只剩一个占位图标 */
+  const coverAsset = detail?.cover || coverHint || entry?.cover || entry?.item.cover || entry?.item.backdrop;
   const urls = useAssetUrls(pluginId, coverAsset ? [coverAsset] : []);
   const poster = urls[0] || "";
-  const entry = host.library.find(e => e.pluginId === pluginId && e.mediaId === mediaId);
   const catalogue = useMemo(() => detail && buildCatalogue(detail.playlists), [detail]);
   const states = useMemo(() => progressByEpisode(catalogue ?? undefined, progressList(entry)), [catalogue, entry]);
   const playlists: Playlist[] = (detail?.playlists || []).filter(p => p.id === selectedList || (!selectedList && p.kind !== "extra"));
@@ -95,6 +97,9 @@ export default function MediaDetailPage({ pluginId, mediaId, playlistId, onBack,
   };
   const perPage = 50, maxPage = Math.max(0, Math.ceil(episodes.length / perPage) - 1);
   const shown = episodes.slice(page * perPage, (page + 1) * perPage);
+  /* 分集没有封面时截视频帧兜底：只对短列表（单篇多段视频那种几集的作品）开，
+     几十集的长剧集每集都去拉一段流截帧太费流量，继续用主封面兜底。 */
+  const captureFrames = episodes.length > 0 && episodes.length <= 12;
   const favorite = !!entry?.favorite;
   const toggleFavorite = () => {
     if (!detail) return;
@@ -110,7 +115,12 @@ export default function MediaDetailPage({ pluginId, mediaId, playlistId, onBack,
     </header>
     <div className="hpp-scroll"><div className="hpp-content">
       <section className="hg-detail-hero">
-        <div className="hg-detail-cover">{poster ? <img src={poster} alt=""/> : <Logo size={36}/>}</div>
+        <div className="hg-detail-cover" data-ratio={cardRatio} data-fit={fit}>
+          {poster ? <>
+            {fit === "contain" && <img src={poster} alt="" aria-hidden="true" className="hg-cover-fill"/>}
+            <img src={poster} alt=""/>
+          </> : <Logo size={36}/>}
+        </div>
         <div>
           <h2>{detail?.title || entry?.item.title || "正在读取作品…"}</h2>
           <p>{[detail?.year || entry?.item.year, detail?.episodeCount || entry?.item.episodeCount ? `共 ${detail?.episodeCount || entry?.item.episodeCount} 集` : "", plugin?.meta.name].filter(Boolean).join(" · ")}</p>
@@ -135,7 +145,7 @@ export default function MediaDetailPage({ pluginId, mediaId, playlistId, onBack,
             {shown.map((episode, index) =>
               <EpisodeCard key={episode.id} pluginId={pluginId} mediaId={mediaId} playlistId={list!.id}
                 episode={episode} page={page * perPage + index + 1}
-                fallbackPoster={poster} fit={fit}
+                fallbackPoster={poster} fit={fit} allowCapture={captureFrames}
                 status={states.get(episodeIdentity(catalogue ?? undefined, list!.id, episode.id))}
                 active={active}
                 open={open} />)}
@@ -151,9 +161,24 @@ export default function MediaDetailPage({ pluginId, mediaId, playlistId, onBack,
   </div>;
 }
 
-function EpisodeCard({ pluginId, mediaId, playlistId, episode, page, fallbackPoster, fit, status, active, open }: {
+/** 没有 thumbnail 的分集：卡片进入视口后截取视频里的一帧当封面（失败继续用主封面兜底）。 */
+function useEpisodeFrame(enabled: boolean, key: string | null, load: () => Promise<string | null>) {
+  const [frame, setFrame] = useState<string | null>(() => (key ? peekEpisodeFrame(key) : null));
+  const loadRef = useRef(load); loadRef.current = load;
+  useEffect(() => {
+    if (!key) { setFrame(null); return; }
+    const cached = peekEpisodeFrame(key);
+    if (cached) { setFrame(cached); return; }
+    setFrame(null);
+    if (!enabled) return;
+    return watchEpisodeFrame(key, () => loadRef.current(), url => setFrame(url));
+  }, [enabled, key]);
+  return frame;
+}
+
+function EpisodeCard({ pluginId, mediaId, playlistId, episode, page, fallbackPoster, fit, allowCapture, status, active, open }: {
   pluginId: string; mediaId: string; playlistId: string; episode: Episode; page: number;
-  fallbackPoster: string; fit: "cover" | "contain"; status?: WatchStatus; active: boolean; open: Open;
+  fallbackPoster: string; fit: "cover" | "contain"; allowCapture: boolean; status?: WatchStatus; active: boolean; open: Open;
 }) {
   const [previewing, setPreviewing] = useState(false), [failed, setFailed] = useState(false);
   // 全局停预览（进播放页、换页签、换片源）时把状态收回来，否则卡片会停在「预览中」但画面是黑的
@@ -162,9 +187,25 @@ function EpisodeCard({ pluginId, mediaId, playlistId, episode, page, fallbackPos
     window.addEventListener(STOP_PREVIEWS, stop);
     return () => window.removeEventListener(STOP_PREVIEWS, stop);
   }, []);
+  const hasThumb = !!episode.thumbnail;
   const assets = episode.thumbnail ? [episode.thumbnail] : [];
   const urls = useAssetUrls(pluginId, assets);
-  const cover = urls[0] || fallbackPoster;
+  /* 分集没有封面（单篇多段视频那种）：滚进视口后静默从视频里截一帧，截不到再退回主封面 */
+  const cardRef = useRef<HTMLButtonElement | null>(null);
+  const [nearView, setNearView] = useState(false);
+  const frameKey = allowCapture && !hasThumb && !episode.locked ? episodeFrameKey(pluginId, mediaId, episode.id) : null;
+  useEffect(() => {
+    const el = cardRef.current;
+    if (!el || !frameKey || !active) return;
+    if (typeof IntersectionObserver === "undefined") { setNearView(true); return; }
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) { setNearView(true); observer.disconnect(); }
+    }, { rootMargin: "180px" });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [frameKey, active]);
+  const frame = useEpisodeFrame(nearView && active && !!frameKey, frameKey, () => captureEpisodeFrame(pluginId, mediaId, playlistId, episode.id));
+  const cover = urls[0] || frame || fallbackPoster;
   const label = episode.label || (episode.episodeNumber !== undefined ? `第 ${episode.episodeNumber} 集` : `第 ${page} 集`);
   const play = () => open(pluginId, mediaId, { playlistId, episodeId: episode.id });
   const click = () => {
@@ -172,7 +213,7 @@ function EpisodeCard({ pluginId, mediaId, playlistId, episode, page, fallbackPos
     if (failed || episode.locked) { play(); return; }
     setPreviewing(true);
   };
-  return <button className="hpp-media-card hg-episode-card" disabled={episode.locked} title={episode.lockReason || episode.title || label}
+  return <button ref={cardRef} className="hpp-media-card hg-episode-card" disabled={episode.locked} title={episode.lockReason || episode.title || label}
     aria-label={previewing ? `${label} · 预览中，再次点击播放` : `${label} · 点击预览，再点播放`}
     onClick={click}>
     <div className="hpp-poster" data-fit={fit}>

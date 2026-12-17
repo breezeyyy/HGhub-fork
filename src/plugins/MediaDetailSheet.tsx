@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { IClose, IPlayF, IStar, IStarF, Logo } from "../icons";
 import { registerBackHandler } from "../back";
+import { coverFitFor, type CardRatio } from "./HostContext";
 import type { MediaDetail, MediaItem } from "./protocol";
 
 /** The same decision surface is used by discovery, search and the library. */
-export default function MediaDetailSheet({ item, poster, source, favorite, onFavorite, onClose, onPlay, playLabel, busy, error, onRetry, children }: {
+export default function MediaDetailSheet({ item, poster, source, favorite, onFavorite, onClose, onPlay, playLabel, busy, error, onRetry, coverRatio = "3:4", children }: {
   item: MediaDetail | MediaItem | null; poster?: string; source: string; favorite: boolean;
   onFavorite: () => void; onClose: () => void; onPlay: () => void; playLabel: string;
-  busy: boolean; error: string; onRetry: () => void; children: ReactNode;
+  busy: boolean; error: string; onRetry: () => void; coverRatio?: CardRatio; children: ReactNode;
 }) {
+  const coverFit = coverFitFor(coverRatio);
   const ref = useRef<HTMLDialogElement>(null), close = useRef(onClose);
   close.current = onClose;
   const [expanded, setExpanded] = useState(false);
@@ -27,7 +29,7 @@ export default function MediaDetailSheet({ item, poster, source, favorite, onFav
         <button aria-label="关闭详情" onClick={onClose} autoFocus><IClose size={22}/></button>
       </div></header>
       <div className="hg-detail-scroll">
-        <div className="hg-detail-hero"><div className="hg-detail-cover">{poster ? <img src={poster} alt=""/> : <Logo size={36}/>}</div>
+        <div className="hg-detail-hero"><div className="hg-detail-cover" data-ratio={coverRatio} data-fit={coverFit}>{poster ? <>{coverFit === "contain" && <img src={poster} alt="" aria-hidden="true" className="hg-cover-fill"/>}<img src={poster} alt=""/></> : <Logo size={36}/>}</div>
           <div><h1>{item?.title || "正在读取作品…"}</h1><p>{[item?.year, item?.episodeCount ? `共 ${item.episodeCount} 集` : item?.badge, source].filter(Boolean).join(" · ")}</p>
             {item?.score !== undefined && <strong className="hg-detail-score">★ {item.score.toFixed(1)} <small>分</small></strong>}
             <div className="hg-detail-tags">{item?.tags?.map(tag => <span key={tag}>{tag}</span>)}</div>

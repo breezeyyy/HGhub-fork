@@ -199,7 +199,7 @@ export default function MediaCards({ pluginId, items, open, landscape=false }: {
          单集才在卡片上播片段。 */
       const plugin=host.plugins.find(p=>p.meta.id===pluginId);
       void cardRoute(plugin,item).then(route=>{
-        if(route==="detail"){app.push({kind:"detail",pluginId,mediaId:item.id});return;}
+        if(route==="detail"){app.push({kind:"detail",pluginId,mediaId:item.id,cover:item.cover||item.backdrop});return;}
         if(mayPreview(item)){setPreviewing(old=>old.includes(item.id)?old:[...old,item.id]);return;}
         stopAll();open(item);
       });
@@ -228,7 +228,7 @@ export function RowCard({ v, pluginId, onOpen, cover, ratio = "16 / 9", status }
     /* 多集直接进详情页，单集保持原位预览 */
     const plugin=host.plugins.find(p=>p.meta.id===pluginId);
     void cardRoute(plugin,v).then(route=>{
-      if(route==="detail"){app.push({kind:"detail",pluginId,mediaId:v.id});return;}
+      if(route==="detail"){app.push({kind:"detail",pluginId,mediaId:v.id,cover:v.cover||v.backdrop});return;}
       setPreviewing(true);
     });
   };

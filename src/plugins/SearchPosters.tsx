@@ -95,7 +95,7 @@ export default function SearchPosters({ groups, names, open, viewMode = "grid", 
     const hit = group[0];
     const plugin = host.plugins.find(p => p.meta.id === hit.pluginId);
     void cardRoute(plugin, v).then(route => {
-      if (route === "detail") { app.push({ kind: "detail", pluginId: hit.pluginId, mediaId: v.id }); return; }
+      if (route === "detail") { app.push({ kind: "detail", pluginId: hit.pluginId, mediaId: v.id, cover: v.cover || v.backdrop }); return; }
       if (mayPreview(v)) { setPreviewing(old => [...old, v.id]); return; }
       setPreviewing([]); open(group);
     });

@@ -81,8 +81,14 @@
 .hg-detail-heading button[aria-pressed=true]{color:var(--p-primary)}
 .hg-detail-scroll{flex:1;min-height:0;overflow:auto;padding:0 24px 12px;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--p-s4) transparent}
 .hg-detail-hero{display:flex;gap:18px;align-items:flex-start;margin-bottom:18px}
-.hg-detail-cover{width:104px;aspect-ratio:3/4;flex-shrink:0;border-radius:14px;background:var(--p-s3);overflow:hidden;display:grid;place-items:center;color:var(--p-mut)}
+.hg-detail-cover{--hg-detail-ratio:3 / 4;--hg-detail-w:104px;position:relative;width:var(--hg-detail-w);aspect-ratio:var(--hg-detail-ratio);flex-shrink:0;border-radius:14px;background:var(--p-s3);overflow:hidden;display:grid;place-items:center;color:var(--p-mut)}
+/* 左上角封面跟随该源的卡片比例：横版用 16:9 宽图，竖版 3:4 / 2:3 维持窄条 */
+.hg-detail-cover[data-ratio="16:9"]{--hg-detail-ratio:16 / 9;--hg-detail-w:224px}
+.hg-detail-cover[data-ratio="3:4"]{--hg-detail-ratio:3 / 4;--hg-detail-w:104px}
+.hg-detail-cover[data-ratio="2:3"]{--hg-detail-ratio:2 / 3;--hg-detail-w:104px}
 .hg-detail-cover img{width:100%;height:100%;object-fit:cover}
+.hg-detail-cover[data-fit="contain"]>img.hg-cover-fill{position:absolute;inset:0;object-fit:cover;filter:blur(22px) brightness(.62) saturate(1.1);transform:scale(1.22)}
+.hg-detail-cover[data-fit="contain"]>img:not(.hg-cover-fill){position:relative;object-fit:contain}
 .hg-detail-hero h1{font-size:24px;font-weight:750;line-height:1.35;margin:0 0 10px}
 .hg-detail-hero p{font-size:12px;color:var(--p-mut);line-height:1.7;margin-bottom:10px}
 .hg-detail-score{display:block;font-size:17px;color:var(--p-primary);margin-bottom:10px}
@@ -137,7 +143,8 @@
   .hg-sheet-handle{display:block;width:36px;height:4px;border-radius:4px;background:var(--p-s4);margin:10px auto 0;flex-shrink:0}
   .hg-detail-heading{padding:18px 20px 22px}
   .hg-detail-scroll{padding:0 20px 12px}
-  .hg-detail-cover{width:96px}
+  .hg-detail-cover{--hg-detail-w:96px}
+  .hg-detail-cover[data-ratio="16:9"]{--hg-detail-w:164px}
   .hg-detail-hero{gap:15px}
   .hg-detail-hero h1{font-size:22px}
   .hg-detail-sheet footer{padding:12px 20px max(20px,env(safe-area-inset-bottom))}

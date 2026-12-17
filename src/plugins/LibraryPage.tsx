@@ -1,6 +1,7 @@
 import { useTabPanel } from "./useTabPanel";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useDragAutoScroll } from "./useDragAutoScroll";
 import { BrowseFrame, EmptySources, Notice, type OpenMedia } from "./BrowsePages";
 import { useHost, libraryKey, type LibraryEntry } from "./HostContext";
 import { onPluginAuthFailure, onPluginAuthSuccess, pluginCommand, pluginError, type InstalledPlugin } from "./client";
@@ -16,6 +17,7 @@ import CloudLibrary from "./CloudLibrary";
 import { isMobile } from "../environment";
 import { pendingUpdates } from "./updateClient";
 import { ICpu, IChevR, ISettings, IStar, IHist, IUser } from "../icons";
+import { fmtTime } from "../format";
 
 /** 标题 → 几个可能命中的搜索词。
  *  站点搜索是整串匹配的，带空格/标点就搜不到，所以按分隔符切成几段，
@@ -102,86 +104,223 @@ export default function LibraryPage({ open, manage, settings }: { open: OpenMedi
   };
   const favoriteOrder = host.prefs.favoriteOrder;
   const orderIndex = new Map(favoriteOrder.map((key, index) => [key, index]));
+  /* 收藏默认按收藏时间倒序；用户手动拖过顺序后优先按手动顺序，
+     不在手动顺序里的（新收藏）按收藏时间排在最前面。 */
+  const favoriteRank = (a: LibraryEntry, b: LibraryEntry) => {
+    const ia = orderIndex.get(libraryKey(a.pluginId, a.mediaId)), ib = orderIndex.get(libraryKey(b.pluginId, b.mediaId));
+    if (ia !== undefined && ib !== undefined) return ia - ib;
+    if (ia !== undefined) return 1;
+    if (ib !== undefined) return -1;
+    return (b.favoritedAt ?? b.updatedAt) - (a.favoritedAt ?? a.updatedAt);
+  };
   const visible = host.library.filter(e => kind === "history" ? !!e.lastProgress : trackingOnly ? e.tracking : e.favorite)
     .filter(e => host.prefs.mature || !host.plugins.find(p => p.meta.id === e.pluginId)?.meta.mature)
     .filter(e=>e.item.title.toLocaleLowerCase().includes(filter.trim().toLocaleLowerCase()))
-    .sort((a, b) => {
-      if (kind === "history") return (b.lastProgress?.at || 0) - (a.lastProgress?.at || 0);
-      /* 收藏默认按收藏时间倒序；用户手动拖过顺序后优先按手动顺序，
-         不在手动顺序里的（新收藏）按收藏时间排在最前面。 */
-      const ia = orderIndex.get(libraryKey(a.pluginId, a.mediaId)), ib = orderIndex.get(libraryKey(b.pluginId, b.mediaId));
-      if (ia !== undefined && ib !== undefined) return ia - ib;
-      if (ia !== undefined) return 1;
-      if (ib !== undefined) return -1;
-      return (b.favoritedAt ?? b.updatedAt) - (a.favoritedAt ?? a.updatedAt);
-    });
-  /* 电脑端收藏页：长按卡片拖动排序（写进 hpp.preferences.favoriteOrder） */
+    .sort((a, b) => kind === "history" ? (b.lastProgress?.at || 0) - (a.lastProgress?.at || 0) : favoriteRank(a, b));
+
+  /* ── 电脑端收藏页：长按拖动排序 ──────────────────────────────────────
+     长按 320ms 拎起卡片：原位置变成占位槽，指针下跟一张放大/略倾斜的幽灵卡片；
+     拖到别的卡片上时两张卡实时交换位置（FLIP 滑动），松手后幽灵吸附回槽并落盘
+     hpp.preferences.favoriteOrder。靠近滚动区上下边缘会自动滚动。 */
   const canDragFavorites = kind === "favorite" && !trackingOnly && !isMobile && !selecting;
-  const dragRef = useRef<{ key: string; timer: number; startX: number; startY: number; active: boolean } | null>(null);
-  const dropRef = useRef<{ key: string; after: boolean } | null>(null);
-  const suppressClick = useRef(false);
-  const [dragKey, setDragKey] = useState<string | null>(null), [dropKey, setDropKey] = useState<string | null>(null);
+  const gridRef = useRef<HTMLElement | null>(null);
+  const [dragKey, setDragKey] = useState<string | null>(null), [dragOrder, setDragOrder] = useState<string[] | null>(null);
+  const dragKeyRef = useRef<string | null>(null), dragOrderRef = useRef<string[] | null>(null);
+  const dragActiveRef = useRef(false), dragPointRef = useRef<{ x: number; y: number } | null>(null);
+  const ghostRef = useRef<HTMLElement | null>(null), ghostLayerRef = useRef<HTMLElement | null>(null), dragOffset = useRef({ x: 0, y: 0 }), dragLast = useRef({ x: 0, t: 0, rot: 0 });
+  const suppressClickUntil = useRef(0), flipFrom = useRef<Map<string, { left: number; top: number; width: number; height: number }> | null>(null);
+  const updateDropRef = useRef<(x: number, y: number) => void>(() => {});
+  const autoScroll = useDragAutoScroll(dragActiveRef, dragPointRef, () => {
+    const point = dragPointRef.current;
+    if (point) updateDropRef.current(point.x, point.y);
+  });
+  const visibleKeys = visible.map(entry => libraryKey(entry.pluginId, entry.mediaId));
+  const visibleKeysRef = useRef(visibleKeys); visibleKeysRef.current = visibleKeys;
+  const visibleByKey = new Map(visible.map(entry => [libraryKey(entry.pluginId, entry.mediaId), entry]));
+  /* 拖动中按交换后的预览顺序渲染；没在拖时就是 visible 本身 */
+  const shown = dragOrder ? dragOrder.map(key => visibleByKey.get(key)).filter((entry): entry is LibraryEntry => !!entry) : visible;
+  /* 卡片在网格里的布局位置：offsetLeft/Top 相对同一个 offsetParent（.hpp-page），
+     不含 FLIP 动画的 transform；再用网格自身的视口矩形换算，滚动后也准。 */
+  const cardSlot = (el: HTMLElement) => {
+    const grid = gridRef.current;
+    const gridRect = grid?.getBoundingClientRect();
+    return {
+      left: (gridRect?.left || 0) + el.offsetLeft - (grid?.offsetLeft || 0),
+      top: (gridRect?.top || 0) + el.offsetTop - (grid?.offsetTop || 0),
+      width: el.offsetWidth, height: el.offsetHeight,
+    };
+  };
+  const cardElements = () => Array.from(gridRef.current?.querySelectorAll<HTMLElement>(":scope > [data-lib-key]") || []);
+  useLayoutEffect(() => {
+    const before = flipFrom.current;
+    if (!before) return;
+    flipFrom.current = null;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    for (const el of cardElements()) {
+      const key = el.dataset.libKey;
+      const previous = key ? before.get(key) : undefined;
+      if (!key || !previous) continue;
+      const next = cardSlot(el);
+      const dx = previous.left - next.left, dy = previous.top - next.top;
+      if (Math.abs(dx) < 1 && Math.abs(dy) < 1) continue;
+      el.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "none" }], { duration: 240, easing: "cubic-bezier(.2,.8,.2,1)" });
+    }
+  }, [dragOrder]);
   useEffect(() => {
     const block = (e: MouseEvent) => {
-      if (!suppressClick.current) return;
-      suppressClick.current = false;
+      if (Date.now() >= suppressClickUntil.current) return;
       e.stopPropagation(); e.preventDefault();
     };
     window.addEventListener("click", block, true);
     return () => window.removeEventListener("click", block, true);
   }, []);
+  const moveGhost = (x: number, y: number) => {
+    const ghost = ghostRef.current;
+    if (!ghost) return;
+    const now = performance.now(), last = dragLast.current;
+    const speed = (x - last.x) / Math.max(16, now - last.t);
+    const target = Math.max(-3.5, Math.min(3.5, speed * 8));
+    const rot = last.rot + (target - last.rot) * 0.4;
+    dragLast.current = { x, t: now, rot };
+    ghost.style.transform = `translate3d(${x - dragOffset.current.x}px, ${y - dragOffset.current.y}px, 0) scale(1.04) rotate(${rot.toFixed(2)}deg)`;
+  };
+  const beginDrag = (card: HTMLElement, key: string, startX: number, startY: number) => {
+    const keys = visibleKeysRef.current;
+    if (!keys.includes(key)) return;
+    const rect = card.getBoundingClientRect();
+    const ghost = card.cloneNode(true) as HTMLElement;
+    ghost.removeAttribute("data-lib-key");
+    ghost.removeAttribute("style");
+    ghost.classList.add("hg-lib-drag-ghost");
+    ghost.setAttribute("aria-hidden", "true");
+    ghost.style.width = `${rect.width}px`;
+    ghost.style.height = `${rect.height}px`;
+    ghost.style.transform = `translate3d(${rect.left}px, ${rect.top}px, 0) scale(1.04) rotate(0deg)`;
+    /* 幽灵卡片要沿用页面的作用域样式（.hpp-page/.refined-page 下的按钮、卡片规则），
+       所以挂到一个带同样 class 的透明覆盖层里，而不是直接挂 body */
+    const layer = document.createElement("div");
+    layer.className = "hpp-page hpp-library-page refined-page hg-lib-drag-layer";
+    layer.style.cssText = "position:fixed;inset:0;background:transparent;pointer-events:none;z-index:9998;";
+    layer.appendChild(ghost);
+    document.body.appendChild(layer);
+    ghostLayerRef.current = layer;
+    ghostRef.current = ghost;
+    dragOffset.current = { x: startX - rect.left, y: startY - rect.top };
+    dragLast.current = { x: startX, t: performance.now(), rot: 0 };
+    dragPointRef.current = { x: startX, y: startY };
+    dragKeyRef.current = key; dragOrderRef.current = keys;
+    dragActiveRef.current = true;
+    suppressClickUntil.current = Number.POSITIVE_INFINITY;
+    document.body.style.cursor = "grabbing";
+    setDragKey(key); setDragOrder(keys);
+    autoScroll.start(card.closest<HTMLElement>(".hpp-scroll") || gridRef.current);
+  };
+  const updateDrop = (x: number, y: number) => {
+    const key = dragKeyRef.current, order = dragOrderRef.current;
+    if (!key || !order) return;
+    const cards = cardElements();
+    let target: string | null = null;
+    for (const el of cards) {
+      const other = el.dataset.libKey;
+      if (!other || other === key) continue;
+      const slot = cardSlot(el);
+      if (x >= slot.left && x <= slot.left + slot.width && y >= slot.top && y <= slot.top + slot.height) { target = other; break; }
+    }
+    if (!target) return;
+    const from = order.indexOf(key), to = order.indexOf(target);
+    if (from < 0 || to < 0 || from === to) return;
+    const next = [...order];
+    next[from] = target; next[to] = key;
+    const rects = new Map<string, { left: number; top: number; width: number; height: number }>();
+    for (const el of cards) { const k = el.dataset.libKey; if (k) rects.set(k, cardSlot(el)); }
+    flipFrom.current = rects;
+    dragOrderRef.current = next;
+    setDragOrder(next);
+  };
+  updateDropRef.current = updateDrop;
+  const finishDrag = (commit: boolean) => {
+    const key = dragKeyRef.current, order = dragOrderRef.current, ghost = ghostRef.current, layer = ghostLayerRef.current;
+    ghostRef.current = null; ghostLayerRef.current = null;
+    const dropGhost = () => { layer?.remove(); ghost?.remove(); };
+    autoScroll.stop();
+    dragActiveRef.current = false; dragPointRef.current = null;
+    suppressClickUntil.current = Date.now() + 250;
+    document.body.style.cursor = "";
+    const clear = () => {
+      if (dragKeyRef.current !== key) return; // 已经在拖下一张了
+      dragKeyRef.current = null; dragOrderRef.current = null;
+      setDragKey(null); setDragOrder(null);
+    };
+    if (!commit || !key || !order) {
+      if (ghost) { ghost.style.transition = "opacity .14s ease"; ghost.style.opacity = "0"; window.setTimeout(dropGhost, 160); }
+      else dropGhost();
+      clear();
+      return;
+    }
+    /* 写回完整收藏顺序：只替换可见槽位，筛选/只看追更时其它收藏的相对位置不动 */
+    if (order.join("|") !== visibleKeysRef.current.join("|")) {
+      const all = host.library.filter(e => e.favorite).sort(favoriteRank).map(e => libraryKey(e.pluginId, e.mediaId));
+      const visibleSet = new Set(order);
+      const slots: number[] = [];
+      all.forEach((item, index) => { if (visibleSet.has(item)) slots.push(index); });
+      if (slots.length === order.length) {
+        const merged = [...all];
+        slots.forEach((slot, index) => { merged[slot] = order[index]; });
+        host.setPrefs({ favoriteOrder: merged });
+      }
+    }
+    /* 幽灵卡片滑回占位槽，落稳后再把占位槽恢复成真实卡片 */
+    const placeholder = gridRef.current?.querySelector<HTMLElement>(`[data-lib-key="${CSS.escape(key)}"]`);
+    if (ghost && placeholder) {
+      const slot = cardSlot(placeholder);
+      ghost.style.transition = "transform .22s cubic-bezier(.2,.8,.2,1), opacity .12s ease .1s";
+      ghost.style.transform = `translate3d(${slot.left}px, ${slot.top}px, 0) scale(1) rotate(0deg)`;
+      ghost.style.opacity = "0";
+      window.setTimeout(() => { dropGhost(); clear(); }, 230);
+    } else {
+      dropGhost();
+      clear();
+    }
+  };
   const onGridPointerDown = (e: React.PointerEvent) => {
     if (!canDragFavorites || e.button !== 0) return;
     const card = (e.target as HTMLElement).closest<HTMLElement>("[data-lib-key]");
-    if (!card) return;
+    if (!card || !gridRef.current) return;
     const key = card.dataset.libKey!;
+    const startX = e.clientX, startY = e.clientY;
+    let active = false, cancelled = false;
     const timer = window.setTimeout(() => {
-      if (!dragRef.current || dragRef.current.key !== key) return;
-      dragRef.current.active = true;
-      suppressClick.current = true;
-      setDragKey(key);
+      if (cancelled) return;
+      active = true;
+      beginDrag(card, key, startX, startY);
     }, 320);
-    dragRef.current = { key, timer, startX: e.clientX, startY: e.clientY, active: false };
     const detach = () => {
+      cancelled = true;
+      window.clearTimeout(timer);
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
-      window.removeEventListener("pointercancel", up);
+      window.removeEventListener("pointercancel", cancel);
+      window.removeEventListener("blur", cancel);
+      window.removeEventListener("keydown", onKey, true);
     };
     const move = (ev: PointerEvent) => {
-      const st = dragRef.current; if (!st) return;
-      if (!st.active) {
-        if (Math.hypot(ev.clientX - st.startX, ev.clientY - st.startY) > 8) { window.clearTimeout(st.timer); dragRef.current = null; detach(); }
+      if (!active) {
+        if (Math.hypot(ev.clientX - startX, ev.clientY - startY) > 8) detach();
         return;
       }
-      const el = document.elementFromPoint(ev.clientX, ev.clientY)?.closest<HTMLElement>("[data-lib-key]");
-      const target = el?.dataset.libKey || "";
-      if (!el || target === st.key) { dropRef.current = null; setDropKey(null); return; }
-      const rect = el.getBoundingClientRect();
-      const after = ev.clientX > rect.left + rect.width / 2;
-      dropRef.current = { key: target, after };
-      setDropKey(target + (after ? "|after" : "|before"));
+      ev.preventDefault();
+      dragPointRef.current = { x: ev.clientX, y: ev.clientY };
+      moveGhost(ev.clientX, ev.clientY);
+      updateDropRef.current(ev.clientX, ev.clientY);
     };
-    const up = () => {
-      const st = dragRef.current; detach();
-      if (st?.active) {
-        const target = dropRef.current;
-        window.setTimeout(() => { suppressClick.current = false; }, 0);
-        if (target) {
-          const keys = visible.map(entry => libraryKey(entry.pluginId, entry.mediaId));
-          const from = keys.indexOf(st.key), to = keys.indexOf(target.key);
-          if (from >= 0 && to >= 0 && from !== to) {
-            keys.splice(from, 1);
-            keys.splice(keys.indexOf(target.key) + (target.after ? 1 : 0), 0, st.key);
-            host.setPrefs({ favoriteOrder: keys });
-          }
-        }
-      }
-      dragRef.current = null; dropRef.current = null;
-      setDragKey(null); setDropKey(null);
-    };
+    const up = () => { detach(); if (active) finishDrag(true); };
+    const cancel = () => { detach(); if (active) finishDrag(false); };
+    const onKey = (ev: KeyboardEvent) => { if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); cancel(); } };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
-    window.addEventListener("pointercancel", up);
+    window.addEventListener("pointercancel", cancel);
+    window.addEventListener("blur", cancel);
+    window.addEventListener("keydown", onKey, true);
   };
   useEffect(() => { setSelecting(false); setSelected([]); }, [kind]);
   /* 老条目的封面补全：以前详情页写回 library.put 时用的是 media.getDetail 的结果，
@@ -284,7 +423,7 @@ export default function LibraryPage({ open, manage, settings }: { open: OpenMedi
     {kind === "cloud" ? <><p className="hpp-library-caption">登录各片源，查看它们的收藏与观看记录。</p>{accounts.map(p=><Account key={p.meta.id+p.revision} plugin={p} open={open} manage={()=>manage(p.meta.id)}/>)}{!accounts.length&&<div className="hpp-empty"><IUser size={36}/><h2>还没有可用的片源账号</h2><p>添加支持账号或云端片库的数据源后，即可在这里查看。</p><button onClick={()=>manage()}>前往插件中心</button></div>}</> : <>
 
       {kind==="favorite"&&!trackingOnly&&visible.some(e=>e.tracking)&&<section className="library-tracking"><h2>正在追更 · 最新动态</h2><div>{visible.filter(e=>e.tracking).map(entry=><LibraryCard key={libraryKey(entry.pluginId,entry.mediaId)} entry={entry} open={open} history={true} fail={setError} compact onMenu={(e,x,y,src)=>setMenu({entry:e,x,y,src})}/>)}</div></section>}
-      <h2 className="library-grid-title">{kind==="history"?"观看历史":trackingOnly?"追更中的作品":"全部收藏"}</h2><section className={"hpp-local-library"+(kind==="history"?" library-history":"")+(canDragFavorites?" is-sortable":"")+(dragKey?" is-sorting":"")} onPointerDown={onGridPointerDown}>{visible.map(entry=>{const key=libraryKey(entry.pluginId,entry.mediaId);const drop=dragKey&&dropKey?.startsWith(key+"|")?dropKey.split("|")[1] as "before"|"after":undefined;return <LibraryCard key={key} libKey={key} drag={dragKey===key?"dragging":drop} entry={entry} open={open} history={kind==="history"} fail={setError} onMenu={(e,x,y,src)=>setMenu({entry:e,x,y,src})} selection={kind==="history"&&selecting?{checked:selected.includes(key),disabled:busy||selected.length>=500&&!selected.includes(key),change:checked=>setSelected(old=>checked?[...old,key]:old.filter(k=>k!==key))}:undefined}/>;})}</section>
+      <h2 className="library-grid-title">{kind==="history"?"观看历史":trackingOnly?"追更中的作品":"全部收藏"}</h2><section ref={gridRef} className={"hpp-local-library"+(kind==="history"?" library-history":"")+(canDragFavorites?" is-sortable":"")+(dragKey?" is-sorting":"")} onPointerDown={onGridPointerDown}>{shown.map(entry=>{const key=libraryKey(entry.pluginId,entry.mediaId);return <LibraryCard key={key} libKey={key} drag={dragKey===key?"placeholder":undefined} entry={entry} open={open} history={kind==="history"} fail={setError} onMenu={(e,x,y,src)=>setMenu({entry:e,x,y,src})} selection={kind==="history"&&selecting?{checked:selected.includes(key),disabled:busy||selected.length>=500&&!selected.includes(key),change:checked=>setSelected(old=>checked?[...old,key]:old.filter(k=>k!==key))}:undefined}/>;})}</section>
       {!visible.length&&<div className="hpp-empty">{kind==="history"?<IHist size={38}/>:<IStar size={38}/>}<h2>{kind==="history"?"你的下一段故事，从这里继续":trackingOnly?"还没有追更作品":"把喜欢的作品，留在这里"}</h2><p>{kind==="history"?"播放过的作品与观看进度会自动保存。":"在播放器或作品详情中收藏，无需登录。"}</p></div>}
     </>}
   </div></div>
@@ -312,7 +451,7 @@ export default function LibraryPage({ open, manage, settings }: { open: OpenMedi
   </div>}
 </div>;
 }
-function LibraryCard({entry,open,history,fail,compact=false,selection,onMenu,libKey,drag}:{compact?:boolean;entry:LibraryEntry;open:OpenMedia;history:boolean;fail:(error:string)=>void;selection?:{checked:boolean;disabled:boolean;change:(checked:boolean)=>void};onMenu:(entry:LibraryEntry,x:number,y:number,src:string)=>void;libKey?:string;drag?:"dragging"|"before"|"after"}) {
+function LibraryCard({entry,open,history,fail,compact=false,selection,onMenu,libKey,drag}:{compact?:boolean;entry:LibraryEntry;open:OpenMedia;history:boolean;fail:(error:string)=>void;selection?:{checked:boolean;disabled:boolean;change:(checked:boolean)=>void};onMenu:(entry:LibraryEntry,x:number,y:number,src:string)=>void;libKey?:string;drag?:"placeholder"}) {
   const host=useHost(),app=useStore(),plugin=host.sources.find(p=>p.meta.id===entry.pluginId),installed=host.plugins.find(p=>p.meta.id===entry.pluginId);
   /* 优先用条目顶层那份「永不覆盖」的封面快照，其次才看 item 里的 */
   const cover=entry.cover||entry.item.cover;
@@ -356,7 +495,7 @@ function LibraryCard({entry,open,history,fail,compact=false,selection,onMenu,lib
     /* 多集作品直接进详情页（详情页里的分集卡片自己会预览），单集才在卡片上预览 */
     const target=host.plugins.find(p=>p.meta.id===entry.pluginId);
     void cardRoute(target,entry.item).then(route=>{
-      if(route==="detail"){app.push({kind:"detail",pluginId:entry.pluginId,mediaId:entry.mediaId});return;}
+      if(route==="detail"){app.push({kind:"detail",pluginId:entry.pluginId,mediaId:entry.mediaId,cover:entry.cover||entry.item.cover||entry.item.backdrop});return;}
       setPreviewing(true);
     });
   };
@@ -371,7 +510,7 @@ function LibraryCard({entry,open,history,fail,compact=false,selection,onMenu,lib
       </div>
       <h3>{entry.item.title}</h3>
     </button>
-    <p className="hpp-muted">{installed?.meta.name||"来源已移除"}{history&&progress?` · 看到 ${Math.floor(progress.positionSec/60)}:${String(Math.floor(progress.positionSec%60)).padStart(2,"0")}`:""}</p>
+    <p className="hpp-muted">{installed?.meta.name||"来源已移除"}{history&&progress?` · 看到 ${fmtTime(progress.positionSec)}`:""}</p>
     {compact&&<button className="primary library-continue" disabled={!plugin?.methods.includes("media.getDetail")} onClick={()=>open(entry.pluginId,entry.mediaId)}>{progress?"继续观看":"查看作品"}</button>}
   </article>;
 }

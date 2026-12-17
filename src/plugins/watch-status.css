@@ -38,7 +38,9 @@
 /* 卡片右下角的视频时长：多集作品不显示，单集从列表数据或观看进度取。 */
 .hg-duration-badge {
   position: absolute;
-  z-index: 2;
+  /* 预览层 .hg-card-preview 也是 z-index:2，且在 DOM 中排在角标后面；
+     角标必须再高一层，否则预览一开始就被视频盖住。 */
+  z-index: 3;
   right: 6px;
   bottom: 6px;
   padding: 2px 5px;

@@ -35,6 +35,24 @@
   margin-inline-start: 6px;
   vertical-align: 1px;
 }
+/* 卡片右下角的视频时长：多集作品不显示，单集从列表数据或观看进度取。 */
+.hg-duration-badge {
+  position: absolute;
+  z-index: 2;
+  right: 6px;
+  bottom: 6px;
+  padding: 2px 5px;
+  border-radius: 4px;
+  background: rgba(12, 15, 20, .72);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 1px 2px #0007;
+  backdrop-filter: blur(6px);
+}
 /* 特别篇这类长标签：字号缩小一档，避免四个字撑破格子。 */
 .hg-episode-picker .hpp-episodes.hpp-episodes-labeled button,
 .legacy-panel-body .hg-episode-picker .hpp-episodes.hpp-episodes-labeled button {

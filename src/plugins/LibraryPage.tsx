@@ -7,7 +7,7 @@ import { useHost, libraryKey, type LibraryEntry } from "./HostContext";
 import { onPluginAuthFailure, onPluginAuthSuccess, pluginCommand, pluginError, type InstalledPlugin } from "./client";
 import { invoke } from "@tauri-apps/api/core";
 import { usePluginRequests } from "./usePluginRequests";
-import { mayPreview, titleChars, useAssetUrls } from "./MediaCards";
+import { DurationBadge, durationForCard, mayPreview, titleChars, useAssetUrls } from "./MediaCards";
 import { cardRoute } from "./cardRoute";
 import { useStore } from "../store";
 import CardPreview from "./CardPreview";
@@ -50,7 +50,7 @@ function writeCoverAttempts(map: Record<string, number>) {
 }
 
 export default function LibraryPage({ open, manage, settings }: { open: OpenMedia; manage: (id?: string) => void; settings: () => void }) {
-  const host = useHost(), request = usePluginRequests(), [kind, setKind] = useState<"favorite" | "cloud" | "history">("favorite");
+  const host = useHost(), request = usePluginRequests(), app = useStore(), [kind, setKind] = useState<"favorite" | "cloud" | "history">("favorite");
   const [trackingOnly, setTrackingOnly] = useState(false);
   const [filter,setFilter]=useState("");
   const [selecting, setSelecting] = useState(false), [selected, setSelected] = useState<string[]>([]);
@@ -69,6 +69,9 @@ export default function LibraryPage({ open, manage, settings }: { open: OpenMedi
     window.addEventListener("keydown", key);
     return () => { window.removeEventListener("pointerdown", close); window.removeEventListener("scroll", close, true); window.removeEventListener("resize", close); window.removeEventListener("keydown", key); };
   }, [menu]);
+  /* 片库页 keep-alive：进详情页 / 切页签时它只是被 hidden，不会卸载。
+     菜单挂在 body 上，不跟着隐藏，所以路由变化时必须主动收掉。 */
+  useEffect(() => { setMenu(null); }, [app.tab, app.stack.length]);
   const saveCover = async (entry: LibraryEntry, src: string) => {
     if (!src) { setError("这张卡片还没有封面可保存"); return; }
     try {
@@ -273,10 +276,11 @@ export default function LibraryPage({ open, manage, settings }: { open: OpenMedi
     const placeholder = gridRef.current?.querySelector<HTMLElement>(`[data-lib-key="${CSS.escape(key)}"]`);
     if (ghost && placeholder) {
       const slot = cardSlot(placeholder);
-      ghost.style.transition = "transform .22s cubic-bezier(.2,.8,.2,1), opacity .12s ease .1s";
+      ghost.style.transition = "transform .22s cubic-bezier(.2,.8,.2,1)";
       ghost.style.transform = `translate3d(${slot.left}px, ${slot.top}px, 0) scale(1) rotate(0deg)`;
-      ghost.style.opacity = "0";
-      window.setTimeout(() => { dropGhost(); clear(); }, 230);
+      /* 幽灵卡保持不透明直到吸附结束：旧写法让它先淡出、占位槽晚一帧才恢复，
+         中间会出现卡片瞬间消失再出现的闪烁。同一帧内移除幽灵并恢复占位槽。 */
+      window.setTimeout(() => { dropGhost(); placeholder.classList.remove("is-placeholder"); clear(); }, 230);
     } else {
       dropGhost();
       clear();
@@ -473,11 +477,13 @@ function LibraryCard({entry,open,history,fail,compact=false,selection,onMenu,lib
   const pressStart=(e:React.PointerEvent)=>{
     if(!isMobile||!entry.favorite)return;
     clearPress();
+    const card=e.currentTarget as HTMLElement;
     press.current={timer:null,x:e.clientX,y:e.clientY,fired:false};
     press.current.timer=window.setTimeout(()=>{
       press.current.timer=null;press.current.fired=true;
-      /* 长按只出菜单（和桌面右键同一个），取消收藏再二次确认 */
-      const rect=(e.target as HTMLElement).getBoundingClientRect?.()||{left:0,top:0};
+      /* 长按只出菜单（和桌面右键同一个），取消收藏再二次确认。
+         用卡片本身而不是事件 target：target 可能是封面图或内部 span，它们布局变化时菜单会跳位。 */
+      const rect=card.getBoundingClientRect();
       onMenu(entry, rect.left+24, rect.top+24, coverSrc);
     },520);
   };
@@ -502,10 +508,10 @@ function LibraryCard({entry,open,history,fail,compact=false,selection,onMenu,lib
   const badge=!plugin?"来源不可用":entry.latestLabel||(history?"继续观看":entry.tracking?"追更中":"已收藏");
   return <article data-lib-key={libKey} className={"hpp-local-entry"+(compact?" library-tracking-card":"")+(drag?" is-"+drag:"")}
     onPointerDown={pressStart} onPointerMove={pressMove} onPointerUp={clearPress} onPointerCancel={clearPress} onPointerLeave={clearPress}
-    onContextMenu={e=>{ e.preventDefault(); onMenu(entry,e.clientX,e.clientY,coverSrc); }}>
+    onContextMenu={e=>{ e.preventDefault(); /* 手机长按已经由 pressStart 处理；原生 contextmenu 晚几百毫秒再用另一组坐标开一次，菜单会瞬间跳走 */ if(!isMobile) onMenu(entry,e.clientX,e.clientY,coverSrc); }}>
     {selection&&<label className="history-selection"><input type="checkbox" aria-label={"选择历史 · "+entry.item.title} checked={selection.checked} disabled={selection.disabled} onChange={e=>selection.change(e.target.checked)}/>选择</label>}
     <button className="hpp-library-cover" aria-label={canPreview?(previewing?"预览中，再次点击播放":"点击预览片段"):(history?"继续观看":"查看作品")} disabled={!plugin?.methods.includes("media.getDetail")} onClick={activate}>
-      <div className="hpp-poster"><span>{titleChars(entry.item.title)}</span>{coverSrc&&!imgFailed&&<img src={coverSrc} alt="" loading="eager" onError={()=>setImgFailed(true)}/>}{!compact&&<small>{badge}</small>}{progress?.durationSec&&<progress max={progress.durationSec} value={progress.positionSec}/>}
+      <div className="hpp-poster"><span>{titleChars(entry.item.title)}</span>{coverSrc&&!imgFailed&&<img src={coverSrc} alt="" loading="eager" onError={()=>setImgFailed(true)}/>}{!compact&&<small>{badge}</small>}{progress?.durationSec&&<progress max={progress.durationSec} value={progress.positionSec}/>}<DurationBadge seconds={durationForCard(entry.item, progress?.durationSec)}/>
         {previewing&&<CardPreview pluginId={entry.pluginId} mediaId={entry.mediaId} onNotSingle={()=>{setPreviewing(false);open(entry.pluginId,entry.mediaId);}} onKind={setMulti} onFail={()=>{setPreviewing(false);setPreviewFailed(true);}}/>}
       </div>
       <h3>{entry.item.title}</h3>

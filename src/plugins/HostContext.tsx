@@ -12,7 +12,7 @@ export interface LibraryEntry {
   cover?: MediaItem["cover"];
   /** 用户指定的本地封面（data URI），优先于来源封面，随收藏一起同步。 */
   customCover?: string;
-  favorite: boolean; tracking: boolean; updatedAt: number; lastProgress?: LocalProgress; latestLabel?: string;
+  favorite: boolean; tracking: boolean; updatedAt: number; favoritedAt?: number; lastProgress?: LocalProgress; latestLabel?: string;
   /** 本地保存的每一集进度，用来在卡片上判断「看过 / 已看完」。 */
   episodeProgress?: EpisodeProgress[];
 }
@@ -59,10 +59,12 @@ export interface Preferences {
   customColor: string;
   glass: "off" | "light" | "medium" | "strong";
   autoHideTabBar: boolean;
+  /** 电脑端收藏页手动拖动后的卡片顺序（libraryKey 列表），空表示按收藏时间倒序。 */
+  favoriteOrder: string[];
   homeMode: "all" | "single" | "multiple"; homeIds: string[]; order: string[]; hiddenHomeIds: string[]; hiddenSections: string[]; sectionOrder: Record<string, string[]>; searchMode: "all" | "single" | "multiple"; searchIds: string[]; searchGroupId: string; mature: boolean; playbackFallback: boolean; autoNext: boolean; homeAutoPlay: boolean; groups: PluginGroup[]; chipOrder: string[]; sourceOrder: string[]; blacklist: string[]; cardRatio: CardRatio; cardRatioBySource: Record<string, CardRatio | "auto"> }
 const defaults: Preferences = {
   themeMode: "dark", colorSource: "preset", palette: "蓝", dynamicColor: palettes.蓝,
-  customColor: palettes.蓝, glass: "medium", autoHideTabBar: true,
+  customColor: palettes.蓝, glass: "medium", autoHideTabBar: true, favoriteOrder: [],
   homeMode: "all", homeIds: [], order: [], hiddenHomeIds: [], hiddenSections: [], sectionOrder: {}, searchMode: "all", searchIds: [], searchGroupId: "", mature: false, playbackFallback: true, autoNext: true, homeAutoPlay: true, groups: [], chipOrder: [], sourceOrder: [], blacklist: [], cardRatio: "16:9", cardRatioBySource: {} };
 function readPreferences(): Preferences {
   try {
@@ -75,6 +77,7 @@ function readPreferences(): Preferences {
       if (typeof raw[key] === "string" && /^#[0-9a-f]{6}$/i.test(raw[key])) p[key] = raw[key];
     if (["off", "light", "medium", "strong"].includes(raw.glass)) p.glass = raw.glass;
     p.autoHideTabBar = raw.autoHideTabBar !== false;
+    if (Array.isArray(raw.favoriteOrder)) p.favoriteOrder = [...new Set<string>(raw.favoriteOrder.filter((v: unknown) => typeof v === "string"))];
     for (const key of ["homeMode", "searchMode"] as const) if (["all", "single", "multiple"].includes(raw[key])) p[key] = raw[key];
     for (const key of ["homeIds", "searchIds", "order", "hiddenHomeIds", "hiddenSections", "chipOrder", "sourceOrder", "blacklist"] as const) if (Array.isArray(raw[key])) p[key] = [...new Set<string>(raw[key].filter((v: unknown) => typeof v === "string"))];
     if (raw.sectionOrder && typeof raw.sectionOrder === "object" && !Array.isArray(raw.sectionOrder)) p.sectionOrder = Object.fromEntries(Object.entries(raw.sectionOrder).filter(([,v]) => Array.isArray(v)).map(([id,v]) => [id, [...new Set((v as unknown[]).filter((id): id is string => typeof id === "string"))]]));

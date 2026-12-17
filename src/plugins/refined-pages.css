@@ -1513,3 +1513,89 @@ html[data-glass="off"] {
     transition: none;
   }
 }
+
+
+/* ── 底栏液态玻璃（参考 FlClash 的 pill 玻璃：tint 0.48/0.58、blur≈16、saturate≈1.9、高光描边） ── */
+:root {
+  --hg-tabbar-blur: 16px;
+  --hg-tabbar-tint: rgba(28, 30, 36, .48);
+  --hg-tabbar-rim: rgba(255, 255, 255, .22);
+  --hg-tabbar-rim-top: rgba(255, 255, 255, .42);
+  --hg-tabbar-lens: linear-gradient(180deg, rgba(255,255,255,.26), rgba(255,255,255,.06));
+  --hg-tabbar-lens-edge: rgba(255,255,255,.38);
+}
+html.theme-light {
+  --hg-tabbar-tint: rgba(244, 244, 246, .58);
+  --hg-tabbar-rim: rgba(255, 255, 255, .78);
+  --hg-tabbar-rim-top: rgba(255, 255, 255, .95);
+  --hg-tabbar-lens: linear-gradient(180deg, rgba(255,255,255,.95), rgba(255,255,255,.55));
+  --hg-tabbar-lens-edge: rgba(255,255,255,.95);
+}
+html[data-glass="light"] { --hg-tabbar-blur: 10px; }
+html[data-glass="strong"] { --hg-tabbar-blur: 22px; }
+html[data-glass="off"] { --hg-tabbar-tint: rgba(28, 30, 36, .96); --hg-tabbar-blur: 0px; }
+html.theme-light[data-glass="off"] { --hg-tabbar-tint: rgba(246, 246, 248, .98); }
+
+.hg-tabbar[data-home="false"] {
+  background: linear-gradient(180deg, rgba(255,255,255,.16), rgba(255,255,255,0) 46%), var(--hg-tabbar-tint);
+  border: 1px solid var(--hg-tabbar-rim);
+  box-shadow:
+    inset 0 1px 0 var(--hg-tabbar-rim-top),
+    inset 0 -1px 0 rgba(0,0,0,.24),
+    0 12px 30px rgba(0,0,0,.26);
+  -webkit-backdrop-filter: blur(var(--hg-tabbar-blur)) saturate(1.9) brightness(1.04);
+  backdrop-filter: blur(var(--hg-tabbar-blur)) saturate(1.9) brightness(1.04);
+}
+html.theme-light .hg-tabbar[data-home="false"] {
+  box-shadow:
+    inset 0 1px 0 var(--hg-tabbar-rim-top),
+    inset 0 -1px 0 rgba(255,255,255,.5),
+    0 10px 26px rgba(24,32,50,.14);
+}
+html[data-glass="off"] .hg-tabbar[data-home="false"] {
+  -webkit-backdrop-filter: none; backdrop-filter: none;
+}
+.hg-tabbar[data-home="false"] button[aria-current] {
+  background: var(--hg-tabbar-lens);
+  color: var(--p-primary);
+  box-shadow: inset 0 1px 0 var(--hg-tabbar-lens-edge), 0 2px 8px rgba(0,0,0,.16);
+}
+html.theme-light .hg-tabbar[data-home="false"] button[aria-current] {
+  box-shadow: inset 0 1px 0 var(--hg-tabbar-lens-edge), 0 2px 8px rgba(24,32,50,.10);
+}
+
+/* 手机端分集范围：加大点击区域，多段时自动换行不横向溢出 */
+.hpp-detail-page.refined-mobile .hg-episode-ranges,
+.refined-mobile .hg-detail-sheet .hg-episode-ranges,
+.refined-mobile .legacy-panel-body .hg-episode-ranges {
+  display: flex; gap: 8px; flex-wrap: wrap; overflow: visible; margin: 0 0 14px;
+}
+.hpp-detail-page.refined-mobile .hg-episode-ranges button,
+.refined-mobile .hg-detail-sheet .hg-episode-ranges button,
+.refined-mobile .legacy-panel-body .hg-episode-ranges button {
+  flex: 1 1 0; min-width: 0; min-height: 38px; padding: 8px 12px; border-radius: 12px;
+  font-size: 13px; font-weight: 600; background: var(--p-s2); color: var(--p-mut);
+  touch-action: manipulation;
+}
+.hpp-detail-page.refined-mobile .hg-episode-ranges button[aria-pressed="true"],
+.refined-mobile .hg-detail-sheet .hg-episode-ranges button[aria-pressed="true"],
+.refined-mobile .legacy-panel-body .hg-episode-ranges button[aria-pressed="true"] {
+  background: var(--p-primary); color: var(--p-on-primary);
+}
+
+/* 电脑端卡片标题可选中复制（手机端保持原样） */
+html:not(.plat-android):not(.plat-ios) :is(
+  .hpp-media-card strong, .row-card-title, .search-result-title,
+  .hg-episode-card strong, .hpp-local-entry h3, .hg-detail-hero h2,
+  .hpp-plugin h3, .plugin-overview h2, .library-grid-title, .library-tracking h2
+) {
+  user-select: text; -webkit-user-select: text; cursor: text;
+}
+
+/* 收藏页桌面端拖动排序 */
+.hpp-local-library.is-sortable .hpp-local-entry { cursor: grab; }
+.hpp-local-library.is-sorting { user-select: none; }
+.hpp-local-library.is-sorting .hpp-local-entry { cursor: grabbing; }
+.hpp-local-entry.is-dragging { opacity: .5; transform: scale(.97); }
+.hpp-local-entry.is-before { box-shadow: -4px 0 0 0 var(--p-primary); }
+.hpp-local-entry.is-after { box-shadow: 4px 0 0 0 var(--p-primary); }

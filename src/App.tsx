@@ -100,6 +100,20 @@ function Application() {
     bind("nav:forward",()=>fwdRef.current());
     return()=>{alive=false;for(const un of unlisten)un();};
   },[]);
+  /* 电脑端卡片标题允许拖选文字：选中的那一下不要顺带触发卡片点击（点别的卡片正常跳转） */
+  useEffect(() => {
+    if (isMobile) return;
+    const onClick = (e: MouseEvent) => {
+      const sel = window.getSelection();
+      if (!sel || sel.isCollapsed || !sel.toString().trim()) return;
+      const card = (e.target as HTMLElement)?.closest?.(".hpp-media-card,.legacy-row-card,.legacy-search-poster,.hg-episode-card,.hpp-local-entry");
+      if (!card) return;
+      const anchor = sel.anchorNode instanceof Element ? sel.anchorNode : sel.anchorNode?.parentElement;
+      if (anchor && card.contains(anchor)) { e.preventDefault(); e.stopPropagation(); }
+    };
+    window.addEventListener("click", onClick, true);
+    return () => window.removeEventListener("click", onClick, true);
+  }, []);
   // 自动同步重载后回到重载前的页签，别把人弹回启动页
   useEffect(()=>{
     const resume=sessionStorage.getItem("hghub.sync.resumeTab");

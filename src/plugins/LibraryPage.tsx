@@ -100,10 +100,89 @@ export default function LibraryPage({ open, manage, settings }: { open: OpenMedi
     };
     reader.readAsDataURL(file);
   };
+  const favoriteOrder = host.prefs.favoriteOrder;
+  const orderIndex = new Map(favoriteOrder.map((key, index) => [key, index]));
   const visible = host.library.filter(e => kind === "history" ? !!e.lastProgress : trackingOnly ? e.tracking : e.favorite)
     .filter(e => host.prefs.mature || !host.plugins.find(p => p.meta.id === e.pluginId)?.meta.mature)
     .filter(e=>e.item.title.toLocaleLowerCase().includes(filter.trim().toLocaleLowerCase()))
-    .sort((a, b) => kind === "history" ? (b.lastProgress?.at || 0) - (a.lastProgress?.at || 0) : b.updatedAt - a.updatedAt);
+    .sort((a, b) => {
+      if (kind === "history") return (b.lastProgress?.at || 0) - (a.lastProgress?.at || 0);
+      /* 收藏默认按收藏时间倒序；用户手动拖过顺序后优先按手动顺序，
+         不在手动顺序里的（新收藏）按收藏时间排在最前面。 */
+      const ia = orderIndex.get(libraryKey(a.pluginId, a.mediaId)), ib = orderIndex.get(libraryKey(b.pluginId, b.mediaId));
+      if (ia !== undefined && ib !== undefined) return ia - ib;
+      if (ia !== undefined) return 1;
+      if (ib !== undefined) return -1;
+      return (b.favoritedAt ?? b.updatedAt) - (a.favoritedAt ?? a.updatedAt);
+    });
+  /* 电脑端收藏页：长按卡片拖动排序（写进 hpp.preferences.favoriteOrder） */
+  const canDragFavorites = kind === "favorite" && !trackingOnly && !isMobile && !selecting;
+  const dragRef = useRef<{ key: string; timer: number; startX: number; startY: number; active: boolean } | null>(null);
+  const dropRef = useRef<{ key: string; after: boolean } | null>(null);
+  const suppressClick = useRef(false);
+  const [dragKey, setDragKey] = useState<string | null>(null), [dropKey, setDropKey] = useState<string | null>(null);
+  useEffect(() => {
+    const block = (e: MouseEvent) => {
+      if (!suppressClick.current) return;
+      suppressClick.current = false;
+      e.stopPropagation(); e.preventDefault();
+    };
+    window.addEventListener("click", block, true);
+    return () => window.removeEventListener("click", block, true);
+  }, []);
+  const onGridPointerDown = (e: React.PointerEvent) => {
+    if (!canDragFavorites || e.button !== 0) return;
+    const card = (e.target as HTMLElement).closest<HTMLElement>("[data-lib-key]");
+    if (!card) return;
+    const key = card.dataset.libKey!;
+    const timer = window.setTimeout(() => {
+      if (!dragRef.current || dragRef.current.key !== key) return;
+      dragRef.current.active = true;
+      suppressClick.current = true;
+      setDragKey(key);
+    }, 320);
+    dragRef.current = { key, timer, startX: e.clientX, startY: e.clientY, active: false };
+    const detach = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+    };
+    const move = (ev: PointerEvent) => {
+      const st = dragRef.current; if (!st) return;
+      if (!st.active) {
+        if (Math.hypot(ev.clientX - st.startX, ev.clientY - st.startY) > 8) { window.clearTimeout(st.timer); dragRef.current = null; detach(); }
+        return;
+      }
+      const el = document.elementFromPoint(ev.clientX, ev.clientY)?.closest<HTMLElement>("[data-lib-key]");
+      const target = el?.dataset.libKey || "";
+      if (!el || target === st.key) { dropRef.current = null; setDropKey(null); return; }
+      const rect = el.getBoundingClientRect();
+      const after = ev.clientX > rect.left + rect.width / 2;
+      dropRef.current = { key: target, after };
+      setDropKey(target + (after ? "|after" : "|before"));
+    };
+    const up = () => {
+      const st = dragRef.current; detach();
+      if (st?.active) {
+        const target = dropRef.current;
+        window.setTimeout(() => { suppressClick.current = false; }, 0);
+        if (target) {
+          const keys = visible.map(entry => libraryKey(entry.pluginId, entry.mediaId));
+          const from = keys.indexOf(st.key), to = keys.indexOf(target.key);
+          if (from >= 0 && to >= 0 && from !== to) {
+            keys.splice(from, 1);
+            keys.splice(keys.indexOf(target.key) + (target.after ? 1 : 0), 0, st.key);
+            host.setPrefs({ favoriteOrder: keys });
+          }
+        }
+      }
+      dragRef.current = null; dropRef.current = null;
+      setDragKey(null); setDropKey(null);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+  };
   useEffect(() => { setSelecting(false); setSelected([]); }, [kind]);
   /* 老条目的封面补全：以前详情页写回 library.put 时用的是 media.getDetail 的结果，
      而 avtoday / 51吃瓜 这类插件的 getDetail 根本不返回封面，就把列表里本来有的封面覆盖没了。
@@ -205,7 +284,7 @@ export default function LibraryPage({ open, manage, settings }: { open: OpenMedi
     {kind === "cloud" ? <><p className="hpp-library-caption">登录各片源，查看它们的收藏与观看记录。</p>{accounts.map(p=><Account key={p.meta.id+p.revision} plugin={p} open={open} manage={()=>manage(p.meta.id)}/>)}{!accounts.length&&<div className="hpp-empty"><IUser size={36}/><h2>还没有可用的片源账号</h2><p>添加支持账号或云端片库的数据源后，即可在这里查看。</p><button onClick={()=>manage()}>前往插件中心</button></div>}</> : <>
 
       {kind==="favorite"&&!trackingOnly&&visible.some(e=>e.tracking)&&<section className="library-tracking"><h2>正在追更 · 最新动态</h2><div>{visible.filter(e=>e.tracking).map(entry=><LibraryCard key={libraryKey(entry.pluginId,entry.mediaId)} entry={entry} open={open} history={true} fail={setError} compact onMenu={(e,x,y,src)=>setMenu({entry:e,x,y,src})}/>)}</div></section>}
-      <h2 className="library-grid-title">{kind==="history"?"观看历史":trackingOnly?"追更中的作品":"全部收藏"}</h2><section className={"hpp-local-library"+(kind==="history"?" library-history":"")}>{visible.map(entry=><LibraryCard key={libraryKey(entry.pluginId,entry.mediaId)} entry={entry} open={open} history={kind==="history"} fail={setError} onMenu={(e,x,y,src)=>setMenu({entry:e,x,y,src})} selection={kind==="history"&&selecting?{checked:selected.includes(libraryKey(entry.pluginId,entry.mediaId)),disabled:busy||selected.length>=500&&!selected.includes(libraryKey(entry.pluginId,entry.mediaId)),change:checked=>setSelected(old=>checked?[...old,libraryKey(entry.pluginId,entry.mediaId)]:old.filter(key=>key!==libraryKey(entry.pluginId,entry.mediaId)))}:undefined}/>)}</section>
+      <h2 className="library-grid-title">{kind==="history"?"观看历史":trackingOnly?"追更中的作品":"全部收藏"}</h2><section className={"hpp-local-library"+(kind==="history"?" library-history":"")+(canDragFavorites?" is-sortable":"")+(dragKey?" is-sorting":"")} onPointerDown={onGridPointerDown}>{visible.map(entry=>{const key=libraryKey(entry.pluginId,entry.mediaId);const drop=dragKey&&dropKey?.startsWith(key+"|")?dropKey.split("|")[1] as "before"|"after":undefined;return <LibraryCard key={key} libKey={key} drag={dragKey===key?"dragging":drop} entry={entry} open={open} history={kind==="history"} fail={setError} onMenu={(e,x,y,src)=>setMenu({entry:e,x,y,src})} selection={kind==="history"&&selecting?{checked:selected.includes(key),disabled:busy||selected.length>=500&&!selected.includes(key),change:checked=>setSelected(old=>checked?[...old,key]:old.filter(k=>k!==key))}:undefined}/>;})}</section>
       {!visible.length&&<div className="hpp-empty">{kind==="history"?<IHist size={38}/>:<IStar size={38}/>}<h2>{kind==="history"?"你的下一段故事，从这里继续":trackingOnly?"还没有追更作品":"把喜欢的作品，留在这里"}</h2><p>{kind==="history"?"播放过的作品与观看进度会自动保存。":"在播放器或作品详情中收藏，无需登录。"}</p></div>}
     </>}
   </div></div>
@@ -233,7 +312,7 @@ export default function LibraryPage({ open, manage, settings }: { open: OpenMedi
   </div>}
 </div>;
 }
-function LibraryCard({entry,open,history,fail,compact=false,selection,onMenu}:{compact?:boolean;entry:LibraryEntry;open:OpenMedia;history:boolean;fail:(error:string)=>void;selection?:{checked:boolean;disabled:boolean;change:(checked:boolean)=>void};onMenu:(entry:LibraryEntry,x:number,y:number,src:string)=>void}) {
+function LibraryCard({entry,open,history,fail,compact=false,selection,onMenu,libKey,drag}:{compact?:boolean;entry:LibraryEntry;open:OpenMedia;history:boolean;fail:(error:string)=>void;selection?:{checked:boolean;disabled:boolean;change:(checked:boolean)=>void};onMenu:(entry:LibraryEntry,x:number,y:number,src:string)=>void;libKey?:string;drag?:"dragging"|"before"|"after"}) {
   const host=useHost(),app=useStore(),plugin=host.sources.find(p=>p.meta.id===entry.pluginId),installed=host.plugins.find(p=>p.meta.id===entry.pluginId);
   /* 优先用条目顶层那份「永不覆盖」的封面快照，其次才看 item 里的 */
   const cover=entry.cover||entry.item.cover;
@@ -282,7 +361,7 @@ function LibraryCard({entry,open,history,fail,compact=false,selection,onMenu}:{c
     });
   };
   const badge=!plugin?"来源不可用":entry.latestLabel||(history?"继续观看":entry.tracking?"追更中":"已收藏");
-  return <article className={"hpp-local-entry"+(compact?" library-tracking-card":"")}
+  return <article data-lib-key={libKey} className={"hpp-local-entry"+(compact?" library-tracking-card":"")+(drag?" is-"+drag:"")}
     onPointerDown={pressStart} onPointerMove={pressMove} onPointerUp={clearPress} onPointerCancel={clearPress} onPointerLeave={clearPress}
     onContextMenu={e=>{ e.preventDefault(); onMenu(entry,e.clientX,e.clientY,coverSrc); }}>
     {selection&&<label className="history-selection"><input type="checkbox" aria-label={"选择历史 · "+entry.item.title} checked={selection.checked} disabled={selection.disabled} onChange={e=>selection.change(e.target.checked)}/>选择</label>}

@@ -11,7 +11,7 @@ import { buildCatalogue, episodeIdentity, progressByEpisode, type WatchStatus } 
 import { readMetadata } from "./metadataCache";
 import { usePluginRequests } from "./usePluginRequests";
 import { isMobile } from "../environment";
-import type { Episode, MediaDetail, Playlist } from "./protocol";
+import type { Episode, MediaDetail, Page, Playlist } from "./protocol";
 import "./watch-status.css";
 
 type Open = (pluginId: string, mediaId: string, start?: { playlistId: string; episodeId: string }) => void;
@@ -28,6 +28,8 @@ export default function MediaDetailPage({ pluginId, mediaId, playlistId, onBack,
   const plugin = host.sources.find(p => p.meta.id === pluginId);
   const [detail, setDetail] = useState<MediaDetail | null>(null), [error, setError] = useState("");
   const [page, setPage] = useState(0), [selectedList, setSelectedList] = useState(playlistId || "");
+  const [moreBusy, setMoreBusy] = useState(false);
+  const metadataRequest = usePluginRequests();
   /* 换页/换播放列表时盖一层整页加载：卡片是一张张冒出来的，看起来像在逐张重排。 */
   const [switching, setSwitching] = useState(false);
   const gridRef = useRef<HTMLDivElement | null>(null);
@@ -76,6 +78,21 @@ export default function MediaDetailPage({ pluginId, mediaId, playlistId, onBack,
   const playlists: Playlist[] = (detail?.playlists || []).filter(p => p.id === selectedList || (!selectedList && p.kind !== "extra"));
   const list = playlists.find(p => p.id === selectedList) || playlists[0];
   const episodes = list?.episodes || [];
+  /* 有些源的分集是分页下发的（首屏 50 集 + next 游标）：支持继续加载，否则永远只能看第一页。 */
+  const canLoadMore = !!list?.next && !!plugin?.methods.includes("media.listEpisodes");
+  const loadMore = async () => {
+    if (!plugin || !list?.next || moreBusy) return;
+    setMoreBusy(true);
+    try {
+      const cursor = list.next;
+      const nextPage = await metadataRequest.read<Page<Episode>>(plugin, "media.listEpisodes", { mediaId, playlistId: list.id, cursor, limit: 100 });
+      setDetail(old => old && ({ ...old, playlists: old.playlists.map(item => {
+        if (item.id !== list.id) return item;
+        const known = new Set(item.episodes.map(e => e.id));
+        return { ...item, next: nextPage.next, episodes: [...item.episodes, ...nextPage.items.filter(e => { if (known.has(e.id)) return false; known.add(e.id); return true; })] };
+      }) }));
+    } catch (e) { setError(pluginError(e)); } finally { setMoreBusy(false); }
+  };
   const perPage = 50, maxPage = Math.max(0, Math.ceil(episodes.length / perPage) - 1);
   const shown = episodes.slice(page * perPage, (page + 1) * perPage);
   const favorite = !!entry?.favorite;
@@ -128,6 +145,7 @@ export default function MediaDetailPage({ pluginId, mediaId, playlistId, onBack,
           </div>}
         </div>
       </section>}
+      {canLoadMore && <button className="hg-load-episodes" disabled={moreBusy} onClick={() => void loadMore()}>{moreBusy ? "加载中…" : `加载更多分集（已加载 ${episodes.length} 集）`}</button>}
       {!episodes.length && !!detail && <p className="hpp-muted">这个来源没有提供可播放的分集。</p>}
     </div></div>
   </div>;

@@ -76,7 +76,24 @@ impl Library {
         let out = match action {
             "list" => {
                 // 每一集的进度随条目一起下发，界面据此判断「看过 / 已看完」。
-                let mut entries = data.entries;
+                /* 老收藏没有 favoritedAt：用 updatedAt 兜底并写回盘，
+                   之后打开卡片只会改 updatedAt，不会再把它顶到收藏第一位。 */
+                let mut changed = false;
+                for entry in data.entries.values_mut() {
+                    if entry.get("favorite") == Some(&json!(true)) && entry.get("favoritedAt").is_none() {
+                        if let Some(updated) = entry.get("updatedAt").cloned() {
+                            entry["favoritedAt"] = updated;
+                            changed = true;
+                        }
+                    }
+                }
+                if changed {
+                    atomic_write(&self.path, &serde_json::to_vec(&data).unwrap())?;
+                    /* 同步回内存：否则下一次 put 拿到的是没有 favoritedAt 的旧数据，
+                       刚迁移完的条目又会退回用 updatedAt 排序。 */
+                    *lock = data.clone();
+                }
+                let mut entries = data.entries.clone();
                 for progress in data.progress.values() {
                     let Some(plugin) = progress["pluginId"].as_str() else { continue };
                     let Some(media) = progress["mediaId"].as_str() else { continue };
@@ -174,6 +191,15 @@ impl Library {
                 entry["updatedAt"] = json!(now());
                 for f in ["favorite", "tracking"] {
                     if let Some(value) = flag(p, f)? {
+                        if f == "favorite" {
+                            /* 收藏时间只在「从没收藏变成收藏」时写入；取消收藏清掉。
+                               打开卡片 / 更新进度只动 updatedAt，不会把收藏顶到最前面。 */
+                            if value && entry["favorite"] != true {
+                                entry["favoritedAt"] = json!(now());
+                            } else if !value {
+                                entry.as_object_mut().map(|row| row.remove("favoritedAt"));
+                            }
+                        }
                         entry[f] = json!(value);
                     }
                 }

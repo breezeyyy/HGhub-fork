@@ -1,5 +1,6 @@
 import { useTabPanel } from "./useTabPanel";
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { BrowseFrame, EmptySources, Notice, type OpenMedia } from "./BrowsePages";
 import { useHost, libraryKey, type LibraryEntry } from "./HostContext";
 import { onPluginAuthFailure, onPluginAuthSuccess, pluginCommand, pluginError, type InstalledPlugin } from "./client";
@@ -209,7 +210,8 @@ export default function LibraryPage({ open, manage, settings }: { open: OpenMedi
     </>}
   </div></div>
   <input ref={coverInput} type="file" accept="image/*" hidden onChange={e=>{ const file=e.target.files?.[0]; e.target.value=""; if (file) pickCover(file); }}/>
-  {menu&&<div className="library-card-menu library-card-menu-fixed" role="menu"
+  {/* 菜单挂到 body，避免被带 backdrop-filter 的祖先改变 fixed 定位基准 */}
+  {menu&&createPortal(<div className="library-card-menu library-card-menu-fixed" role="menu"
       style={{ left: Math.min(menu.x, Math.max(12, window.innerWidth - 240)), top: Math.min(menu.y, Math.max(12, window.innerHeight - 300)) }}
       onPointerDown={e=>e.stopPropagation()} onClick={e=>e.stopPropagation()}>
     <button onClick={()=>{ const entry=menu.entry; setMenu(null); open(entry.pluginId, entry.mediaId); }}>播放 / 查看作品</button>
@@ -218,7 +220,7 @@ export default function LibraryPage({ open, manage, settings }: { open: OpenMedi
     {menu.entry.customCover&&<button onClick={()=>{ const entry=menu.entry; setMenu(null); void host.put(entry.pluginId, entry.item, { customCover: "" }).then(()=>setNotice("已恢复来源封面")).catch(e=>setError(pluginError(e))); }}>恢复默认封面</button>}
     <button onClick={()=>{ const {entry,src}=menu; setMenu(null); void saveCover(entry, src); }}>保存封面图片</button>
     <AssociatedSources entry={menu.entry} open={open}/>
-  </div>}
+  </div>, document.body)}
   {confirming&&<div className="library-confirm-mask" role="dialog" aria-modal="true" onPointerDown={()=>setConfirming(null)}>
     <div className="library-confirm" onPointerDown={e=>e.stopPropagation()}>
       <h3>取消收藏</h3>

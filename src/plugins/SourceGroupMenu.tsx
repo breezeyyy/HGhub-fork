@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { CARD_RATIOS, CARD_RATIO_LABEL, type CardRatio, type PluginGroup } from "./HostContext";
 import { ALL_CHIP, UNGROUPED, groupOf, orderedChipIds } from "./groups";
 
@@ -22,7 +23,7 @@ export function SourceGroupMenu({ menu, groups, chipOrder, cardRatio, cardRatioB
   onManage: () => void;
 }) {
   const [sub, setSub] = useState<{ kind: SubKind; x: number; y: number } | null>(null);
-  const groupRef = useRef<HTMLButtonElement>(null), ratioRef = useRef<HTMLButtonElement>(null), hideTimer = useRef(0);
+  const groupRef = useRef<HTMLButtonElement>(null), ratioRef = useRef<HTMLButtonElement>(null), menuRef = useRef<HTMLDivElement>(null), hideTimer = useRef(0);
   const ids = orderedChipIds(chipOrder, groups).filter(id => id !== ALL_CHIP);
   const currentGroup = groupOf(groups, menu.id)?.id || UNGROUPED;
   const currentRatio = cardRatioBySource[menu.id] || "auto";
@@ -32,9 +33,11 @@ export function SourceGroupMenu({ menu, groups, chipOrder, cardRatio, cardRatioB
     cancelHide();
     const rect = (kind === "group" ? groupRef : ratioRef).current?.getBoundingClientRect();
     if (!rect) return;
+    /* 二级菜单贴着一级菜单的右边缘，而不是按钮文字边缘，避免压住菜单的圆角/内边距 */
+    const right = menuRef.current?.getBoundingClientRect().right ?? rect.right;
     setSub({
       kind,
-      x: Math.max(8, Math.min(rect.right + 4, window.innerWidth - 232)),
+      x: Math.max(8, Math.min(right + 4, window.innerWidth - 232)),
       y: Math.max(8, Math.min(rect.top, window.innerHeight - 260)),
     });
   };
@@ -44,9 +47,11 @@ export function SourceGroupMenu({ menu, groups, chipOrder, cardRatio, cardRatioB
   };
   const toggle = (kind: SubKind) => { cancelHide(); if (sub?.kind === kind) setSub(null); else showSub(kind); };
 
-  return <>
+  /* 用 portal 挂到 body：侧栏现在带 backdrop-filter，fixed 元素会被困在侧栏的包含块里，
+     菜单就会按侧栏坐标定位，离鼠标十万八千里。 */
+  return createPortal(<>
     <div className="source-menu-backdrop" onClick={onClose} onContextMenu={e => { e.preventDefault(); onClose(); }} />
-    <div className="source-menu" role="menu" aria-label={`${menu.name} 操作`}
+    <div ref={menuRef} className="source-menu" role="menu" aria-label={`${menu.name} 操作`}
       style={{ left: Math.max(8, Math.min(menu.x, window.innerWidth - 220)), top: Math.max(8, Math.min(menu.y, window.innerHeight - 170)) }}
       onMouseLeave={hideSoon}>
       <p>{menu.name}</p>
@@ -79,5 +84,5 @@ export function SourceGroupMenu({ menu, groups, chipOrder, cardRatio, cardRatioB
       {CARD_RATIOS.map(ratio => <button key={ratio} role="menuitemradio" aria-checked={currentRatio === ratio}
         onClick={() => { onClose(); setRatio(ratio); }}>{CARD_RATIO_LABEL[ratio]}</button>)}
     </div>}
-  </>;
+  </>, document.body);
 }

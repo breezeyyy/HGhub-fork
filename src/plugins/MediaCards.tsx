@@ -9,6 +9,7 @@ import { STOP_PREVIEWS } from "./previewBus";
 import { cardMinFor, cardRatioFor, coverFitFor, ratioCss, useHost } from "./HostContext";
 import { useStore } from "../store";
 import { cardRoute } from "./cardRoute";
+import { useCardPress } from "./CardMenu";
 import { WatchBadge, useObserveWatchCounts, useWorkWatchStatus } from "./WatchBadge";
 import type { WatchStatus } from "./watchStatus";
 
@@ -183,6 +184,7 @@ export default function MediaCards({ pluginId, items, open, landscape=false }: {
   /** 正在做封面预览的作品；允许多张同时播放，各自持有独立的播放会话。 */
   const [previewing,setPreviewing]=useState<string[]>([]),[previewFailed,setPreviewFailed]=useState<string[]>([]),[multiIds,setMultiIds]=useState<string[]>([]);
   const host=useHost(),app=useStore();
+  const press=useCardPress();
   const watchStatus=useWorkWatchStatus();
   useObserveWatchCounts(items.map(item=>({pluginId,item})));
   const cardRatio=cardRatioFor(host.prefs,pluginId),ratio=ratioCss(cardRatio);
@@ -206,6 +208,7 @@ export default function MediaCards({ pluginId, items, open, landscape=false }: {
     const preview=previewing.includes(item.id);
     // 单集作品：第一次点播预览，再点一次才进播放页；多集作品维持原来的详情页。
     const click=()=>{
+      if(press.blocked())return;
       // 预览过的作品已经确认是单集，第二次点击直接起播，不用再走一遍详情页
       /* 多集作品第二次点击回详情页选集数，单集的直接起播 */
       if(preview){stopAll();open(item,!multiIds.includes(item.id));return;}
@@ -220,7 +223,7 @@ export default function MediaCards({ pluginId, items, open, landscape=false }: {
         stopAll();open(item);
       });
     };
-    return <button className="hpp-media-card" key={`${item.id}-${index}`} title={item.title} onClick={click} aria-label={preview?`${item.title} · 预览中，再次点击播放`:mayPreview(item)?`${item.title} · 点击预览，再点播放`:`${item.title}`}><div className="hpp-poster" data-fit={fit}>{cover?<>{fit==="contain"&&<CoverImage src={cover} title={item.title} className="hg-cover-fill" fill/>}<CoverImage src={cover} title={item.title}/></>:<span>{titleChars(item.title)}</span>}{item.badge&&<small>{item.badge}</small>}<WatchBadge status={watchStatus(pluginId,item)}/><DurationBadge seconds={durationForCard(item)} cacheKey={isMultiCard(item) ? undefined : cardDurationKey(pluginId, item.id)}/>{preview&&<CardPreview pluginId={pluginId} mediaId={item.id} onNotSingle={()=>{setPreviewing(old=>old.filter(id=>id!==item.id));open(item);}} onKind={m=>setMultiIds(old=>m?(old.includes(item.id)?old:[...old,item.id]):old.filter(id=>id!==item.id))} onFail={()=>{setPreviewing(old=>old.filter(id=>id!==item.id));setPreviewFailed(old=>old.includes(item.id)?old:[...old,item.id]);}}/>}</div><strong>{item.title}</strong>{meta?<p>{meta}</p>:null}</button>;
+    return <button className="hpp-media-card" key={`${item.id}-${index}`} title={item.title} {...press.bind({pluginId,item,coverSrc:cover||"",play:()=>open(item,true)})} onClick={click} aria-label={preview?`${item.title} · 预览中，再次点击播放`:mayPreview(item)?`${item.title} · 点击预览，再点播放`:`${item.title}`}><div className="hpp-poster" data-fit={fit}>{cover?<>{fit==="contain"&&<CoverImage src={cover} title={item.title} className="hg-cover-fill" fill/>}<CoverImage src={cover} title={item.title}/></>:<span>{titleChars(item.title)}</span>}{item.badge&&<small>{item.badge}</small>}<WatchBadge status={watchStatus(pluginId,item)}/><DurationBadge seconds={durationForCard(item)} cacheKey={isMultiCard(item) ? undefined : cardDurationKey(pluginId, item.id)}/>{preview&&<CardPreview pluginId={pluginId} mediaId={item.id} preview={item.preview} onNotSingle={()=>{setPreviewing(old=>old.filter(id=>id!==item.id));open(item);}} onKind={m=>setMultiIds(old=>m?(old.includes(item.id)?old:[...old,item.id]):old.filter(id=>id!==item.id))} onFail={()=>{setPreviewing(old=>old.filter(id=>id!==item.id));setPreviewFailed(old=>old.includes(item.id)?old:[...old,item.id]);}}/>}</div><strong>{item.title}</strong>{meta?<p>{meta}</p>:null}</button>;
   })}</div>;
 }
 
@@ -230,6 +233,7 @@ export function RowCard({ v, pluginId, onOpen, cover, ratio = "16 / 9", status }
      所以很多人根本点不到预览。这里和海报卡片保持一致：先播片段，再点才打开。 */
   const [previewing,setPreviewing]=useState(false),[previewFailed,setPreviewFailed]=useState(false),[multi,setMulti]=useState(false);
   const host=useHost(),app=useStore();
+  const press=useCardPress();
   /* 横排卡片以前不监听「停预览」：页面被 keep-alive 保活时它留在后台继续拉流、
      继续占着媒体会话，进播放页就可能被宿主拒掉。 */
   useEffect(()=>{
@@ -239,6 +243,7 @@ export function RowCard({ v, pluginId, onOpen, cover, ratio = "16 / 9", status }
   },[]);
   useEffect(()=>{setPreviewing(false);setPreviewFailed(false);setMulti(false);},[v.id]);
   const click=()=>{
+    if(press.blocked())return;
     if(previewing){setPreviewing(false);onOpen(!multi);return;}
     if(previewFailed){onOpen();return;}
     /* 多集直接进详情页，单集保持原位预览 */
@@ -250,7 +255,7 @@ export function RowCard({ v, pluginId, onOpen, cover, ratio = "16 / 9", status }
   };
   const badgeLabel = v.badge || (v.status === "finished" ? "完结" : v.episodeCount ? `${v.episodeCount}集` : v.type || "");
   return (
-    <button onClick={click} className="legacy-row-card text-left pressable group" title={v.title} aria-label={previewing?`${v.title} · 预览中，再次点击播放`:`${v.title} · 点击预览，再点播放`}>
+    <button onClick={click} {...press.bind({pluginId,item:v,coverSrc:cover||"",play:()=>onOpen(true)})} className="legacy-row-card text-left pressable group" title={v.title} aria-label={previewing?`${v.title} · 预览中，再次点击播放`:`${v.title} · 点击预览，再点播放`}>
       <div className="hg-cover-box relative w-full rounded-(--r-sm) overflow-hidden bg-s1 elev-1" style={{ aspectRatio: ratio }} data-fit={fit}>
         {cover ? <>{fit === "contain" && <CoverImage src={cover} title={v.title} fill className="hg-cover-fill absolute inset-0 w-full h-full object-cover" />}<CoverImage src={cover} title={v.title} className="absolute inset-0 w-full h-full object-cover" /></> : <span className="absolute inset-0 grid place-items-center text-mut">{titleChars(v.title)}</span>}
         <div className="absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-t from-black/75 to-transparent" />
@@ -260,7 +265,7 @@ export function RowCard({ v, pluginId, onOpen, cover, ratio = "16 / 9", status }
         </div>
         <WatchBadge status={status}/>
         <DurationBadge seconds={durationForCard(v)} cacheKey={isMultiCard(v) ? undefined : cardDurationKey(pluginId, v.id)}/>
-        {previewing&&<CardPreview pluginId={pluginId} mediaId={v.id} onNotSingle={()=>{setPreviewing(false);onOpen();}} onKind={setMulti} onFail={()=>{setPreviewing(false);setPreviewFailed(true);}}/>}
+        {previewing&&<CardPreview pluginId={pluginId} mediaId={v.id} preview={v.preview} onNotSingle={()=>{setPreviewing(false);onOpen();}} onKind={setMulti} onFail={()=>{setPreviewing(false);setPreviewFailed(true);}}/>}
       </div>
       <div className="mt-1.5 font-medium text-on row-card-title">{v.title}</div>
       <div className="text-[10px] text-mut clamp-1 mt-0.5 row-card-meta">{v.tags?.slice(0, 2).join(" · ")}</div>

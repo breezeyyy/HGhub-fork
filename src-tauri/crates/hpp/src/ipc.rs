@@ -297,6 +297,16 @@ pub async fn dispatch(
             )?;
             Value::Null
         }
+        "media.preview" => {
+            if p.get("asset").is_none() {
+                return Err(PluginError::invalid("缺少 asset"));
+            }
+            json!(
+                manager
+                    .prepare_preview(text(p, "id")?, p["asset"].clone())
+                    .await?
+            )
+        }
         "assets.prepare" => {
             manager
                 .prepare_assets(

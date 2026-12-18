@@ -1,6 +1,7 @@
 import { useTabPanel } from "./useTabPanel";
 import { isMobile } from "../environment";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { cardMinFor, cardRatioFor, ratioCss, useHost, type PluginGroup } from "./HostContext";
 import { pluginError, type InstalledPlugin } from "./client";
 import { usePluginRequests } from "./usePluginRequests";
@@ -350,6 +351,48 @@ function CategoryPreview({plugin,category,open,all}:{plugin:InstalledPlugin;cate
  *  糖心 Vlog 的「题材标签」有几百个子分类，全铺出来就是一整屏胶囊，
  *  而这块在桌面分类页是粘性表头——直接把下面的卡片盖住。 */
 const CHIP_LIMIT = 10;
+/** 分类排序下拉：和上游站点一样点开浮层选一项，选项多也不用平铺横向滚动。
+ *  挂到 body 是为了不被桌面端粘性表头的 overflow 裁掉。 */
+function SortSelect({sorts,value,onChange}:{sorts:FilterOption[];value:string;onChange:(id:string)=>void}) {
+  const [open,setOpen]=useState(false);
+  const [pos,setPos]=useState<{left:number;top:number;width:number;maxHeight:number}|null>(null);
+  const triggerRef=useRef<HTMLButtonElement>(null),menuRef=useRef<HTMLDivElement>(null);
+  const current=sorts.find(s=>s.id===value)?.label||"默认";
+  const close=()=>setOpen(false);
+  const place=()=>{
+    const r=triggerRef.current?.getBoundingClientRect();
+    if(!r)return;
+    const width=Math.max(180,Math.min(280,r.width));
+    const left=Math.max(8,Math.min(r.left,window.innerWidth-width-8));
+    setPos({left,top:r.bottom+6,width,maxHeight:Math.max(160,Math.min(360,window.innerHeight-r.bottom-12))});
+  };
+  useEffect(()=>{
+    if(!open)return;
+    const outside=(e:PointerEvent)=>{
+      const t=e.target as Node;
+      if(triggerRef.current?.contains(t)||menuRef.current?.contains(t))return;
+      close();
+    };
+    const key=(e:KeyboardEvent)=>{if(e.key==="Escape"){close();triggerRef.current?.focus();}};
+    const dismiss=(e?:Event)=>{if(e&&e.target instanceof Node&&menuRef.current?.contains(e.target))return;close();};
+    window.addEventListener("pointerdown",outside,true);
+    window.addEventListener("keydown",key);
+    window.addEventListener("resize",dismiss);
+    window.addEventListener("scroll",dismiss,true);
+    return()=>{window.removeEventListener("pointerdown",outside,true);window.removeEventListener("keydown",key);window.removeEventListener("resize",dismiss);window.removeEventListener("scroll",dismiss,true);};
+  },[open]);
+  useEffect(()=>{setOpen(false);},[sorts]);
+  const toggle=()=>{if(!open)place();setOpen(v=>!v);};
+  return <div className="hg-sort-select">
+    <button ref={triggerRef} type="button" className="hg-sort-trigger" aria-haspopup="listbox" aria-expanded={open} onClick={toggle}>
+      <span>排序: {current}</span><IChevR size={14} className={open?"is-open":""}/>
+    </button>
+    {open&&pos&&createPortal(<div ref={menuRef} className="hg-sort-menu" role="listbox" aria-label="排序方式" style={{left:pos.left,top:pos.top,width:pos.width,maxHeight:pos.maxHeight}}>
+      <button type="button" role="option" aria-selected={!value} className={!value?"is-selected":undefined} onClick={()=>{close();onChange("");}}>默认</button>
+      {sorts.map(s=><button type="button" role="option" key={s.id} aria-selected={value===s.id} className={value===s.id?"is-selected":undefined} onClick={()=>{close();onChange(s.id);}}>{s.label}</button>)}
+    </div>,document.body)}
+  </div>;
+}
 function CategorySource({plugin:p,open,initialCategory,title,hideTree}:{plugin:InstalledPlugin;open:OpenMedia;initialCategory?:string;title?:string;hideTree?:boolean}) {
   const {prefs:hostPrefs}=useHost(),app=useStore();
   const metadata=usePluginRequests(),[tree,setTree]=useState<Category[]>([]),[category,setCategoryState]=useState(""),[error,setError]=useState(""),[filters,setFilters]=useState<Filter[]>([]),[sorts,setSorts]=useState<FilterOption[]>([]),[values,setValues]=useState<Record<string,string[]>>({}),[sort,setSort]=useState("");
@@ -429,7 +472,7 @@ function CategorySource({plugin:p,open,initialCategory,title,hideTree}:{plugin:I
           </div>}
         </div>;
       })}{catNext&&<button type="button" className="category-load-more" disabled={catMore} onClick={()=>void loadMoreCats()}>{catMore?"加载中…":"加载更多分类"}</button>}</div>}
-      <FilterControls filters={filters} values={values} change={setValues}/>{!!sorts.length&&<div className="hpp-sort-chips" role="group" aria-label="分类排序"><span>排序</span><button type="button" aria-pressed={!sort} onClick={()=>setSort("")}>默认</button>{sorts.map(s=><button type="button" key={s.id} aria-pressed={sort===s.id} onClick={()=>setSort(s.id)}>{s.label}</button>)}</div>}
+      <FilterControls filters={filters} values={values} change={setValues}/>{!!sorts.length&&<SortSelect sorts={sorts} value={sort} onChange={setSort}/>}
     </div>
     <Notice error={error||list.error||list.warning}/>{list.error&&<button onClick={list.retry}>重试分类</button>}
     <div ref={grid.ref} style={{...(()=>{const r=cardRatioFor(hostPrefs,p.meta.id);return{"--hg-card-ratio":ratioCss(r),"--hg-card-min":`${cardMinFor(app.cardSize,r)}px`};})()} as React.CSSProperties}>{switching

@@ -25,7 +25,9 @@ export interface ResourceRef { url: string; headers?: Record<string, string>; tr
 export type ImageRef = string | ResourceRef;
 export interface Author { id: string; name: string; avatar?: ImageRef; description?: string; followers?: number }
 export interface MediaItem {
-  id: string; title: string; type?: MediaType; cover?: ImageRef; backdrop?: ImageRef; description?: string; tags?: string[];
+  id: string; title: string; type?: MediaType; cover?: ImageRef; backdrop?: ImageRef;
+  /** 卡片预览短片（progressive 视频）资源；省略时宿主按原逻辑从播放地址截取片段。 */
+  preview?: ImageRef; description?: string; tags?: string[];
   score?: number; year?: number; status?: "ongoing" | "finished" | "upcoming"; episodeCount?: number; totalEpisodes?: number;
   durationSec?: number; stats?: Partial<Record<"plays" | "hot" | "likes" | "favorites" | "comments", number>>;
   author?: Author; publishedAt?: number; updatedAt?: number; badge?: string; entryEpisodeId?: string;

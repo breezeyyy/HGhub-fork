@@ -356,6 +356,53 @@ impl PluginManager {
         all.insert(id.clone(), session);
         Ok(json!({"sessionId":id,"urls":urls}))
     }
+    /// 条目自带预览短片：把 preview 资源登记成轻量媒体会话，直接交给卡片预览播放。
+    pub async fn prepare_preview(
+        self: &Arc<Self>,
+        plugin_id: &str,
+        asset: Value,
+    ) -> Result<Value> {
+        let base = MediaSessions::start(self).await?;
+        let meta = self.meta(plugin_id).await?;
+        let asset = crate::model::resource(asset, meta.allow_insecure_http)?;
+        let asset = if let Some(url) = asset.as_str() {
+            json!({"url": url})
+        } else {
+            asset
+        };
+        let resource = resource(
+            plugin_id,
+            &asset,
+            effective_headers(&meta, &asset["headers"])?,
+            "media",
+        )?;
+        let providers = BTreeMap::from([(
+            plugin_id.into(),
+            (
+                self.network(plugin_id).await?,
+                self.revision(plugin_id).await?,
+            ),
+        )]);
+        let session = Arc::new(Session {
+            version: 0,
+            refresh_input: None,
+            prepared: Mutex::new(None),
+            playback: AtomicBool::new(false),
+            providers,
+            cancel: CancellationToken::new(),
+            resources: Mutex::new(vec![]),
+            expires_at: None,
+            cache: Default::default(),
+        });
+        let index = session.register(resource)?;
+        let id = uuid::Uuid::new_v4().to_string();
+        let mut all = self.sessions.sessions.lock().unwrap();
+        if all.len() >= 128 {
+            return Err(PluginError::new("RATE_LIMITED", "媒体会话数量超限"));
+        }
+        all.insert(id.clone(), session);
+        Ok(json!({"sessionId": id, "url": format!("{base}/hpp/{id}/{index}.mp4")}))
+    }
     pub async fn prepare_media(
         self: &Arc<Self>,
         plugin_id: &str,

@@ -248,6 +248,7 @@ pub fn media_item(v: Value, http: bool) -> Result<Value> {
             "type",
             "cover",
             "backdrop",
+            "preview",
             "description",
             "tags",
             "score",
@@ -334,7 +335,7 @@ pub fn media_item(v: Value, http: bool) -> Result<Value> {
     {
         return Err(PluginError::internal("status 无效"));
     }
-    for k in ["cover", "backdrop"] {
+    for k in ["cover", "backdrop", "preview"] {
         if let Some(v) = o.remove(k) {
             o.insert(k.into(), resource(v, http)?);
         }

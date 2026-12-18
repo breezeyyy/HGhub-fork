@@ -31,6 +31,7 @@ import { ALL_CHIP, UNGROUPED, groupOf, orderedChipIds } from "./plugins/groups";
 import { addPluginListener, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { stopAllPreviews } from "./plugins/previewBus";
+import { CardMenuProvider } from "./plugins/CardMenu";
 export default function App() { return <HostProvider><SettingsAutoSync/><Application/></HostProvider>; }
 function useAppearance({themeMode, colorSource, palette, dynamicColor, customColor, glass}: Preferences) {
   const {theme, setTheme} = useStore();
@@ -178,7 +179,7 @@ function Application() {
     else if(e.key==="/"){e.preventDefault();app.setTab("search");}
     else if(!e.repeat&&["1","2","3","4"].includes(e.key))app.setTab((["home","search","category","profile"] as Tab[])[Number(e.key)-1]);
   };window.addEventListener("keydown",fn);return()=>window.removeEventListener("keydown",fn);},[app.pop,app.forward,app.setTab,app.fs]);
-  return <div className={`absolute inset-0 flex flex-col bg-canvas win-root plat-${app.platform}`} style={{...(isMobile?{"--sat":"max(env(safe-area-inset-top), 12px)","--sab":"max(env(safe-area-inset-bottom), 16px)"}:{}), "--hg-card-min":`${app.cardSize}px`} as React.CSSProperties}>
+  return <CardMenuProvider><div className={`absolute inset-0 flex flex-col bg-canvas win-root plat-${app.platform}`} style={{...(isMobile?{"--sat":"max(env(safe-area-inset-top), 12px)","--sab":"max(env(safe-area-inset-bottom), 16px)"}:{}), "--hg-card-min":`${app.cardSize}px`} as React.CSSProperties}>
     {!isMobile&&!app.watching&&<DesktopTitleBar collapsed={collapsed} onToggle={()=>setCollapsed(v=>!v)}/>}
     <div className="relative flex-1 min-h-0 flex">{!isMobile&&!app.theater&&!app.watching&&<DesktopRail collapsed={collapsed&&app.tab!=="category"&&app.tab!=="search"} extra={app.stack.length?null:app.tab==="search"?<SearchSourceTree/>:app.tab==="category"?<CategorySourceTree sources={catSources} groups={catGroups} chipOrder={host.prefs.chipOrder} sourceOrder={host.prefs.sourceOrder} activeGroup={app.categoryGroup} onActive={app.setCategoryGroup} selectedId={app.categorySource} onSelect={app.setCategorySource} assign={next=>host.setPrefs({groups:next})} counts={catCounts}
           onReorderGroups={ids=>host.setPrefs({chipOrder:ids,groups:ids.map(id=>host.prefs.groups.find(g=>g.id===id)).filter((g):g is NonNullable<typeof g>=>!!g)})}
@@ -212,7 +213,7 @@ function Application() {
     </main></div>
     {isMobile&&!top&&!app.fs&&!app.clean&&!app.watching&&<TabBar key={app.tab}/>}
     {app.platform==="windows"&&<ResizeHandles/>}
-  </div>;
+  </div></CardMenuProvider>;
 }
 function ContentRoute({ page, active }: { page: Extract<import("./store").Page, { kind: "live" | "articles" | "article" | "feed" | "recommendations" }>; active: boolean }) {
   const host = useHost(), app = useStore(), plugin = host.sources.find(p => p.meta.id === page.pluginId);

@@ -474,9 +474,9 @@ function LibraryCard({entry,open,history,fail,compact=false,selection,onMenu,onL
   const canPreview=!compact&&mayPreview(entry.item);
   const clearPress=()=>{ if(press.current.timer!==null){window.clearTimeout(press.current.timer);press.current.timer=null;} };
   useEffect(()=>()=>clearPress(),[]);
-  /* 手机端长按取消收藏：卡片本身要能滑动列表，所以按下后位移超过 8px 就当作滚动，不触发 */
+  /* 手机端长按出卡片菜单（收藏/历史都能用）：卡片本身要能滑动列表，位移超过 8px 就当作滚动，不触发 */
   const pressStart=(e:React.PointerEvent)=>{
-    if(!isMobile||!entry.favorite)return;
+    if(!isMobile)return;
     clearPress();
     const card=e.currentTarget as HTMLElement;
     press.current={timer:null,x:e.clientX,y:e.clientY,fired:false};
@@ -516,7 +516,7 @@ function LibraryCard({entry,open,history,fail,compact=false,selection,onMenu,onL
     {selection&&<label className="history-selection"><input type="checkbox" aria-label={"选择历史 · "+entry.item.title} checked={selection.checked} disabled={selection.disabled} onChange={e=>selection.change(e.target.checked)}/>选择</label>}
     <button className="hpp-library-cover" aria-label={canPreview?(previewing?"预览中，再次点击播放":"点击预览片段"):(history?"继续观看":"查看作品")} disabled={!plugin?.methods.includes("media.getDetail")} onClick={activate}>
       <div className="hpp-poster"><span>{titleChars(entry.item.title)}</span>{coverSrc&&!imgFailed&&<img src={coverSrc} alt="" loading="eager" onError={()=>setImgFailed(true)}/>}{!compact&&<small>{badge}</small>}{progress?.durationSec&&<progress max={progress.durationSec} value={progress.positionSec}/>}<DurationBadge seconds={durationForCard(entry.item, progress?.durationSec)} cacheKey={isMultiCard(entry.item) ? undefined : cardDurationKey(entry.pluginId, entry.mediaId)}/>
-        {previewing&&<CardPreview pluginId={entry.pluginId} mediaId={entry.mediaId} onNotSingle={()=>{setPreviewing(false);open(entry.pluginId,entry.mediaId);}} onKind={setMulti} onFail={()=>{setPreviewing(false);setPreviewFailed(true);}}/>}
+        {previewing&&<CardPreview pluginId={entry.pluginId} mediaId={entry.mediaId} preview={entry.item.preview} onNotSingle={()=>{setPreviewing(false);open(entry.pluginId,entry.mediaId);}} onKind={setMulti} onFail={()=>{setPreviewing(false);setPreviewFailed(true);}}/>}
       </div>
       <h3>{entry.item.title}</h3>
     </button>

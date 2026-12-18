@@ -5,6 +5,7 @@ import { cardMinFor, cardRatioFor, coverFitFor, ratioCss, useHost } from "./Host
 import { cardDurationKey } from "./cardDurations";
 import { DurationBadge, titleChars, useAssetUrls } from "./MediaCards";
 import CardPreview from "./CardPreview";
+import { useCardPress } from "./CardMenu";
 import { STOP_PREVIEWS } from "./previewBus";
 import { WatchBadge, progressList, useWorkWatchStatus } from "./WatchBadge";
 import { useStore } from "../store";
@@ -13,7 +14,7 @@ import { readMetadata } from "./metadataCache";
 import { usePluginRequests } from "./usePluginRequests";
 import { isMobile } from "../environment";
 import { captureEpisodeFrame, episodeFrameKey, peekEpisodeFrame, watchEpisodeFrame } from "./episodeFrames";
-import type { Episode, ImageRef, MediaDetail, Page, Playlist } from "./protocol";
+import type { Episode, ImageRef, MediaDetail, MediaItem, Page, Playlist } from "./protocol";
 import "./watch-status.css";
 
 type Open = (pluginId: string, mediaId: string, start?: { playlistId: string; episodeId: string }) => void;
@@ -145,8 +146,8 @@ export default function MediaDetailPage({ pluginId, mediaId, playlistId, coverHi
           <div ref={gridRef} className={`hpp-cards hg-episode-cards${switching ? " is-loading" : ""}`} data-ratio={cardRatio}>
             {shown.map((episode, index) =>
               <EpisodeCard key={episode.id} pluginId={pluginId} mediaId={mediaId} playlistId={list!.id}
-                episode={episode} page={page * perPage + index + 1}
-                fallbackPoster={poster} fit={fit} allowCapture={captureFrames}
+                episode={episode} page={page * perPage + index + 1} item={detail!}
+                fallbackPoster={poster} fit={fit} allowCapture={captureFrames} preview={detail!.preview}
                 status={states.get(episodeIdentity(catalogue ?? undefined, list!.id, episode.id))}
                 active={active}
                 open={open} />)}
@@ -177,11 +178,12 @@ function useEpisodeFrame(enabled: boolean, key: string | null, load: () => Promi
   return frame;
 }
 
-function EpisodeCard({ pluginId, mediaId, playlistId, episode, page, fallbackPoster, fit, allowCapture, status, active, open }: {
-  pluginId: string; mediaId: string; playlistId: string; episode: Episode; page: number;
-  fallbackPoster: string; fit: "cover" | "contain"; allowCapture: boolean; status?: WatchStatus; active: boolean; open: Open;
+function EpisodeCard({ pluginId, mediaId, playlistId, episode, page, item, fallbackPoster, fit, allowCapture, preview, status, active, open }: {
+  pluginId: string; mediaId: string; playlistId: string; episode: Episode; page: number; item: MediaItem;
+  fallbackPoster: string; fit: "cover" | "contain"; allowCapture: boolean; preview?: ImageRef; status?: WatchStatus; active: boolean; open: Open;
 }) {
   const [previewing, setPreviewing] = useState(false), [failed, setFailed] = useState(false);
+  const press = useCardPress();
   // 全局停预览（进播放页、换页签、换片源）时把状态收回来，否则卡片会停在「预览中」但画面是黑的
   useEffect(() => {
     const stop = () => setPreviewing(false);
@@ -210,12 +212,14 @@ function EpisodeCard({ pluginId, mediaId, playlistId, episode, page, fallbackPos
   const label = episode.label || (episode.episodeNumber !== undefined ? `第 ${episode.episodeNumber} 集` : `第 ${page} 集`);
   const play = () => open(pluginId, mediaId, { playlistId, episodeId: episode.id });
   const click = () => {
+    if (press.blocked()) return;
     if (previewing) { setPreviewing(false); play(); return; }
     if (failed || episode.locked) { play(); return; }
     setPreviewing(true);
   };
   return <button ref={cardRef} className="hpp-media-card hg-episode-card" disabled={episode.locked} title={episode.lockReason || episode.title || label}
     aria-label={previewing ? `${label} · 预览中，再次点击播放` : `${label} · 点击预览，再点播放`}
+    {...press.bind({ pluginId, item, coverSrc: cover || "", play })}
     onClick={click}>
     <div className="hpp-poster" data-fit={fit}>
       {fit === "contain" && cover && <img src={cover} alt="" aria-hidden="true" className="hg-cover-fill"/>}
@@ -225,7 +229,7 @@ function EpisodeCard({ pluginId, mediaId, playlistId, episode, page, fallbackPos
       <small>{episode.locked ? "不可用" : label}</small>
       <WatchBadge status={status}/>
       <DurationBadge seconds={episode.durationSec} cacheKey={cardDurationKey(pluginId, mediaId, episode.id)}/>
-      {previewing && active && <CardPreview pluginId={pluginId} mediaId={mediaId} episodeId={episode.id} playlistId={playlistId}
+      {previewing && active && <CardPreview pluginId={pluginId} mediaId={mediaId} episodeId={episode.id} playlistId={playlistId} preview={preview}
         onNotSingle={() => { setPreviewing(false); play(); }} onKind={() => {}} onFail={() => { setPreviewing(false); setFailed(true); }}/>}
     </div>
     {/* 标题在上、集数在下：长文本占主标题位，TOP n / 第 n 集放次要位置 */}

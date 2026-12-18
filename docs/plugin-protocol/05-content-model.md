@@ -50,6 +50,7 @@ type MediaType =
 | `type` | 否 | MediaType | 媒体类型 |
 | `cover` | 否 | ImageRef | 竖版封面 |
 | `backdrop` | 否 | ImageRef | 横版图，用于详情页头部 |
+| `preview` | 否 | ImageRef | 卡片预览短片（progressive 视频，如上游自带的短预览）；省略时宿主从播放地址截取片段 |
 | `description` | 否 | string | 简介 |
 | `tags` | 否 | string[] | 标签 |
 | `score` | 否 | number | 评分，0–10 |

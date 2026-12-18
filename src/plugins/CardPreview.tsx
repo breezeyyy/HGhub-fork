@@ -8,7 +8,7 @@ import { hlsPlaybackPath } from "./mediaCapabilities";
 import { cardDurationKey, rememberCardDuration } from "./cardDurations";
 import { PAUSE_PREVIEWS, STOP_PREVIEWS } from "./previewBus";
 import { isMobile } from "../environment";
-import type { MediaDetail } from "./protocol";
+import type { ImageRef, MediaDetail } from "./protocol";
 
 /** 每段预览的时长（毫秒）。手机上跳段要重新拉流，段太短会一直在「缓冲→播放→缓冲」。 */
 const SEGMENT_MS = isMobile ? 5000 : 1500;
@@ -43,6 +43,7 @@ export default function CardPreview({
   mediaId,
   episodeId,
   playlistId,
+  preview,
   onNotSingle,
   onFail,
   onKind,
@@ -52,6 +53,8 @@ export default function CardPreview({
   /** 指定集预览：详情页的分集卡片会传，普通作品卡片留空（播第一集）。 */
   episodeId?: string;
   playlistId?: string;
+  /** 条目自带的预览短片（如官网的 preview.mp4）；有它时直接循环播放，失败再退回原逻辑。 */
+  preview?: ImageRef;
   /** 详情里一个可播的剧集都没有时，交回给卡片走原来的详情页。 */
   onNotSingle: () => void;
   /** 预览本身播不出来（解码失败、拉流失败）时只收起预览，**不要**跳播放页。 */
@@ -63,6 +66,8 @@ export default function CardPreview({
   const plugin = host.plugins.find((p) => p.meta.id === pluginId);
   const pluginRef = useRef(plugin);
   pluginRef.current = plugin;
+  const previewRef = useRef(preview);
+  previewRef.current = preview;
   const videoRef = useRef<HTMLVideoElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const [phase, setPhase] = useState<"loading" | "playing">("loading");
@@ -99,6 +104,8 @@ export default function CardPreview({
        任何一处变成否就暂停并停掉拉流（手机上滚动浏览时这点流量很实际），
        两处都恢复后自己接着播，不需要用户再点一次。 */
     let visible = true, pageHidden = document.hidden, started = false, loadStopped = false;
+    /* 官方自带预览短片（progressive mp4）：直接循环整段，不跳段、不写作品时长。 */
+    let official = false, officialTried = false, legacyRunning = false;
     const hold = () => {
       videoRef.current?.pause();
       if (hls && !loadStopped) { hls.stopLoad(); loadStopped = true; }
@@ -134,13 +141,139 @@ export default function CardPreview({
     const onStopAll = () => { stop(); setPhase("loading"); };
     window.addEventListener(STOP_PREVIEWS, onStopAll);
 
-    void (async () => {
+    let offsets: number[] | null = null;
+    let index = 0;
+    let segmentStart = 0;
+    let seeking = false;
+
+    /* 滚出视口或切到别的标签页时暂停，别在后台继续拉流 */
+    const setupVisibilityObserver = () => {
+      const wrapper = wrapRef.current;
+      const observer = wrapper && typeof IntersectionObserver !== "undefined" ? new IntersectionObserver((entries) => {
+        const next = entries.some((entry) => entry.isIntersecting);
+        if (next === visible) return;
+        visible = next;
+        sync();
+      }) : null;
+      observerRef.current = observer;
+      if (observer) observer.observe(wrapper!);
+    };
+
+    /* 跳段要重新拉流：跳过去到出画面之间的时间是空的。以前按固定间隔跳，
+       网慢的时候会「跳→缓冲→刚出画面又跳」，看起来就是一段一卡。
+       现在等 seeked 再重新计时，超时就放弃这一跳顺着播，不会连续卡在同一处。 */
+    const jumpTo = (target: number) => {
+      if (disposed) return;
+      seeking = true;
+      const done = () => {
+        if (!seeking) return;
+        seeking = false;
+        if (seekTimer !== null) { window.clearTimeout(seekTimer); seekTimer = null; }
+        segmentStart = performance.now();
+        unhold();
+      };
+      videoRef.current?.addEventListener("seeked", done, { once: true });
+      seekTimer = window.setTimeout(done, SEEK_TIMEOUT_MS);
+      try { if (videoRef.current) videoRef.current.currentTime = target; } catch { /* 不支持跳转时保持连续播放 */ done(); }
+      unhold();
+    };
+
+    const advance = () => {
+      if (!offsets || disposed || seeking) return;
+      index = (index + 1) % offsets.length;
+      jumpTo(offsets[index]);
+    };
+
+    const start = () => {
+      const video = videoRef.current;
+      if (started || disposed || !video) return;
+      started = true;
+      const duration = video.duration;
+      if (official) {
+        video.loop = true;
+        try { video.currentTime = 0; } catch { /* 刚就绪时跳转失败忽略 */ }
+        unhold();
+        setPhase("playing");
+        return;
+      }
+      if (Number.isFinite(duration) && duration > 0) rememberCardDuration(durationKey, duration);
+      offsets = planSegments(duration);
+      // 太短的片子没法跳切，直接从头循环
+      if (!offsets) {
+        video.loop = true;
+        video.currentTime = 0;
+        unhold();
+        setPhase("playing");
+        return;
+      }
+      index = 0;
+      jumpTo(offsets[0]);
+      setPhase("playing");
+      if (timer !== null) window.clearInterval(timer);
+      timer = window.setInterval(() => {
+        if (disposed || video.paused || seeking) return;
+        if (performance.now() - segmentStart >= SEGMENT_MS) advance();
+      }, 250);
+    };
+
+    let runLegacy: () => Promise<void> = async () => {};
+
+    const onLegacyError = () => { if (!disposed) broken.current(); };
+    const onOfficialError = () => {
+      if (disposed || !official) return;
+      /* 自带预览加载/解码失败：释放预览会话，退回原来的「详情 + 播放地址截段」逻辑 */
+      official = false;
+      started = false;
+      loadStopped = false;
+      if (timer !== null) { window.clearInterval(timer); timer = null; }
+      observerRef.current?.disconnect(); observerRef.current = null;
+      if (session) { releaseMedia(session); session = null; }
+      const video = videoRef.current;
+      if (video) { video.pause(); video.removeAttribute("src"); video.load(); }
+      void runLegacy();
+    };
+
+    const tryOfficialPreview = async (asset: ImageRef): Promise<boolean> => {
+      if (officialTried || disposed) return false;
+      officialTried = true;
+      let prepared: { sessionId: string; url: string };
+      try {
+        prepared = await call<{ sessionId: string; url: string }>("media.preview", { id: pluginId, asset });
+      } catch {
+        return false;
+      }
+      if (disposed) { releaseMedia(prepared.sessionId); return false; }
+      const video = videoRef.current;
+      if (!video) { releaseMedia(prepared.sessionId); return false; }
+      if (session) { releaseMedia(session); session = null; }
+      session = prepared.sessionId;
+      official = true;
+      video.muted = true;
+      video.volume = 0;
+      video.loop = true;
+      video.addEventListener("error", onOfficialError, { once: true });
+      video.addEventListener("loadedmetadata", start, { once: true });
+      video.src = prepared.url;
+      // 元数据可能已经就绪（progressive 源很快），这里兜一次
+      if (video.readyState >= 1) start();
+      setupVisibilityObserver();
+      return true;
+    };
+
+    runLegacy = async () => {
+      if (disposed || legacyRunning) return;
+      legacyRunning = true;
       try {
         // 走 metadata 缓存：预览拿到的详情详情页可以直接复用，不会重复请求
         const detail = pluginRef.current
           ? await readMetadata<MediaDetail>(pluginRef.current, "media.getDetail", { id: mediaId })
           : await call<MediaDetail>("call", { id: pluginId, method: "media.getDetail", args: { id: mediaId } });
         if (disposed) return;
+        /* 列表没带 preview、但详情返回了自带预览短片时，也优先播官网的预览 */
+        if (!officialTried && detail?.preview) {
+          if (await tryOfficialPreview(detail.preview)) return;
+          if (disposed) return;
+        }
         const wanted = requested.current;
         const target = wanted.episodeId
           ? detail?.playlists?.find(p => p.id === wanted.playlistId && p.episodes.some(e => e.id === wanted.episodeId))
@@ -199,73 +332,14 @@ export default function CardPreview({
           video.src = prepared.url;
         }
 
-        let offsets: number[] | null = null;
-        let index = 0;
-        let segmentStart = 0;
+        offsets = null;
+        index = 0;
+        segmentStart = 0;
 
-        // 滚出视口或切到别的标签页时暂停，别在后台继续拉流
-        const host = wrapRef.current;
-        const observer = host ? new IntersectionObserver((entries) => {
-          const next = entries.some((entry) => entry.isIntersecting);
-          if (next === visible) return;
-          visible = next;
-          sync();
-        }) : null;
-        observerRef.current = observer;
-        observer?.observe(host!);
-
-        /* 跳段要重新拉流：跳过去到出画面之间的时间是空的。以前按固定间隔跳，
-           网慢的时候会「跳→缓冲→刚出画面又跳」，看起来就是一段一卡。
-           现在等 seeked 再重新计时，超时就放弃这一跳顺着播，不会连续卡在同一处。 */
-        let seeking = false;
-        const jumpTo = (target: number) => {
-          if (disposed) return;
-          seeking = true;
-          const done = () => {
-            if (!seeking) return;
-            seeking = false;
-            if (seekTimer !== null) { window.clearTimeout(seekTimer); seekTimer = null; }
-            segmentStart = performance.now();
-            unhold();
-          };
-          video.addEventListener("seeked", done, { once: true });
-          seekTimer = window.setTimeout(done, SEEK_TIMEOUT_MS);
-          try { video.currentTime = target; } catch { /* 不支持跳转时保持连续播放 */ done(); }
-          unhold();
-        };
-
-        const advance = () => {
-          if (!offsets || disposed || seeking) return;
-          index = (index + 1) % offsets.length;
-          jumpTo(offsets[index]);
-        };
-
-        const start = () => {
-          if (started || disposed) return;
-          started = true;
-          const duration = video.duration;
-          if (Number.isFinite(duration) && duration > 0) rememberCardDuration(durationKey, duration);
-          offsets = planSegments(duration);
-          // 太短的片子没法跳切，直接从头循环
-          if (!offsets) {
-            video.loop = true;
-            video.currentTime = 0;
-            unhold();
-            setPhase("playing");
-            return;
-          }
-          index = 0;
-          jumpTo(offsets[0]);
-          setPhase("playing");
-          if (timer !== null) window.clearInterval(timer);
-          timer = window.setInterval(() => {
-            if (disposed || video.paused || seeking) return;
-            if (performance.now() - segmentStart >= SEGMENT_MS) advance();
-          }, 250);
-        };
+        setupVisibilityObserver();
 
         video.addEventListener("loadedmetadata", start, { once: true });
-        video.addEventListener("error", () => { if (!disposed) broken.current(); }, { once: true });
+        video.addEventListener("error", onLegacyError, { once: true });
         // 元数据可能已经就绪（progressive 源很快），这里兜一次
         if (video.readyState >= 1) start();
       } catch {
@@ -273,7 +347,18 @@ export default function CardPreview({
            只是这个源这次预览不了。跳过去同样播不了，还会把人困在播放页。
            收起预览即可；卡片会把这次失败记下来，下一次点击才打开详情页。 */
         if (!disposed) broken.current();
+      } finally {
+        legacyRunning = false;
       }
+    };
+
+    void (async () => {
+      const preset = previewRef.current;
+      if (preset) {
+        if (await tryOfficialPreview(preset)) return;
+        if (disposed) return;
+      }
+      await runLegacy();
     })();
 
     return () => {

@@ -1007,6 +1007,8 @@
 
 /* 收藏卡菜单：右键/长按共用，固定在视口坐标 */
 .library-card-menu-fixed { z-index: 130; }
+.card-menu-backdrop { position: fixed; inset: 0; z-index: 129; background: transparent; }
+.card-menu-error { margin: 4px 8px 4px; font-size: 11.5px; line-height: 1.4; color: #e5484d; white-space: normal; }
 .refined-mobile .library-card-menu { min-width: 190px; }
 .refined-mobile .library-card-menu button { padding: 12px 12px; font-size: 14px; }
 /* 取消收藏的二次确认（自带弹窗，中文按钮，移动端也不用系统英文按钮） */
@@ -1667,15 +1669,18 @@ html:not(.plat-android):not(.plat-ios) :is(
   background:var(--p-s2);color:var(--p-primary);font-size:12.5px;font-weight:600;text-align:center;
 }
 .category-dir-more {margin-top:6px}
-/* ── 分类排序：横向滚动芯片（替代原生 select） ─────────────────────── */
-.hpp-sort-chips {display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:8px}
-.hpp-sort-chips>span {font-size:12px;color:var(--p-dim);margin-right:2px;flex:none}
-.hpp-sort-chips button {padding:6px 11px;border-radius:999px;background:var(--p-s2);color:var(--p-mut);font-size:12px;white-space:nowrap}
-.hpp-sort-chips button[aria-pressed=true] {background:var(--p-primary);color:var(--p-on-primary);font-weight:650}
+/* ── 分类排序：官网同款下拉选择 ─────────────────────────────────── */
+.hg-sort-select {position:relative;display:flex;align-items:center;margin-top:8px}
+.hg-sort-trigger {display:inline-flex;align-items:center;gap:4px;padding:7px 12px;border-radius:999px;background:var(--p-s2);color:var(--p-on);font-size:12.5px;font-weight:550;white-space:nowrap}
+.hg-sort-trigger svg {transition:transform .16s ease;color:var(--p-mut)}
+.hg-sort-trigger svg.is-open {transform:rotate(90deg)}
+.hg-sort-menu {position:fixed;z-index:145;display:flex;flex-direction:column;padding:6px;border-radius:12px;overflow-y:auto;overscroll-behavior:contain;background:var(--p-s2);box-shadow:0 12px 32px rgba(0,0,0,.24),0 0 0 1px var(--p-s4)}
+.hg-sort-menu button {display:block;width:100%;text-align:left;padding:9px 12px;border-radius:8px;color:var(--p-on);font-size:13px;line-height:1.3;white-space:nowrap}
+.hg-sort-menu button:hover {background:var(--p-s3)}
+.hg-sort-menu button.is-selected {background:var(--p-tint);color:var(--p-primary);font-weight:650}
 .refined-mobile .category-source-head {display:flex;flex-direction:column;gap:8px;margin:0 0 10px}
 .refined-mobile .category-source-head .hpp-category-tree {padding:0;background:transparent}
 @media(max-width:600px){
-  .refined-mobile .category-source-head .hpp-sort-chips {flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin:0 -16px;padding:0 16px}
-  .refined-mobile .category-source-head .hpp-sort-chips::-webkit-scrollbar{display:none}
-  .refined-mobile .category-source-head .hpp-sort-chips button {flex:0 0 auto;min-height:32px;padding:6px 12px}
+  .refined-mobile .category-source-head .hg-sort-trigger {min-height:36px;padding:7px 14px;font-size:13px}
+  .hg-sort-menu button {min-height:42px;padding:10px 14px;font-size:14px}
 }

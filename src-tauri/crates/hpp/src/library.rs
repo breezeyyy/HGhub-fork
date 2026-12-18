@@ -167,7 +167,7 @@ impl Library {
                 /* 详情页写回的是 media.getDetail 的结果，不少插件在那里不返回封面，
                    直接覆盖会把列表里本来有的封面抹掉（收藏/历史就变成只有首字）。
                    新值为空时保留旧值。 */
-                for field in ["cover", "backdrop", "title", "year", "type", "tags", "description", "score", "author", "status"] {
+                for field in ["cover", "backdrop", "preview", "title", "year", "type", "tags", "description", "score", "author", "status"] {
                     let empty = match item.get(field) {
                         None | Some(Value::Null) => true,
                         Some(Value::String(text)) => text.trim().is_empty(),

@@ -1,0 +1,168 @@
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { invoke } from "@tauri-apps/api/core";
+import { pluginError } from "./client";
+import { useHost } from "./HostContext";
+import { useStore } from "../store";
+import { isMobile } from "../environment";
+import type { MediaItem } from "./protocol";
+
+/** 手机端长按卡片弹出的菜单目标：任意列表卡片都能复用同一套操作。 */
+export type CardMenuTarget = { pluginId: string; item: MediaItem; coverSrc?: string; play: () => void };
+type MenuState = CardMenuTarget & { x: number; y: number };
+
+const CardMenuContext = createContext<{
+  open: (target: CardMenuTarget, rect: DOMRect) => void;
+  blocked: () => boolean;
+  release: () => void;
+} | null>(null);
+
+/** 整页共用一个卡片菜单：同一时间只存在一个，切页签/进出栈页时自动收起。 */
+export function CardMenuProvider({ children }: { children: ReactNode }) {
+  const app = useStore();
+  const [menu, setMenu] = useState<MenuState | null>(null);
+  const suppress = useRef(0), ignoreBackdrop = useRef(0);
+  useEffect(() => { setMenu(null); }, [app.tab, app.stack.length]);
+  useEffect(() => {
+    if (!menu) return;
+    const close = () => setMenu(null);
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") close(); };
+    window.addEventListener("scroll", close, true);
+    window.addEventListener("resize", close);
+    window.addEventListener("keydown", key);
+    return () => { window.removeEventListener("scroll", close, true); window.removeEventListener("resize", close); window.removeEventListener("keydown", key); };
+  }, [menu]);
+  const open = (target: CardMenuTarget, rect: DOMRect) => {
+    /* 长按松手后浏览器还会补一次 click；把卡片 click 拦到菜单出来之后。
+       只拦卡片自己的 click（卡片里检查 blocked()），不拦菜单按钮。 */
+    suppress.current = Date.now() + 650;
+    /* 菜单是在手指还按着时弹出的：松手那一下的 click 会落到刚出现的背景层上，
+       不能把它当成「点空白关闭菜单」。 */
+    ignoreBackdrop.current = Date.now() + 800;
+    setMenu({ ...target, x: rect.left + 24, y: rect.top + 24 });
+  };
+  return <CardMenuContext.Provider value={{
+    open,
+    blocked: () => Date.now() < suppress.current,
+    release: () => { suppress.current = Date.now() + 450; ignoreBackdrop.current = Date.now() + 400; },
+  }}>
+    {children}
+    {menu && createPortal(<CardMenu menu={menu} onClose={() => setMenu(null)} canCloseBackdrop={() => Date.now() >= ignoreBackdrop.current} />, document.body)}
+  </CardMenuContext.Provider>;
+}
+
+/** 手机端长按绑定：计时 500ms 出菜单；移动超过 8px 当作滚动取消；桌面不介入。 */
+export function useCardPress() {
+  const ctx = useContext(CardMenuContext);
+  if (!ctx) throw new Error("useCardPress 必须在 CardMenuProvider 内使用");
+  const press = useRef<{ timer: number; x: number; y: number; fired: boolean } | null>(null);
+  useEffect(() => () => { if (press.current) { window.clearTimeout(press.current.timer); press.current = null; } }, []);
+  const cancel = () => { if (press.current) { window.clearTimeout(press.current.timer); press.current = null; } };
+  const fire = (target: CardMenuTarget, el: HTMLElement) => { ctx.open(target, el.getBoundingClientRect()); };
+  const bind = (target: CardMenuTarget) => ({
+    onPointerDown: (e: React.PointerEvent<HTMLElement>) => {
+      if (!isMobile || (e.pointerType === "mouse" && e.button !== 0)) return;
+      cancel();
+      const el = e.currentTarget;
+      const state = { timer: 0, x: e.clientX, y: e.clientY, fired: false };
+      state.timer = window.setTimeout(() => {
+        if (press.current !== state) return;
+        state.fired = true; state.timer = 0;
+        fire(target, el);
+      }, 500);
+      press.current = state;
+    },
+    onPointerMove: (e: React.PointerEvent) => {
+      const s = press.current; if (!s || s.fired) return;
+      if (Math.hypot(e.clientX - s.x, e.clientY - s.y) > 8) cancel();
+    },
+    onPointerUp: () => { if (press.current?.fired) ctx.release(); cancel(); },
+    onPointerCancel: () => { if (press.current?.fired) ctx.release(); cancel(); },
+    onPointerLeave: () => { if (press.current && !press.current.fired) cancel(); },
+    onContextMenu: (e: React.MouseEvent<HTMLElement>) => {
+      if (!isMobile) return;
+      e.preventDefault();
+      /* 安卓 WebView 长按会再补一次原生 contextmenu：保留它作为兜底出菜单，
+         已经出过菜单或刚关闭时不要重复开。 */
+      if (press.current?.fired || ctx.blocked()) return;
+      cancel();
+      fire(target, e.currentTarget);
+    },
+  });
+  return { bind, blocked: ctx.blocked };
+}
+
+function CardMenu({ menu, onClose, canCloseBackdrop }: { menu: MenuState; onClose: () => void; canCloseBackdrop: () => boolean }) {
+  const host = useHost();
+  const entry = host.library.find(e => e.pluginId === menu.pluginId && e.mediaId === menu.item.id);
+  const item = entry?.item || menu.item;
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const fileRef = useRef<HTMLInputElement | null>(null);
+  /* 长按菜单可能正好弹在手指下方：松手那一下的 click 如果没有先在菜单上 pointerdown，
+     就不能当成用户点了菜单项。 */
+  const armed = useRef(false);
+  const run = async (action: () => Promise<void>) => {
+    if (busy) return;
+    setBusy(true); setError("");
+    try { await action(); onClose(); }
+    catch (e) { setError(pluginError(e)); }
+    finally { setBusy(false); }
+  };
+  const pickCover = (file: File) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const image = new Image();
+      image.onload = () => {
+        const scale = Math.min(1, 720 / Math.max(image.width, image.height));
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, Math.round(image.width * scale));
+        canvas.height = Math.max(1, Math.round(image.height * scale));
+        canvas.getContext("2d")?.drawImage(image, 0, 0, canvas.width, canvas.height);
+        const data = canvas.toDataURL("image/jpeg", 0.82);
+        void run(() => host.put(menu.pluginId, item, { customCover: data }));
+      };
+      image.onerror = () => setError("这张图片无法读取");
+      image.src = String(reader.result || "");
+    };
+    reader.readAsDataURL(file);
+  };
+  const saveCover = async () => {
+    if (!menu.coverSrc) throw new Error("这张卡片还没有封面可保存");
+    const response = await fetch(menu.coverSrc);
+    const buffer = new Uint8Array(await response.arrayBuffer());
+    let binary = "";
+    for (let i = 0; i < buffer.length; i += 0x8000) binary += String.fromCharCode(...buffer.subarray(i, i + 0x8000));
+    const name = (menu.item.title || "封面").replace(/[\\/:*?"<>|]/g, "_").slice(0, 40);
+    await invoke<boolean>("save_binary_file", { suggestedName: `${name}.jpg`, dataBase64: btoa(binary), filterName: "图片", filterExts: ["jpg"] });
+  };
+  return <>
+    <div className="card-menu-backdrop" onClick={() => { if (canCloseBackdrop()) onClose(); }} onContextMenu={e => { e.preventDefault(); onClose(); }} />
+    <div className="library-card-menu library-card-menu-fixed" role="menu"
+      style={{ left: Math.min(menu.x, Math.max(12, window.innerWidth - 240)), top: Math.min(menu.y, Math.max(12, window.innerHeight - 300)) }}
+      onPointerDown={e => { e.stopPropagation(); armed.current = true; }}
+      onClickCapture={e => { if (!armed.current && !canCloseBackdrop()) e.stopPropagation(); armed.current = false; }}
+      onClick={e => e.stopPropagation()}>
+      <button disabled={busy} onClick={() => { onClose(); menu.play(); }}>播放 / 查看作品</button>
+      {entry?.favorite
+        ? <button disabled={busy} onClick={() => setConfirming(true)}>取消收藏</button>
+        : <button disabled={busy} onClick={() => void run(() => host.put(menu.pluginId, item, { favorite: true }))}>收藏</button>}
+      {entry && <button disabled={busy} onClick={() => { setError(""); fileRef.current?.click(); }}>指定封面…</button>}
+      {entry?.customCover && <button disabled={busy} onClick={() => void run(() => host.put(menu.pluginId, item, { customCover: "" }))}>恢复默认封面</button>}
+      <button disabled={busy} onClick={() => void run(saveCover)}>保存封面图片</button>
+      {error && <p role="alert" className="card-menu-error">{error}</p>}
+      <input ref={fileRef} type="file" accept="image/*" hidden onChange={e => { const file = e.target.files?.[0]; e.target.value = ""; if (file) pickCover(file); }} />
+    </div>
+    {confirming && <div className="library-confirm-mask" role="dialog" aria-modal="true" onPointerDown={() => setConfirming(false)}>
+      <div className="library-confirm" onPointerDown={e => e.stopPropagation()}>
+        <h3>取消收藏</h3>
+        <p>确定要从收藏里移除「{menu.item.title}」吗？观看进度会保留。</p>
+        <div>
+          <button onClick={() => setConfirming(false)}>取消</button>
+          <button className="danger" onClick={() => { setConfirming(false); void run(() => host.put(menu.pluginId, item, { favorite: false })); }}>确认取消收藏</button>
+        </div>
+      </div>
+    </div>}
+  </>;
+}

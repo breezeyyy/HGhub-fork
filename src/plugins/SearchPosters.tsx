@@ -8,6 +8,7 @@ import { cardMinFor, cardRatioFor, coverFitFor, ratioCss, useHost } from "./Host
 import { useStore } from "../store";
 import { WatchBadge, useObserveWatchCounts, useWorkWatchStatus } from "./WatchBadge";
 import { cardRoute } from "./cardRoute";
+import { useCardPress } from "./CardMenu";
 import type { SearchHit } from "./searchModel";
 
 const count = (n: number) => n >= 10000 ? `${(n / 10000).toFixed(1).replace(/\.0$/, "")}万` : String(n);
@@ -36,6 +37,7 @@ const SourcePosters = memo(function SourcePosters({ pluginId, posters, name, ope
 }) {
   const urls = useAssetUrls(pluginId, posters.flatMap(p => p.hit.item.cover ? [p.hit.item.cover] : []));
   const host = useHost();
+  const press = useCardPress();
   const watchStatus = useWorkWatchStatus();
   const cardRatio = cardRatioFor(host.prefs, pluginId), ratio = ratioCss(cardRatio), fit = coverFitFor(cardRatio);
   let imageIndex = 0;
@@ -48,7 +50,7 @@ const SourcePosters = memo(function SourcePosters({ pluginId, posters, name, ope
     const badge = v.badge || (v.status === "finished" ? "已完结" : v.episodeCount ? `更新至${v.episodeCount}集` : "");
     const plays = v.stats?.plays ?? v.stats?.hot;
     const sources = new Set(group.map(h => h.pluginId)).size;
-    return <button key={v.id} onClick={() => activate(v, group)} style={{ order: index, "--hg-card-ratio": ratio } as React.CSSProperties}
+    return <button key={v.id} {...press.bind({ pluginId, item: v, coverSrc: cover || "", play: () => open(group, true) })} onClick={() => { if (press.blocked()) return; activate(v, group); }} style={{ order: index, "--hg-card-ratio": ratio } as React.CSSProperties}
       aria-label={preview ? `${v.title} · 预览中，再次点击打开` : v.title}
       className="legacy-search-poster relative w-full overflow-hidden text-left bg-s1 elev-1 pressable block rounded-(--r-sm)">
       <div className="hg-card-cover bg-s2 rounded-(--r-sm)" data-fit={fit}>
@@ -58,7 +60,7 @@ const SourcePosters = memo(function SourcePosters({ pluginId, posters, name, ope
       {badge && <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded-md text-[9px] font-bold brand-grad elev-1">{badge}</span>}
       {plays !== undefined && <span className="absolute top-1.5 right-1.5 flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-black/45 backdrop-blur-sm text-[9px] font-semibold text-white/90"><IPlayF size={9}/>{count(plays)}</span>}
       <DurationBadge seconds={durationForCard(v)} cacheKey={isMultiCard(v) ? undefined : cardDurationKey(pluginId, v.id)}/>
-      {preview && <CardPreview pluginId={pluginId} mediaId={v.id} onNotSingle={() => activate(v, group, false)} onKind={m => markMulti(v.id, m)} onFail={() => drop(v.id)} />}
+      {preview && <CardPreview pluginId={pluginId} mediaId={v.id} preview={v.preview} onNotSingle={() => activate(v, group, false)} onKind={m => markMulti(v.id, m)} onFail={() => drop(v.id)} />}
       </div>
       <div className="px-1 pb-2 pt-1.5">
         <div className="font-semibold text-on search-result-title" title={v.title}>{v.title}</div>

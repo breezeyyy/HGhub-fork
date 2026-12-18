@@ -297,7 +297,7 @@ function childPreview(c:Category):string {
 function CategoryOverview({plugin,open}:{plugin:InstalledPlugin;open:OpenMedia}) {
   const {prefs:hostPrefs}=useHost(),app=useStore();
   const request=usePluginRequests(),[tree,setTree]=useState<Category[]>([]),[error,setError]=useState(""),[busy,setBusy]=useState(true),[attempt,setAttempt]=useState(0);
-  const [catNext,setCatNext]=useState<string|null>(null),[catMore,setCatMore]=useState(false);
+  const [catNext,setCatNext]=useState<string|null>(null),[catMore,setCatMore]=useState(false),catMoreRef=useRef(false);
   const dirKey=`d:${plugin.meta.id}`;
   const [selectedId,setSelectedId]=useState<string|null>(()=>categoryViewSelection.get(dirKey)||null);
   const selected=tree.find(c=>c.id===selectedId)||null;
@@ -311,13 +311,19 @@ function CategoryOverview({plugin,open}:{plugin:InstalledPlugin;open:OpenMedia})
     const load=cached?.revision===plugin.revision?Promise.resolve<CategoryCallResult>(cached.tree):request<CategoryCallResult>("call",{id:plugin.meta.id,method:"catalog.getCategories",args:{}});
     void load.then(r=>{const {items,next}=normalizeCategories(r);if(live){if(cached?.revision===plugin.revision)setCatNext(cached.next||null);else categoryTrees.set(plugin.meta.id,{revision:plugin.revision,tree:items,next});setTree(items);if(!(cached?.revision===plugin.revision))setCatNext(next);}}).catch(e=>{if(live)setError(pluginError(e));}).finally(()=>{if(live)setBusy(false);});return()=>{live=false;request.cancelAll();};},[plugin.meta.id,plugin.revision,attempt,request]);
   const loadMoreCats=async()=>{
-    if(!catNext||catMore)return;
-    setCatMore(true);
-    try{const r=await request<CategoryCallResult>("call",{id:plugin.meta.id,method:"catalog.getCategories",args:{cursor:catNext}});
+    if(!catNext||catMoreRef.current)return;
+    catMoreRef.current=true;setCatMore(true);
+    const cursor=catNext;
+    try{const r=await request<CategoryCallResult>("call",{id:plugin.meta.id,method:"catalog.getCategories",args:{cursor}});
       const {items,next}=normalizeCategories(r);
       setTree(old=>{const merged=appendCategories(old,items);categoryTrees.set(plugin.meta.id,{revision:plugin.revision,tree:merged,next});return merged;});
       setCatNext(next);
-    }catch(e){setError(pluginError(e));}finally{setCatMore(false);}
+    }catch(e){setError(pluginError(e));}finally{catMoreRef.current=false;setCatMore(false);}
+  };
+  /* 桌面端分类目录（.refined-category-directory）是独立滚动列：滚到底自动加载下一页分类 */
+  const onDirScroll=(e:React.UIEvent<HTMLElement>)=>{
+    const el=e.currentTarget;
+    if(catNext&&!catMoreRef.current&&el.scrollTop+el.clientHeight>=el.scrollHeight-48)void loadMoreCats();
   };
   // 占位块也要用这个源的比例，否则 3:4 的源会先铺一排 16:9 的骨架再跳成竖版
   const overviewRatio=cardRatioFor(hostPrefs,plugin.meta.id);
@@ -325,7 +331,7 @@ function CategoryOverview({plugin,open}:{plugin:InstalledPlugin;open:OpenMedia})
       ? <button type="button" className="category-load-more" disabled={catMore} onClick={()=>void loadMoreCats()}>{catMore?"加载中…":"加载更多分类"}</button>
       : <p className="hpp-end-note">— 已展示全部分类 —</p>)}</>;
   const resultsRef=useTabPanel(selectedId);
-  return <div className="refined-category-layout"><aside className="refined-category-directory"><h2>分类目录</h2><nav aria-label="分类目录">{busy&&!tree.length?Array.from({length:10},(_,i)=><span className="hpp-skeleton category-dir-skeleton" key={i}/>):<><button aria-pressed={!selected} onClick={()=>setSelected(null)}><IGrid size={18}/>全部概览</button>{tree.map(c=><button key={c.id} aria-pressed={selected?.id===c.id} onClick={()=>setSelected(c)}><span><strong>{c.label}</strong><small>{childPreview(c)}</small></span><IChevR size={14}/></button>)}{catNext&&<button type="button" className="category-dir-more" disabled={catMore} onClick={()=>void loadMoreCats()}>{catMore?"加载中…":"加载更多分类"}</button>}</>}</nav></aside><div className="refined-category-results" ref={resultsRef} style={{"--hg-card-ratio":ratioCss(overviewRatio),"--hg-card-min":`${cardMinFor(app.cardSize,overviewRatio)}px`} as React.CSSProperties}>{content}</div></div>;
+  return <div className="refined-category-layout"><aside className="refined-category-directory" onScroll={onDirScroll}><h2>分类目录</h2><nav aria-label="分类目录">{busy&&!tree.length?Array.from({length:10},(_,i)=><span className="hpp-skeleton category-dir-skeleton" key={i}/>):<><button aria-pressed={!selected} onClick={()=>setSelected(null)}><IGrid size={18}/>全部概览</button>{tree.map(c=><button key={c.id} aria-pressed={selected?.id===c.id} onClick={()=>setSelected(c)}><span><strong>{c.label}</strong><small>{childPreview(c)}</small></span><IChevR size={14}/></button>)}{catNext&&<button type="button" className="category-dir-more" disabled={catMore} onClick={()=>void loadMoreCats()}>{catMore?"加载中…":"加载更多分类"}</button>}</>}</nav></aside><div className="refined-category-results" ref={resultsRef} style={{"--hg-card-ratio":ratioCss(overviewRatio),"--hg-card-min":`${cardMinFor(app.cardSize,overviewRatio)}px`} as React.CSSProperties}>{content}</div></div>;
 }
 /** 分类目录还没回来时的占位：保持和真实布局一样的「左侧目录 + 右侧分区卡片」，
  *  这样数据到达时只是把灰块换成内容，不会整页闪一下。 */

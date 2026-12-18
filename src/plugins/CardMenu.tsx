@@ -15,39 +15,50 @@ const CardMenuContext = createContext<{
   open: (target: CardMenuTarget, rect: DOMRect) => void;
   blocked: () => boolean;
   release: () => void;
+  dismiss: () => void;
 } | null>(null);
 
 /** 整页共用一个卡片菜单：同一时间只存在一个，切页签/进出栈页时自动收起。 */
 export function CardMenuProvider({ children }: { children: ReactNode }) {
   const app = useStore();
   const [menu, setMenu] = useState<MenuState | null>(null);
-  const suppress = useRef(0), ignoreBackdrop = useRef(0);
+  const suppress = useRef(0), ignoreTap = useRef(0);
   useEffect(() => { setMenu(null); }, [app.tab, app.stack.length]);
   useEffect(() => {
     if (!menu) return;
     const close = () => setMenu(null);
+    /* 不再用全屏遮罩挡住页面：点到菜单外或开始滑动/滚动都直接收起，
+       手指仍能正常滚动底下的卡片列表。点其它卡片时把随后的 click 吞掉，
+       避免关闭菜单同时误触卡片预览。 */
+    const outside = (e: PointerEvent) => {
+      const target = e.target;
+      if (target instanceof Element && target.closest(".library-card-menu, .library-confirm-mask")) return;
+      suppress.current = Date.now() + 450;
+      setMenu(null);
+    };
     const key = (e: KeyboardEvent) => { if (e.key === "Escape") close(); };
+    window.addEventListener("pointerdown", outside);
     window.addEventListener("scroll", close, true);
     window.addEventListener("resize", close);
     window.addEventListener("keydown", key);
-    return () => { window.removeEventListener("scroll", close, true); window.removeEventListener("resize", close); window.removeEventListener("keydown", key); };
+    return () => { window.removeEventListener("pointerdown", outside); window.removeEventListener("scroll", close, true); window.removeEventListener("resize", close); window.removeEventListener("keydown", key); };
   }, [menu]);
   const open = (target: CardMenuTarget, rect: DOMRect) => {
     /* 长按松手后浏览器还会补一次 click；把卡片 click 拦到菜单出来之后。
        只拦卡片自己的 click（卡片里检查 blocked()），不拦菜单按钮。 */
     suppress.current = Date.now() + 650;
-    /* 菜单是在手指还按着时弹出的：松手那一下的 click 会落到刚出现的背景层上，
-       不能把它当成「点空白关闭菜单」。 */
-    ignoreBackdrop.current = Date.now() + 800;
+    /* 菜单是在手指还按着时弹出的：松手那一下的 click 不能当成用户点了菜单项。 */
+    ignoreTap.current = Date.now() + 800;
     setMenu({ ...target, x: rect.left + 24, y: rect.top + 24 });
   };
   return <CardMenuContext.Provider value={{
     open,
     blocked: () => Date.now() < suppress.current,
-    release: () => { suppress.current = Date.now() + 450; ignoreBackdrop.current = Date.now() + 400; },
+    release: () => { suppress.current = Date.now() + 450; ignoreTap.current = Date.now() + 400; },
+    dismiss: () => { suppress.current = Date.now() + 450; setMenu(null); },
   }}>
     {children}
-    {menu && createPortal(<CardMenu menu={menu} onClose={() => setMenu(null)} canCloseBackdrop={() => Date.now() >= ignoreBackdrop.current} />, document.body)}
+    {menu && createPortal(<CardMenu menu={menu} onClose={() => setMenu(null)} isGuarded={() => Date.now() < ignoreTap.current} />, document.body)}
   </CardMenuContext.Provider>;
 }
 
@@ -73,8 +84,11 @@ export function useCardPress() {
       press.current = state;
     },
     onPointerMove: (e: React.PointerEvent) => {
-      const s = press.current; if (!s || s.fired) return;
-      if (Math.hypot(e.clientX - s.x, e.clientY - s.y) > 8) cancel();
+      const s = press.current; if (!s) return;
+      if (Math.hypot(e.clientX - s.x, e.clientY - s.y) <= 8) return;
+      /* 已经出了菜单还继续拖动：当成滚动操作，菜单立即收起。 */
+      if (s.fired) { ctx.dismiss(); press.current = null; }
+      else cancel();
     },
     onPointerUp: () => { if (press.current?.fired) ctx.release(); cancel(); },
     onPointerCancel: () => { if (press.current?.fired) ctx.release(); cancel(); },
@@ -92,7 +106,7 @@ export function useCardPress() {
   return { bind, blocked: ctx.blocked };
 }
 
-function CardMenu({ menu, onClose, canCloseBackdrop }: { menu: MenuState; onClose: () => void; canCloseBackdrop: () => boolean }) {
+function CardMenu({ menu, onClose, isGuarded }: { menu: MenuState; onClose: () => void; isGuarded: () => boolean }) {
   const host = useHost();
   const entry = host.library.find(e => e.pluginId === menu.pluginId && e.mediaId === menu.item.id);
   const item = entry?.item || menu.item;
@@ -138,11 +152,10 @@ function CardMenu({ menu, onClose, canCloseBackdrop }: { menu: MenuState; onClos
     await invoke<boolean>("save_binary_file", { suggestedName: `${name}.jpg`, dataBase64: btoa(binary), filterName: "图片", filterExts: ["jpg"] });
   };
   return <>
-    <div className="card-menu-backdrop" onClick={() => { if (canCloseBackdrop()) onClose(); }} onContextMenu={e => { e.preventDefault(); onClose(); }} />
     <div className="library-card-menu library-card-menu-fixed" role="menu"
       style={{ left: Math.min(menu.x, Math.max(12, window.innerWidth - 240)), top: Math.min(menu.y, Math.max(12, window.innerHeight - 300)) }}
       onPointerDown={e => { e.stopPropagation(); armed.current = true; }}
-      onClickCapture={e => { if (!armed.current && !canCloseBackdrop()) e.stopPropagation(); armed.current = false; }}
+      onClickCapture={e => { if (!armed.current && isGuarded()) e.stopPropagation(); armed.current = false; }}
       onClick={e => e.stopPropagation()}>
       <button disabled={busy} onClick={() => { onClose(); menu.play(); }}>播放 / 查看作品</button>
       {entry?.favorite

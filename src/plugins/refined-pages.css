@@ -1007,7 +1007,6 @@
 
 /* 收藏卡菜单：右键/长按共用，固定在视口坐标 */
 .library-card-menu-fixed { z-index: 130; }
-.card-menu-backdrop { position: fixed; inset: 0; z-index: 129; background: transparent; }
 .card-menu-error { margin: 4px 8px 4px; font-size: 11.5px; line-height: 1.4; color: #e5484d; white-space: normal; }
 .refined-mobile .library-card-menu { min-width: 190px; }
 .refined-mobile .library-card-menu button { padding: 12px 12px; font-size: 14px; }

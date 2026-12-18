@@ -300,7 +300,14 @@ pub(crate) fn validate(m: &str, v: Value, http: bool, w: &mut Vec<String>) -> Re
             o.insert("items".into(), items);
             Ok(Value::Object(o))
         }),
-        "catalog.getCategories" => rows(v, 100, m, w, |v, w| category(v, 1, w)),
+        /* 分类可以是数组（老插件），也可以是 {items, next} 分页对象（分类分页的源，如 MissAV） */
+        "catalog.getCategories" => {
+            if v.is_array() {
+                rows(v, 100, m, w, |v, w| category(v, 1, w))
+            } else {
+                page(v, m, w, |v, w| category(v, 1, w))
+            }
+        }
         "catalog.getFilters" => {
             let mut o = object(v)?;
             keep(&mut o, &["filters", "sorts"]);

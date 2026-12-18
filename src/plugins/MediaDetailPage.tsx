@@ -221,7 +221,8 @@ function EpisodeCard({ pluginId, mediaId, playlistId, episode, page, fallbackPos
       {fit === "contain" && cover && <img src={cover} alt="" aria-hidden="true" className="hg-cover-fill"/>}
       <span>{titleChars(label)}</span>
       {cover && !failed && <img src={cover} alt="" onError={() => setFailed(true)}/>}
-      <small>{episode.locked ? "不可用" : status === "completed" ? "已看完" : status === "watched" ? "看过" : label}</small>
+      {/* 右上角只放集数标签；看过/已看完由左下角 WatchBadge 统一显示，避免同一张卡出现两个「看过」 */}
+      <small>{episode.locked ? "不可用" : label}</small>
       <WatchBadge status={status}/>
       <DurationBadge seconds={episode.durationSec} cacheKey={cardDurationKey(pluginId, mediaId, episode.id)}/>
       {previewing && active && <CardPreview pluginId={pluginId} mediaId={mediaId} episodeId={episode.id} playlistId={playlistId}

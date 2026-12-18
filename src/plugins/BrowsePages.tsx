@@ -13,12 +13,22 @@ import SearchPosters from "./SearchPosters";
 import { CAT_ICONS, IGrid, IChevR, ISearch, IClose, ISettings, IFireF } from "../icons";
 import { SourceGroupFilter } from "./SourceGroups";
 import { useStore } from "../store";
-import { ALL_CHIP, UNGROUPED, groupOf, orderedChipIds, orderedSources } from "./groups";
+import { ALL_CHIP, UNGROUPED, assignGroup, groupOf, orderedChipIds, orderedSources } from "./groups";
+import { SourceGroupMenu } from "./SourceGroupMenu";
 import { useCardColumns } from "./useCardColumns";
 import { publishSearchSources, useSearchSources } from "./searchSources";
 
 // Cache fulfilled metadata only. A view owns its in-flight request and may cancel it.
-const categoryTrees = new Map<string, { revision: string; tree: Category[] }>();
+const categoryTrees = new Map<string, { revision: string; tree: Category[]; next?: string | null }>();
+/** catalog.getCategories 兼容两种返回：老插件直接给数组，分类分页的源（如 MissAV）给 {items, next}。 */
+type CategoryCallResult = Category[] | { items?: Category[]; next?: string | null };
+function normalizeCategories(r: CategoryCallResult): { items: Category[]; next: string | null } {
+  return Array.isArray(r) ? { items: r, next: null } : { items: r?.items || [], next: r?.next || null };
+}
+function appendCategories(old: Category[], more: Category[]): Category[] {
+  const seen = new Set(old.map(c => c.id));
+  return [...old, ...more.filter(c => { if (seen.has(c.id)) return false; seen.add(c.id); return true; })];
+}
 /** 分类目录的选中位置。切到检索页再回来页面会整块重挂载，state 会丢，放模块里留住。
  *  键：d:插件ID（桌面目录）、m:插件ID（手机分类）、s:插件ID:入口分类（源内子分类） */
 const categoryViewSelection = new Map<string, string>();
@@ -44,26 +54,45 @@ function Scope({kind,plugins,open=false,toggle,idsOverride}:{kind:"home"|"search
     const label=id===ALL_CHIP?"全部":id===UNGROUPED?"未分组":groups.find(g=>g.id===id)?.name||"分组";
     return {id,label,values:list.map(p=>p.meta.id)};
   });
+  /* 单个插件模式下的分组筛选：插件太多时先选分组再挑一个，不再一屏平铺全部。 */
+  const [pickGroup,setPickGroup]=useState("all");
+  useEffect(()=>{ if(!open) setPickGroup("all"); },[open]);
+  const pickGroups=groups.length?[
+    {id:"all",label:"全部",count:plugins.length},
+    ...orderedChipIds(prefs.chipOrder,groups).filter(id=>id!==ALL_CHIP).map(id=>{
+      const list=id===UNGROUPED?plugins.filter(p=>!groupOf(groups,p.meta.id)):plugins.filter(p=>groupOf(groups,p.meta.id)?.id===id);
+      return {id:id===UNGROUPED?"__ungrouped":id,label:id===UNGROUPED?"未分组":groups.find(g=>g.id===id)?.name||"分组",count:list.length};
+    }).filter(g=>g.count>0),
+  ]:[];
+  const pickPlugins=mode==="single"&&pickGroup!=="all"
+    ? plugins.filter(p=>pickGroup==="__ungrouped"?!groupOf(groups,p.meta.id):groupOf(groups,p.meta.id)?.id===pickGroup)
+    : plugins;
+  const changeMode=(value:"all"|"single"|"multiple")=>{
+    setPickGroup("all");
+    /* 从分组切到「单个来源」时要把列表收敛成一个，否则「已选 N 个来源」、
+       分组高亮、单选按钮都会停在上一组的状态上。 */
+    const next=value==="single"?ids.slice(0,1):ids;
+    update(value,next.length?next:plugins.slice(0,1).map(p=>p.meta.id));
+  };
   return <div className="hpp-scope">
     {/* 「搜索范围」和分组胶囊共用一行；片源列表（可能很多）仍然单独占下面的行 */}
     <div className="refined-scope-line">
-      <div className="refined-scope-segments" aria-label="搜索范围"><span>搜索范围</span>{([["all","综合"],["single","单个来源"],["multiple","多个来源"]] as const).map(([value,label])=><button key={value} aria-pressed={mode===value} onClick={()=>{
-          /* 从分组切到「单个来源」时要把列表收敛成一个，否则「已选 N 个来源」、
-             分组高亮、单选按钮都会停在上一组的状态上。 */
-          const next=value==="single"?ids.slice(0,1):ids;
-          update(value,next.length?next:plugins.slice(0,1).map(p=>p.meta.id));
-        }}>{label}</button>)}</div>
+      <div className="refined-scope-segments" aria-label="搜索范围"><span>搜索范围</span>{([["all","综合"],["single","单个来源"],["multiple","多个来源"]] as const).map(([value,label])=><button key={value} aria-pressed={mode===value} onClick={()=>changeMode(value)}>{label}</button>)}</div>
       {!!groups.length&&<div className="hpp-scope-groups" aria-label="按分组选择来源">{groupChips.map(chip=><button key={chip.id} disabled={!chip.values.length}
         aria-pressed={!!chip.values.length&&chip.values.length===ids.length&&chip.values.every(id=>ids.includes(id))}
         onClick={()=>update(chip.values.length===1?"single":"multiple",chip.values,chip.id)}>{chip.label}<small>{chip.values.length}</small></button>)}</div>}
       {toggle&&<button type="button" className="refined-scope-trigger" aria-expanded={open} onClick={toggle}>已选 {ids.length} 个来源<IChevR size={14} className={open?"is-open":""}/></button>}
     </div>
     {open&&<>
-      <label className="refined-scope-select">{kind==="home"?"首页来源":"搜索范围"}<select aria-label={kind==="home"?"首页来源":"搜索范围"} value={mode} onChange={e=>{
-        const next=e.target.value==="single"?ids.slice(0,1):ids;
-        update(e.target.value,next.length?next:plugins.slice(0,1).map(p=>p.meta.id));
-      }}><option value="all">综合</option><option value="single">单个插件</option><option value="multiple">多个插件</option></select></label>
-      {mode!=="all"&&<div className="refined-scope-options">{plugins.map(p=>{const checked=ids.includes(p.meta.id);return <label key={p.meta.id} className={checked?"hpp-scope-option is-checked":"hpp-scope-option"}><input type={mode==="single"?"radio":"checkbox"} name={`${kind}-scope`} checked={checked} onChange={e=>update(mode,mode==="single"?[p.meta.id]:e.target.checked?[...ids,p.meta.id]:ids.filter(id=>id!==p.meta.id))}/>{p.meta.name}</label>;})}</div>}
+      {/* 手机端展开面板里用自绘分段控件，不再用系统原生下拉框 */}
+      <div className="refined-scope-mode" role="group" aria-label={kind==="home"?"首页来源":"搜索范围"}>
+        {([["all","综合"],["single","单个来源"],["multiple","多个来源"]] as const).map(([value,label])=><button key={value} type="button" aria-pressed={mode===value} onClick={()=>changeMode(value)}>{label}</button>)}
+      </div>
+      {mode==="single"&&pickGroups.length>1&&<div className="refined-scope-pick-groups" role="group" aria-label="按分组筛选插件">
+        {pickGroups.map(g=><button key={g.id} type="button" aria-pressed={pickGroup===g.id} onClick={()=>setPickGroup(g.id)}>{g.label}<small>{g.count}</small></button>)}
+      </div>}
+      {mode!=="all"&&<div className="refined-scope-options">{pickPlugins.map(p=>{const checked=ids.includes(p.meta.id);return <label key={p.meta.id} className={checked?"hpp-scope-option is-checked":"hpp-scope-option"}><input type={mode==="single"?"radio":"checkbox"} name={`${kind}-scope`} checked={checked} onChange={e=>update(mode,mode==="single"?[p.meta.id]:e.target.checked?[...ids,p.meta.id]:ids.filter(id=>id!==p.meta.id))}/>{p.meta.name}</label>;})}</div>}
+      {mode==="single"&&!pickPlugins.length&&<p className="hpp-muted refined-scope-empty">这个分组里还没有插件</p>}
     </>}
   </div>;
 }
@@ -148,20 +177,67 @@ function MobileCategory({visible,current,selected,setSelected,groups,prefs,setPr
 }) {
   const catKey=`m:${current?.meta.id||""}`;
   const [tree,setTree]=useState<Category[]>([]),[cat,setCatState]=useState("");
+  const [catNext,setCatNext]=useState<string|null>(null),[catMore,setCatMore]=useState(false);
   const setCat=(id:string)=>{ if(id)categoryViewSelection.set(catKey,id);else categoryViewSelection.delete(catKey); setCatState(id); };
   const request=usePluginRequests(),bodyRef=useTabPanel(JSON.stringify([current?.meta.id,cat])),railRef=useRef<HTMLElement>(null);
   const hasCatalog=!!current?.methods.includes("catalog.getCategories");
+  const catMoreRef=useRef(false);
   useEffect(()=>{
-    setTree([]);setCatState(categoryViewSelection.get(`m:${current?.meta.id||""}`)||"");
+    setTree([]);setCatNext(null);setCatMore(false);catMoreRef.current=false;
+    setCatState(categoryViewSelection.get(`m:${current?.meta.id||""}`)||"");
     if(!current||!hasCatalog)return;
     const cached=categoryTrees.get(current.meta.id);
-    if(cached?.revision===current.revision){setTree(cached.tree);return;}
+    if(cached?.revision===current.revision){setTree(cached.tree);setCatNext(cached.next||null);return;}
     let live=true;
-    void request<Category[]>("call",{id:current.meta.id,method:"catalog.getCategories",args:{}})
-      .then(r=>{if(live){categoryTrees.set(current.meta.id,{revision:current.revision,tree:r});setTree(r);}})
+    void request<CategoryCallResult>("call",{id:current.meta.id,method:"catalog.getCategories",args:{}})
+      .then(r=>{if(live){const {items,next}=normalizeCategories(r);categoryTrees.set(current.meta.id,{revision:current.revision,tree:items,next});setTree(items);setCatNext(next);}})
       .catch(()=>{});
     return()=>{live=false;};
   },[current?.meta.id,current?.revision,hasCatalog]);
+  /* 分类分页的源（如 MissAV）：滚到分类列表底部自动加载下一页，也可点按钮手动加载。 */
+  const loadMoreCats=async()=>{
+    if(!current||!catNext||catMoreRef.current)return;
+    catMoreRef.current=true;setCatMore(true);
+    const cursor=catNext;
+    try{
+      const r=await request<CategoryCallResult>("call",{id:current.meta.id,method:"catalog.getCategories",args:{cursor}});
+      const {items,next}=normalizeCategories(r);
+      setTree(old=>{const merged=appendCategories(old,items);categoryTrees.set(current.meta.id,{revision:current.revision,tree:merged,next});return merged;});
+      setCatNext(next);
+    }catch{/* 加载更多失败保留原列表，下次滚动/点击再试 */}
+    finally{catMoreRef.current=false;setCatMore(false);}
+  };
+  /* 手机端源列表长按：和桌面端分类树右键同一个菜单（改分组 / 卡片比例 / 插件管理） */
+  const [menu,setMenu]=useState<{id:string;name:string;x:number;y:number}|null>(null);
+  const railPress=useRef<{timer:number;x:number;y:number}|null>(null),railSuppress=useRef(false);
+  useEffect(()=>{
+    const block=(e:MouseEvent)=>{ if(!railSuppress.current)return; railSuppress.current=false; e.preventDefault(); e.stopPropagation(); };
+    window.addEventListener("click",block,true);
+    return ()=>{ window.removeEventListener("click",block,true); if(railPress.current)window.clearTimeout(railPress.current.timer); };
+  },[]);
+  useEffect(()=>{ setMenu(null); },[current?.meta.id]);
+  const railPressStart=(p:InstalledPlugin)=>(e:React.PointerEvent<HTMLButtonElement>)=>{
+    if(e.button!==0)return;
+    if(railPress.current)window.clearTimeout(railPress.current.timer);
+    const el=e.currentTarget,x=e.clientX,y=e.clientY;
+    const timer=window.setTimeout(()=>{
+      if(!railPress.current)return;
+      railPress.current=null;
+      railSuppress.current=true;window.setTimeout(()=>{railSuppress.current=false;},450);
+      const r=el.getBoundingClientRect();
+      setMenu({id:p.meta.id,name:p.meta.name,x:r.left+10,y:r.top+r.height});
+    },520);
+    railPress.current={timer,x,y};
+  };
+  const railPressMove=(e:React.PointerEvent)=>{
+    const s=railPress.current;if(!s)return;
+    if(Math.hypot(e.clientX-s.x,e.clientY-s.y)>8){window.clearTimeout(s.timer);railPress.current=null;}
+  };
+  const railPressEnd=()=>{ if(railPress.current){window.clearTimeout(railPress.current.timer);railPress.current=null;} };
+  const onRailScroll=(e:React.UIEvent<HTMLDivElement>)=>{
+    const el=e.currentTarget;
+    if(catNext&&!catMoreRef.current&&el.scrollTop+el.clientHeight>=el.scrollHeight-48)void loadMoreCats();
+  };
   // 换源或换分类都回到顶部，否则会停在上一批的滚动位置
   /* 同一时间只展开一个源的分类（手风琴）：换源后把展开的那一组滚进可视区，
      否则源很多时展开的分类可能在屏幕外，用户会以为没反应。 */
@@ -183,14 +259,24 @@ function MobileCategory({visible,current,selected,setSelected,groups,prefs,setPr
         {visible.map(p=>{
           const on=p.meta.id===current?.meta.id;
           return <div key={p.meta.id} className={on?"rail-group is-open":"rail-group"}>
-            <button className={on?"on":""} aria-pressed={on} onClick={()=>{if(current)categoryViewSelection.set(`m:${current.meta.id}`,cat);setSelected(p.meta.id);}}><span className="rail-name">{p.meta.name}</span></button>
-            {on&&tree.map(c=><div key={c.id} className="rail-children">
-              <button className={activeCat===c.id?"on":""} aria-pressed={activeCat===c.id} onClick={()=>setCat(c.id)}>{c.label}</button>
-              {c.children?.map(child=><button key={child.id} className={activeCat===child.id?"on is-child":"is-child"} aria-pressed={activeCat===child.id} onClick={()=>setCat(child.id)}>{child.label}</button>)}
-            </div>)}
+            <button className={on?"on":""} aria-pressed={on}
+              onPointerDown={railPressStart(p)} onPointerMove={railPressMove} onPointerUp={railPressEnd} onPointerCancel={railPressEnd} onPointerLeave={railPressEnd}
+              onContextMenu={e=>{ if(isMobile) e.preventDefault(); }}
+              onClick={()=>{if(current)categoryViewSelection.set(`m:${current.meta.id}`,cat);setSelected(p.meta.id);}}><span className="rail-name">{p.meta.name}</span></button>
+            {on&&<div className="rail-cat-scroll" onScroll={onRailScroll}>
+              {tree.map(c=><div key={c.id} className="rail-children">
+                <button className={activeCat===c.id?"on":""} aria-pressed={activeCat===c.id} onClick={()=>setCat(c.id)}>{c.label}</button>
+                {c.children?.map(child=><button key={child.id} className={activeCat===child.id?"on is-child":"is-child"} aria-pressed={activeCat===child.id} onClick={()=>setCat(child.id)}>{child.label}</button>)}
+              </div>)}
+              {catNext&&<button className="rail-cats-more" disabled={catMore} onClick={()=>void loadMoreCats()}>{catMore?"加载中…":"加载更多分类"}</button>}
+            </div>}
           </div>;
         })}
       </nav>
+      {menu&&<SourceGroupMenu menu={menu} groups={groups} chipOrder={prefs.chipOrder} cardRatio={prefs.cardRatio} cardRatioBySource={prefs.cardRatioBySource} onClose={()=>setMenu(null)}
+        assign={groupId=>{ setPrefs({groups:assignGroup(groups,menu.id,groupId)}); }}
+        setRatio={ratio=>{ const next={...prefs.cardRatioBySource}; if(ratio==="auto")delete next[menu.id]; else next[menu.id]=ratio; setPrefs({cardRatioBySource:next}); }}
+        onManage={()=>{ setMenu(null); manage(); }} />}
       <div className="mobile-split-body" ref={bodyRef}>
         {!current?<EmptySources manage={manage}/>:hasCatalog
           ? <CategorySource plugin={current} open={open} initialCategory={activeCat||undefined} hideTree/>
@@ -210,6 +296,7 @@ function childPreview(c:Category):string {
 function CategoryOverview({plugin,open}:{plugin:InstalledPlugin;open:OpenMedia}) {
   const {prefs:hostPrefs}=useHost(),app=useStore();
   const request=usePluginRequests(),[tree,setTree]=useState<Category[]>([]),[error,setError]=useState(""),[busy,setBusy]=useState(true),[attempt,setAttempt]=useState(0);
+  const [catNext,setCatNext]=useState<string|null>(null),[catMore,setCatMore]=useState(false);
   const dirKey=`d:${plugin.meta.id}`;
   const [selectedId,setSelectedId]=useState<string|null>(()=>categoryViewSelection.get(dirKey)||null);
   const selected=tree.find(c=>c.id===selectedId)||null;
@@ -218,12 +305,26 @@ function CategoryOverview({plugin,open}:{plugin:InstalledPlugin;open:OpenMedia})
     if(id)categoryViewSelection.set(dirKey,id);else categoryViewSelection.delete(dirKey);
     setSelectedId(category?.id||null);
   };
-  useEffect(()=>{let live=true;setBusy(true);setError("");const cached=categoryTrees.get(plugin.meta.id);const load=cached?.revision===plugin.revision?Promise.resolve(cached.tree):request<Category[]>("call",{id:plugin.meta.id,method:"catalog.getCategories",args:{}});void load.then(tree=>{if(live){categoryTrees.set(plugin.meta.id,{revision:plugin.revision,tree});setTree(tree);}}).catch(e=>{if(live)setError(pluginError(e));}).finally(()=>{if(live)setBusy(false);});return()=>{live=false;request.cancelAll();};},[plugin.meta.id,plugin.revision,attempt,request]);
+  useEffect(()=>{let live=true;setBusy(true);setError("");setCatNext(null);
+    const cached=categoryTrees.get(plugin.meta.id);
+    const load=cached?.revision===plugin.revision?Promise.resolve<CategoryCallResult>(cached.tree):request<CategoryCallResult>("call",{id:plugin.meta.id,method:"catalog.getCategories",args:{}});
+    void load.then(r=>{const {items,next}=normalizeCategories(r);if(live){if(cached?.revision===plugin.revision)setCatNext(cached.next||null);else categoryTrees.set(plugin.meta.id,{revision:plugin.revision,tree:items,next});setTree(items);if(!(cached?.revision===plugin.revision))setCatNext(next);}}).catch(e=>{if(live)setError(pluginError(e));}).finally(()=>{if(live)setBusy(false);});return()=>{live=false;request.cancelAll();};},[plugin.meta.id,plugin.revision,attempt,request]);
+  const loadMoreCats=async()=>{
+    if(!catNext||catMore)return;
+    setCatMore(true);
+    try{const r=await request<CategoryCallResult>("call",{id:plugin.meta.id,method:"catalog.getCategories",args:{cursor:catNext}});
+      const {items,next}=normalizeCategories(r);
+      setTree(old=>{const merged=appendCategories(old,items);categoryTrees.set(plugin.meta.id,{revision:plugin.revision,tree:merged,next});return merged;});
+      setCatNext(next);
+    }catch(e){setError(pluginError(e));}finally{setCatMore(false);}
+  };
   // 占位块也要用这个源的比例，否则 3:4 的源会先铺一排 16:9 的骨架再跳成竖版
   const overviewRatio=cardRatioFor(hostPrefs,plugin.meta.id);
-  const content=selected?<CategorySource plugin={plugin} open={open} initialCategory={selected.id} title={selected.label}/>:<><Notice error={error}/>{error&&<button onClick={()=>setAttempt(v=>v+1)}>重试分类</button>}{busy?<CategoryOverviewSkeleton ratio={overviewRatio}/>:tree.map(category=><CategoryPreview key={category.id} plugin={plugin} category={category} open={open} all={()=>setSelected(category)}/>)}{!busy&&!error&&!tree.length&&<div className="hpp-empty"><IGrid size={36}/><h2>这里还没有分类</h2><p>片源暂未提供分类内容。</p></div>}{!!tree.length&&<p className="hpp-end-note">— 已展示全部分类 —</p>}</>;
+  const content=selected?<CategorySource plugin={plugin} open={open} initialCategory={selected.id} title={selected.label}/>:<><Notice error={error}/>{error&&<button onClick={()=>setAttempt(v=>v+1)}>重试分类</button>}{busy?<CategoryOverviewSkeleton ratio={overviewRatio}/>:tree.map(category=><CategoryPreview key={category.id} plugin={plugin} category={category} open={open} all={()=>setSelected(category)}/>)}{!busy&&!error&&!tree.length&&<div className="hpp-empty"><IGrid size={36}/><h2>这里还没有分类</h2><p>片源暂未提供分类内容。</p></div>}{!!tree.length&&(catNext
+      ? <button type="button" className="category-load-more" disabled={catMore} onClick={()=>void loadMoreCats()}>{catMore?"加载中…":"加载更多分类"}</button>
+      : <p className="hpp-end-note">— 已展示全部分类 —</p>)}</>;
   const resultsRef=useTabPanel(selectedId);
-  return <div className="refined-category-layout"><aside className="refined-category-directory"><h2>分类目录</h2><nav aria-label="分类目录">{busy&&!tree.length?Array.from({length:10},(_,i)=><span className="hpp-skeleton category-dir-skeleton" key={i}/>):<><button aria-pressed={!selected} onClick={()=>setSelected(null)}><IGrid size={18}/>全部概览</button>{tree.map(c=><button key={c.id} aria-pressed={selected?.id===c.id} onClick={()=>setSelected(c)}><span><strong>{c.label}</strong><small>{childPreview(c)}</small></span><IChevR size={14}/></button>)}</>}</nav></aside><div className="refined-category-results" ref={resultsRef} style={{"--hg-card-ratio":ratioCss(overviewRatio),"--hg-card-min":`${cardMinFor(app.cardSize,overviewRatio)}px`} as React.CSSProperties}>{content}</div></div>;
+  return <div className="refined-category-layout"><aside className="refined-category-directory"><h2>分类目录</h2><nav aria-label="分类目录">{busy&&!tree.length?Array.from({length:10},(_,i)=><span className="hpp-skeleton category-dir-skeleton" key={i}/>):<><button aria-pressed={!selected} onClick={()=>setSelected(null)}><IGrid size={18}/>全部概览</button>{tree.map(c=><button key={c.id} aria-pressed={selected?.id===c.id} onClick={()=>setSelected(c)}><span><strong>{c.label}</strong><small>{childPreview(c)}</small></span><IChevR size={14}/></button>)}{catNext&&<button type="button" className="category-dir-more" disabled={catMore} onClick={()=>void loadMoreCats()}>{catMore?"加载中…":"加载更多分类"}</button>}</>}</nav></aside><div className="refined-category-results" ref={resultsRef} style={{"--hg-card-ratio":ratioCss(overviewRatio),"--hg-card-min":`${cardMinFor(app.cardSize,overviewRatio)}px`} as React.CSSProperties}>{content}</div></div>;
 }
 /** 分类目录还没回来时的占位：保持和真实布局一样的「左侧目录 + 右侧分区卡片」，
  *  这样数据到达时只是把灰块换成内容，不会整页闪一下。 */
@@ -252,6 +353,7 @@ const CHIP_LIMIT = 10;
 function CategorySource({plugin:p,open,initialCategory,title,hideTree}:{plugin:InstalledPlugin;open:OpenMedia;initialCategory?:string;title?:string;hideTree?:boolean}) {
   const {prefs:hostPrefs}=useHost(),app=useStore();
   const metadata=usePluginRequests(),[tree,setTree]=useState<Category[]>([]),[category,setCategoryState]=useState(""),[error,setError]=useState(""),[filters,setFilters]=useState<Filter[]>([]),[sorts,setSorts]=useState<FilterOption[]>([]),[values,setValues]=useState<Record<string,string[]>>({}),[sort,setSort]=useState("");
+  const [catNext,setCatNext]=useState<string|null>(null),[catMore,setCatMore]=useState(false);
   const [chipOpen,setChipOpen]=useState<Record<string,boolean>>({});
   const catKey=`s:${p.meta.id}:${initialCategory||""}`;
   const setCategory=(id:string)=>{ if(id)categoryViewSelection.set(catKey,id);else categoryViewSelection.delete(catKey); setCategoryState(id); };
@@ -265,10 +367,13 @@ function CategorySource({plugin:p,open,initialCategory,title,hideTree}:{plugin:I
     setError("");
     const run=(attempt:number)=>{
       const cached=categoryTrees.get(p.meta.id);
-      const load=cached?.revision===p.revision?Promise.resolve(cached.tree):metadata<Category[]>("call",{id:p.meta.id,method:"catalog.getCategories",args:{}});
-      void load.then(r=>{
+      const load=cached?.revision===p.revision?Promise.resolve<CategoryCallResult>(cached.tree):metadata<CategoryCallResult>("call",{id:p.meta.id,method:"catalog.getCategories",args:{}});
+      void load.then(res=>{
         if(!live)return;
-        categoryTrees.set(p.meta.id,{revision:p.revision,tree:r});
+        const {items:r,next}=normalizeCategories(res);
+        const fromCache=cached?.revision===p.revision;
+        if(fromCache)setCatNext(cached?.next||null);
+        else {categoryTrees.set(p.meta.id,{revision:p.revision,tree:r,next});setCatNext(next);}
         setTree(r);setError("");
         setCategory(categoryViewSelection.get(catKey)||initialCategory||r[0]?.children?.[0]?.id||r[0]?.id||"");
       }).catch(e=>{
@@ -292,6 +397,15 @@ function CategorySource({plugin:p,open,initialCategory,title,hideTree}:{plugin:I
   // usePagedPlugin 在「同一批查询继续加载」时会保留 page，所以滚动加载、重试都不会闪；
   // 换分类/筛选/排序会清空 page，这时就该整块换成骨架屏，而不是把上一个分类的卡片留着
   // 一张张换成新图。
+  const loadMoreCats=async()=>{
+    if(!catNext||catMore)return;
+    setCatMore(true);
+    try{const res=await metadata<CategoryCallResult>("call",{id:p.meta.id,method:"catalog.getCategories",args:{cursor:catNext}});
+      const {items,next}=normalizeCategories(res);
+      setTree(old=>{const merged=appendCategories(old,items);categoryTrees.set(p.meta.id,{revision:p.revision,tree:merged,next});return merged;});
+      setCatNext(next);
+    }catch(e){setError(pluginError(e));}finally{setCatMore(false);}
+  };
   const items=list.page?.items||[];
   const switching=!list.page&&!list.error;
   // 切换分类后回到顶部，否则会停在上一批的滚动位置
@@ -314,8 +428,8 @@ function CategorySource({plugin:p,open,initialCategory,title,hideTree}:{plugin:I
             {kids.length>CHIP_LIMIT&&<button className="chip-more" aria-expanded={more} onClick={()=>setChipOpen(old=>({...old,[c.id]:!more}))}>{more?"收起":`还有 ${kids.length-CHIP_LIMIT} 个`}</button>}
           </div>}
         </div>;
-      })}</div>}
-      <FilterControls filters={filters} values={values} change={setValues}/>{!!sorts.length&&<label>排序 <select aria-label="分类排序" value={sort} onChange={e=>setSort(e.target.value)}><option value="">默认</option>{sorts.map(s=><option value={s.id} key={s.id}>{s.label}</option>)}</select></label>}
+      })}{catNext&&<button type="button" className="category-load-more" disabled={catMore} onClick={()=>void loadMoreCats()}>{catMore?"加载中…":"加载更多分类"}</button>}</div>}
+      <FilterControls filters={filters} values={values} change={setValues}/>{!!sorts.length&&<div className="hpp-sort-chips" role="group" aria-label="分类排序"><span>排序</span><button type="button" aria-pressed={!sort} onClick={()=>setSort("")}>默认</button>{sorts.map(s=><button type="button" key={s.id} aria-pressed={sort===s.id} onClick={()=>setSort(s.id)}>{s.label}</button>)}</div>}
     </div>
     <Notice error={error||list.error||list.warning}/>{list.error&&<button onClick={list.retry}>重试分类</button>}
     <div ref={grid.ref} style={{...(()=>{const r=cardRatioFor(hostPrefs,p.meta.id);return{"--hg-card-ratio":ratioCss(r),"--hg-card-min":`${cardMinFor(app.cardSize,r)}px`};})()} as React.CSSProperties}>{switching
@@ -463,7 +577,7 @@ export function PluginSearch({open,manage}:{open:OpenMedia;manage:()=>void}) {
       </form>
       <button type="button" aria-label="搜索来源与筛选" aria-expanded={showScope} onClick={()=>setShowScope(v=>!v)} className="w-11 h-11 shrink-0 rounded-(--r-sm) flex items-center justify-center bg-primary text-on-primary pressable elev-2"><ISettings size={19}/></button>
     </div>
-    {isMobile&&<button className="search-scope-trigger" aria-expanded={showScope} onClick={()=>setShowScope(v=>!v)}><ISettings size={15}/><span>搜索范围</span><strong>{prefs.searchMode==="all"?"综合 · 全部 "+chosen.length+" 个来源":"已选 "+chosen.length+" 个来源"}</strong><IChevR size={14}/></button>}
+    {isMobile&&<button className="search-scope-trigger" aria-expanded={showScope} onClick={()=>setShowScope(v=>!v)}><ISettings size={15}/><span>搜索范围</span><strong>{prefs.searchMode==="all"?"综合 · 全部 "+chosen.length+" 个来源":"已选 "+chosen.length+" 个来源"}</strong><IChevR size={14} className={showScope?"is-open":""}/></button>}
     <div ref={isMobile?scrollRef:panelRef} className={"refined-search-scroll flex-1 min-h-0 scroll-y px-4 pb-6"+(isMobile&&submitted?" has-split":"")+(isMobile&&showScope?" has-scope":"")}>
       <div className={`legacy-search-options refined-scope ${showScope?"is-open":""}`}><Scope kind="search" plugins={available} idsOverride={scopeIds} open={showScope} toggle={()=>setShowScope(v=>!v)}/><FilterControls filters={filters} values={values} change={setValues}/></div>
       {!!suggest.length&&query!==submitted&&<div className="flex flex-wrap gap-2 mb-3" aria-label="搜索建议">{suggest.map(s=><button className="px-3 h-8 rounded-(--r-ctl) bg-s3 text-xs text-on pressable" key={s} onClick={()=>search(s)}>{s}</button>)}</div>}

@@ -1618,3 +1618,64 @@ html:not(.plat-android):not(.plat-ios) :is(
   box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--p-primary) 70%, transparent);
 }
 .hg-lib-drag-ghost h3 { text-shadow: 0 1px 8px rgba(0, 0, 0, .35); }
+
+/* ── 手机端搜索范围面板：自绘分段控件（替代原生 select）+ 单个插件的分组筛选 ── */
+.refined-scope-mode {display:none}
+.refined-scope-pick-groups {display:flex;flex-wrap:wrap;gap:6px;width:100%;margin-top:2px}
+.refined-scope-pick-groups button {display:inline-flex;align-items:center;gap:4px;padding:6px 10px;border-radius:999px;background:var(--p-s2);color:var(--p-mut);font-size:12px;white-space:nowrap}
+.refined-scope-pick-groups button small {font-size:10px;opacity:.7}
+.refined-scope-pick-groups button[aria-pressed=true] {background:var(--p-tint);color:var(--p-primary);font-weight:600}
+.refined-scope-empty {margin:10px 0 0;font-size:12px}
+.refined-mobile .search-scope-trigger svg {transition:transform .18s ease}
+.refined-mobile .search-scope-trigger svg.is-open {transform:rotate(90deg)}
+
+@media(max-width:600px){
+  .refined-mobile.refined-search .refined-scope.is-open .refined-scope-mode {
+    display:flex;gap:6px;flex:0 0 100%;width:100%;margin:2px 0 0;
+  }
+  .refined-mobile.refined-search .refined-scope.is-open .refined-scope-mode button {
+    flex:1 1 0;min-width:0;min-height:36px;padding:8px 6px;border-radius:10px;
+    background:var(--p-s2);color:var(--p-mut);font-size:13px;font-weight:550;white-space:nowrap;
+  }
+  .refined-mobile.refined-search .refined-scope.is-open .refined-scope-mode button[aria-pressed=true] {
+    background:var(--p-primary);color:var(--p-on-primary);font-weight:650;
+  }
+  .refined-mobile.refined-search .refined-scope.is-open .refined-scope-pick-groups {
+    flex:0 0 100%;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin-top:8px;
+  }
+  .refined-mobile.refined-search .refined-scope.is-open .refined-scope-pick-groups::-webkit-scrollbar{display:none}
+  .refined-mobile.refined-search .refined-scope.is-open .refined-scope-pick-groups button {flex:0 0 auto;min-height:32px}
+  .refined-mobile.refined-search .refined-scope-options .hpp-scope-option {display:flex;align-items:center;gap:6px;min-height:40px;padding:9px 10px;border-radius:10px}
+  .refined-mobile.refined-search .refined-scope-options .hpp-scope-option input {accent-color:var(--p-primary);margin:0;flex:none}
+}
+
+/* ── 手机端分类树：分类区独立限高滚动，不把源列表无限拉长 ─────────────── */
+.mobile-category-tree .rail-cat-scroll {
+  max-height: min(54vh, 460px);
+  overflow-y: auto;overflow-x: hidden;
+  overscroll-behavior: contain;-webkit-overflow-scrolling: touch;
+  margin: 2px 0 4px 11px;padding: 0 2px 4px 5px;
+  scrollbar-width: thin;scrollbar-color: var(--surface-border,#8883) transparent;
+}
+.mobile-category-tree .rail-cat-scroll .rail-children {margin:0;padding-left:0}
+.mobile-category-tree .rail-cats-more {
+  display:block;width:100%;margin:4px 0 6px;padding:7px 6px;border-radius:8px;
+  background:var(--p-s2);color:var(--p-primary);font-size:11px;font-weight:600;text-align:center;
+}
+.category-load-more, .category-dir-more {
+  display:block;width:100%;margin:10px 0 0;padding:9px 12px;border-radius:10px;
+  background:var(--p-s2);color:var(--p-primary);font-size:12.5px;font-weight:600;text-align:center;
+}
+.category-dir-more {margin-top:6px}
+/* ── 分类排序：横向滚动芯片（替代原生 select） ─────────────────────── */
+.hpp-sort-chips {display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:8px}
+.hpp-sort-chips>span {font-size:12px;color:var(--p-dim);margin-right:2px;flex:none}
+.hpp-sort-chips button {padding:6px 11px;border-radius:999px;background:var(--p-s2);color:var(--p-mut);font-size:12px;white-space:nowrap}
+.hpp-sort-chips button[aria-pressed=true] {background:var(--p-primary);color:var(--p-on-primary);font-weight:650}
+.refined-mobile .category-source-head {display:flex;flex-direction:column;gap:8px;margin:0 0 10px}
+.refined-mobile .category-source-head .hpp-category-tree {padding:0;background:transparent}
+@media(max-width:600px){
+  .refined-mobile .category-source-head .hpp-sort-chips {flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin:0 -16px;padding:0 16px}
+  .refined-mobile .category-source-head .hpp-sort-chips::-webkit-scrollbar{display:none}
+  .refined-mobile .category-source-head .hpp-sort-chips button {flex:0 0 auto;min-height:32px;padding:6px 12px}
+}

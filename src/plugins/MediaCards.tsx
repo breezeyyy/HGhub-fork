@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ImageRef, MediaItem } from "./protocol";
 import { pluginCommand, releaseMedia } from "./client";
 import CardPreview from "./CardPreview";
-import { STOP_PREVIEWS } from "./previewBus";
+import { STOP_PREVIEWS, STOP_PREVIEW_ITEM, type PreviewIdentity } from "./previewBus";
 import { cardMinFor, cardRatioFor, coverFitFor, ratioCss, useHost } from "./HostContext";
 import { useStore } from "../store";
 import { cardRoute } from "./cardRoute";
@@ -201,6 +201,12 @@ export default function MediaCards({ pluginId, items, open, landscape=false }: {
      previewing 里留着上一个源的条目 id，撞上同 id 的作品就会「切过去自己开始播」。
      换源就把预览状态清干净。 */
   useEffect(()=>{setPreviewing([]);setPreviewFailed([]);},[pluginId]);
+  /* 超过同时预览上限时只被踢掉最早那张卡，把它从「预览中」状态里移除。 */
+  useEffect(()=>{
+    const stop=(e:Event)=>{const d=(e as CustomEvent<PreviewIdentity>).detail;if(!d||d.pluginId!==pluginId||d.episodeId)return;setPreviewing(old=>old.filter(id=>id!==d.mediaId));};
+    window.addEventListener(STOP_PREVIEW_ITEM,stop);
+    return()=>window.removeEventListener(STOP_PREVIEW_ITEM,stop);
+  },[pluginId]);
   let n=0;
   return <div className={`hpp-cards ${landscape?"hpp-landscape":""}`} data-ratio={cardRatio} style={{"--hg-card-ratio":ratio,"--hg-card-min":`${cardMinFor(app.cardSize,cardRatio)}px`} as React.CSSProperties}>{items.map((item,index)=>{
     const cover=(landscape?item.backdrop||item.cover:item.cover)?urls[n++]:undefined;
@@ -242,6 +248,11 @@ export function RowCard({ v, pluginId, onOpen, cover, ratio = "16 / 9", status }
     return()=>window.removeEventListener(STOP_PREVIEWS,stop);
   },[]);
   useEffect(()=>{setPreviewing(false);setPreviewFailed(false);setMulti(false);},[v.id]);
+  useEffect(()=>{
+    const stop=(e:Event)=>{const d=(e as CustomEvent<PreviewIdentity>).detail;if(d&&d.pluginId===pluginId&&!d.episodeId&&d.mediaId===v.id)setPreviewing(false);};
+    window.addEventListener(STOP_PREVIEW_ITEM,stop);
+    return()=>window.removeEventListener(STOP_PREVIEW_ITEM,stop);
+  },[pluginId,v.id]);
   const click=()=>{
     if(press.blocked())return;
     if(previewing){setPreviewing(false);onOpen(!multi);return;}

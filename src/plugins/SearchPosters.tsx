@@ -3,7 +3,7 @@ import { IHeartF, IPlayF } from "../icons";
 import { cardDurationKey } from "./cardDurations";
 import { DurationBadge, durationForCard, isMultiCard, mayPreview, titleChars, useAssetUrls } from "./MediaCards";
 import CardPreview from "./CardPreview";
-import { STOP_PREVIEWS } from "./previewBus";
+import { STOP_PREVIEWS, STOP_PREVIEW_ITEM, type PreviewIdentity } from "./previewBus";
 import { cardMinFor, cardRatioFor, coverFitFor, ratioCss, useHost } from "./HostContext";
 import { useStore } from "../store";
 import { WatchBadge, useObserveWatchCounts, useWorkWatchStatus } from "./WatchBadge";
@@ -87,6 +87,14 @@ export default function SearchPosters({ groups, names, open, viewMode = "grid", 
     const stop = () => setPreviewing([]);
     window.addEventListener(STOP_PREVIEWS, stop);
     return () => window.removeEventListener(STOP_PREVIEWS, stop);
+  }, []);
+  useEffect(() => {
+    const stop = (e: Event) => {
+      const d = (e as CustomEvent<PreviewIdentity>).detail;
+      if (d) setPreviewing(old => old.filter(id => id !== d.mediaId));
+    };
+    window.addEventListener(STOP_PREVIEW_ITEM, stop);
+    return () => window.removeEventListener(STOP_PREVIEW_ITEM, stop);
   }, []);
   const [multiIds, setMultiIds] = useState<string[]>([]);
   const markMulti = (id: string, multi: boolean) => setMultiIds(old => multi ? (old.includes(id) ? old : [...old, id]) : old.filter(x => x !== id));

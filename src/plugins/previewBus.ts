@@ -1,3 +1,5 @@
+import { isMobile } from "../environment";
+
 /**
  * 卡片封面预览的全局开关。
  *
@@ -8,7 +10,34 @@
 export const STOP_PREVIEWS = "hpp.stopPreviews";
 
 export function stopAllPreviews() {
+  activePreviews.clear();
   window.dispatchEvent(new Event(STOP_PREVIEWS));
+}
+
+/** 超出同时预览上限时，只停掉最早那张卡（其余卡片继续播）。 */
+export const STOP_PREVIEW_ITEM = "hpp.stopPreviewItem";
+export type PreviewIdentity = { pluginId: string; mediaId: string; episodeId?: string };
+
+const activePreviews = new Map<string, { identity: PreviewIdentity; stop: () => void }>();
+const previewIdentityKey = (identity: PreviewIdentity) => `${identity.pluginId}|${identity.mediaId}|${identity.episodeId || ""}`;
+/** 手机只保留 1 个预览，桌面最多 2 个：带宽和媒体会话都留给当前看的那张。 */
+const maxActivePreviews = () => (isMobile ? 1 : 2);
+
+export function registerPreview(identity: PreviewIdentity, stop: () => void): () => void {
+  const key = previewIdentityKey(identity);
+  activePreviews.set(key, { identity, stop });
+  while (activePreviews.size > maxActivePreviews()) {
+    const oldest = activePreviews.entries().next().value;
+    if (!oldest) break;
+    const [oldestKey, entry] = oldest;
+    activePreviews.delete(oldestKey);
+    entry.stop();
+    window.dispatchEvent(new CustomEvent<PreviewIdentity>(STOP_PREVIEW_ITEM, { detail: entry.identity }));
+  }
+  return () => {
+    const current = activePreviews.get(key);
+    if (current?.stop === stop) activePreviews.delete(key);
+  };
 }
 
 /**

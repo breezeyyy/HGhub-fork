@@ -12,6 +12,7 @@ import { DurationBadge, durationForCard, isMultiCard, mayPreview, titleChars, us
 import { cardRoute } from "./cardRoute";
 import { useStore } from "../store";
 import CardPreview from "./CardPreview";
+import { STOP_PREVIEW_ITEM, type PreviewIdentity } from "./previewBus";
 import type { UserProfile } from "./protocol";
 import type { MediaItem } from "./protocol";
 import CloudLibrary from "./CloudLibrary";
@@ -474,6 +475,11 @@ function LibraryCard({entry,open,history,fail,compact=false,selection,onMenu,onL
   const canPreview=!compact&&mayPreview(entry.item);
   const clearPress=()=>{ if(press.current.timer!==null){window.clearTimeout(press.current.timer);press.current.timer=null;} };
   useEffect(()=>()=>clearPress(),[]);
+  useEffect(()=>{
+    const stop=(e:Event)=>{const d=(e as CustomEvent<PreviewIdentity>).detail;if(d&&d.pluginId===entry.pluginId&&!d.episodeId&&d.mediaId===entry.mediaId)setPreviewing(false);};
+    window.addEventListener(STOP_PREVIEW_ITEM,stop);
+    return()=>window.removeEventListener(STOP_PREVIEW_ITEM,stop);
+  },[entry.pluginId,entry.mediaId]);
   /* 手机端长按出卡片菜单（收藏/历史都能用）：卡片本身要能滑动列表，位移超过 8px 就当作滚动，不触发 */
   const pressStart=(e:React.PointerEvent)=>{
     if(!isMobile)return;

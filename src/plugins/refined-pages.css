@@ -682,9 +682,12 @@
 .hg-card-cover[data-fit="contain"]>img:not(.hg-cover-fill),
 .hg-cover-box[data-fit="contain"]>img:not(.hg-cover-fill) {object-fit:contain}
 
-.hg-card-preview {position:absolute;inset:0;z-index:2;border-radius:inherit;overflow:hidden;background:#000;pointer-events:none}
-.hg-card-preview-video {display:block;width:100%;height:100%;object-fit:cover}
-.hg-card-preview-hint {position:absolute;left:0;right:0;bottom:6px;text-align:center;font-size:10px;color:#fff;opacity:.72;letter-spacing:.5px}
+/* 准备阶段保持透明，让底下的封面继续占位；真正出画面（is-ready）才盖上来。 */
+.hg-card-preview {position:absolute;inset:0;z-index:2;border-radius:inherit;overflow:hidden;background:transparent;pointer-events:none}
+.hg-card-preview-video {display:block;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity .16s ease}
+.hg-card-preview.is-ready {background:#000}
+.hg-card-preview.is-ready .hg-card-preview-video {opacity:1}
+.hg-card-preview-hint {position:absolute;left:50%;bottom:6px;transform:translateX(-50%);padding:2px 8px;border-radius:999px;background:rgba(0,0,0,.5);text-align:center;font-size:10px;color:#fff;opacity:.85;letter-spacing:.5px;white-space:nowrap}
 
 /* 分类目录与分区卡片的占位块：尺寸和真实元素对齐，数据到达时不会跳 */
 .category-dir-skeleton {display:block;height:34px;margin:6px 0;border-radius:8px}

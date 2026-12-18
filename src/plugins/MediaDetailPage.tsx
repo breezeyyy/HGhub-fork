@@ -6,7 +6,7 @@ import { cardDurationKey } from "./cardDurations";
 import { DurationBadge, titleChars, useAssetUrls } from "./MediaCards";
 import CardPreview from "./CardPreview";
 import { useCardPress } from "./CardMenu";
-import { STOP_PREVIEWS } from "./previewBus";
+import { STOP_PREVIEWS, STOP_PREVIEW_ITEM, type PreviewIdentity } from "./previewBus";
 import { WatchBadge, progressList, useWorkWatchStatus } from "./WatchBadge";
 import { useStore } from "../store";
 import { buildCatalogue, episodeIdentity, progressByEpisode, type WatchStatus } from "./watchStatus";
@@ -190,6 +190,14 @@ function EpisodeCard({ pluginId, mediaId, playlistId, episode, page, item, fallb
     window.addEventListener(STOP_PREVIEWS, stop);
     return () => window.removeEventListener(STOP_PREVIEWS, stop);
   }, []);
+  useEffect(() => {
+    const stop = (e: Event) => {
+      const d = (e as CustomEvent<PreviewIdentity>).detail;
+      if (d && d.pluginId === pluginId && d.mediaId === mediaId && d.episodeId === episode.id) setPreviewing(false);
+    };
+    window.addEventListener(STOP_PREVIEW_ITEM, stop);
+    return () => window.removeEventListener(STOP_PREVIEW_ITEM, stop);
+  }, [pluginId, mediaId, episode.id]);
   const hasThumb = !!episode.thumbnail;
   const assets = episode.thumbnail ? [episode.thumbnail] : [];
   const urls = useAssetUrls(pluginId, assets);

@@ -6,10 +6,13 @@ import { readMetadata } from "./metadataCache";
 import { useHost } from "./HostContext";
 import { hlsPlaybackPath } from "./mediaCapabilities";
 import { cardDurationKey, rememberCardDuration } from "./cardDurations";
-import { PAUSE_PREVIEWS, STOP_PREVIEWS } from "./previewBus";
+import { PAUSE_PREVIEWS, STOP_PREVIEWS, registerPreview } from "./previewBus";
+import { getPreparedPreview, previewPrepareKey, storePreparedPreview } from "./previewCache";
 import { isMobile } from "../environment";
 import type { ImageRef, MediaDetail } from "./protocol";
 
+/** 预览只看个大概，强制压到低清晰度：卡片很小，低码率起播和跳段都快得多。 */
+const PREVIEW_MAX_HEIGHT = 360;
 /** 每段预览的时长（毫秒）。手机上跳段要重新拉流，段太短会一直在「缓冲→播放→缓冲」。 */
 const SEGMENT_MS = isMobile ? 5000 : 1500;
 /** 段数上限，避免长片循环太久。 */
@@ -106,6 +109,14 @@ export default function CardPreview({
     let visible = true, pageHidden = document.hidden, started = false, loadStopped = false;
     /* 官方自带预览短片（progressive mp4）：直接循环整段，不跳段、不写作品时长。 */
     let official = false, officialTried = false, legacyRunning = false;
+    /* 播放器拿到第一帧（playing）才盖住封面；之前一直用封面占位，不闪黑。 */
+    const initialVideo = videoRef.current;
+    const markPlaying = () => { if (!disposed) setPhase("playing"); };
+    initialVideo?.addEventListener("playing", markPlaying);
+    /* 每次预览都登记到全局队列：手机同时只保留 1 个、桌面最多 2 个。 */
+    let unregisterPreview: (() => void) | null = null;
+    /* 来自 previewCache 的结果由缓存持有会话，停止预览时不立即释放，45 秒内再点可复用。 */
+    let cacheOwned = false;
     const hold = () => {
       videoRef.current?.pause();
       if (hls && !loadStopped) { hls.stopLoad(); loadStopped = true; }
@@ -134,12 +145,16 @@ export default function CardPreview({
       if (video) { video.pause(); video.removeAttribute("src"); video.load(); }
       observerRef.current?.disconnect(); observerRef.current = null;
       hls?.destroy(); hls = null;
-      if (session) { releaseMedia(session); session = null; }
+      if (session) { if (!cacheOwned) releaseMedia(session); session = null; }
     };
 
     /* 进播放页前所有预览一起收手：预览占着媒体会话，不收的话播放器会被拒。 */
     const onStopAll = () => { stop(); setPhase("loading"); };
     window.addEventListener(STOP_PREVIEWS, onStopAll);
+    unregisterPreview = registerPreview(
+      { pluginId, mediaId, episodeId: requested.current.episodeId },
+      stop,
+    );
 
     let offsets: number[] | null = null;
     let index = 0;
@@ -193,7 +208,6 @@ export default function CardPreview({
         video.loop = true;
         try { video.currentTime = 0; } catch { /* 刚就绪时跳转失败忽略 */ }
         unhold();
-        setPhase("playing");
         return;
       }
       if (Number.isFinite(duration) && duration > 0) rememberCardDuration(durationKey, duration);
@@ -203,12 +217,10 @@ export default function CardPreview({
         video.loop = true;
         video.currentTime = 0;
         unhold();
-        setPhase("playing");
         return;
       }
       index = 0;
       jumpTo(offsets[0]);
-      setPhase("playing");
       if (timer !== null) window.clearInterval(timer);
       timer = window.setInterval(() => {
         if (disposed || video.paused || seeking) return;
@@ -293,19 +305,28 @@ export default function CardPreview({
         if (detailDuration) rememberCardDuration(durationKey, detailDuration);
         kind.current(!!detail?.playlists?.some(pl => pl.next || pl.episodes.length > 1));
 
-        const prepare = (reason: string) => call<PreparedMedia>("media.prepare", {
-          id: pluginId,
-          args: { mediaId, episodeId: episode.id, playlistId: list?.id, reason },
-        });
-        // 先按 preload 要地址（不当作一次播放）；有些源只认 play，再兜一次。
+        const cacheKey = previewPrepareKey(pluginId, pluginRef.current?.revision, mediaId, episode.id, list?.id, PREVIEW_MAX_HEIGHT);
+        const cached = getPreparedPreview(cacheKey);
         let prepared: PreparedMedia;
-        try {
-          prepared = await prepare("preload");
-        } catch {
-          if (disposed) return;
-          prepared = await prepare("play");
+        if (cached) {
+          prepared = cached;
+        } else {
+          const prepare = (reason: string) => call<PreparedMedia>("media.prepare", {
+            id: pluginId,
+            args: { mediaId, episodeId: episode.id, playlistId: list?.id, reason, maxHeight: PREVIEW_MAX_HEIGHT },
+          });
+          // 先按 preload 要地址（不当作一次播放）；有些源只认 play，再兜一次。
+          try {
+            prepared = await prepare("preload");
+          } catch {
+            if (disposed) return;
+            prepared = await prepare("play");
+          }
+          if (disposed) { releaseMedia(prepared.sessionId); return; }
+          storePreparedPreview(cacheKey, prepared);
         }
-        if (disposed) { releaseMedia(prepared.sessionId); return; }
+        if (disposed) return;
+        cacheOwned = true;
         session = prepared.sessionId;
         const preparedDuration = prepared.playback.durationSec;
         if (preparedDuration) rememberCardDuration(durationKey, preparedDuration);
@@ -321,8 +342,22 @@ export default function CardPreview({
             autoStartLoad: true,
             maxBufferLength: 8,
             backBufferLength: 8,
+            /* 预览不看高画质：从最低档起播，并把自动档位封顶在 ≤360p（档位列表按高度从低到高排序）。 */
+            startLevel: 0,
+            testBandwidth: false,
           });
           hls = engine;
+          engine.on(Hls.Events.MANIFEST_PARSED, () => {
+            const levels = engine.levels || [];
+            if (!levels.length) return;
+            let cap = 0;
+            for (let i = 0; i < levels.length; i++) {
+              const height = levels[i].height || 0;
+              if (height > 0 && height <= PREVIEW_MAX_HEIGHT) cap = i;
+              if (height > PREVIEW_MAX_HEIGHT) break;
+            }
+            engine.autoLevelCapping = cap;
+          });
           engine.on(Hls.Events.ERROR, (_, data) => {
             if (data.fatal && !disposed) broken.current();
           });
@@ -363,6 +398,8 @@ export default function CardPreview({
 
     return () => {
       disposed = true;
+      unregisterPreview?.();
+      initialVideo?.removeEventListener("playing", markPlaying);
       window.removeEventListener(STOP_PREVIEWS, onStopAll);
       window.removeEventListener(PAUSE_PREVIEWS, onPauseAll);
       document.removeEventListener("visibilitychange", onVisibility);
@@ -372,7 +409,7 @@ export default function CardPreview({
   }, [pluginId, mediaId, episodeId, playlistId]);
 
   return (
-    <div className="hg-card-preview" aria-hidden="true" ref={wrapRef}>
+    <div className={`hg-card-preview${phase === "playing" ? " is-ready" : ""}`} aria-hidden="true" ref={wrapRef}>
       <video ref={videoRef} muted playsInline preload="auto" className="hg-card-preview-video" />
       {phase === "loading" && showHint && <span className="hg-card-preview-hint">预览准备中</span>}
     </div>

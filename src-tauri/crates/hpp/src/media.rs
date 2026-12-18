@@ -103,6 +103,34 @@ pub struct PlaybackSelection {
     pub resolver_servers: BTreeMap<String, String>,
     pub resolver_stream_index: usize,
 }
+/// 低清预览（请求带 `maxHeight`）时，在未手动指定流序号的前提下优先选不高于上限的最低档；
+/// 若所有流都高于上限，则退回全场最低档。没有标注 height 或只有一条流时保持默认。
+fn lowest_stream_index(streams: &Value, max_height: Option<u64>) -> Option<usize> {
+    let list = streams.as_array()?;
+    if list.len() <= 1 {
+        return None;
+    }
+    let mut preferred: Option<(u64, usize)> = None;
+    let mut fallback: Option<(u64, usize)> = None;
+    for (index, stream) in list.iter().enumerate() {
+        let Some(height) = stream
+            .get("height")
+            .and_then(Value::as_u64)
+            .filter(|h| *h > 0)
+        else {
+            continue;
+        };
+        if fallback.is_none_or(|(h, _)| height < h) {
+            fallback = Some((height, index));
+        }
+        if max_height.is_none_or(|max| height <= max)
+            && preferred.is_none_or(|(h, _)| height < h)
+        {
+            preferred = Some((height, index));
+        }
+    }
+    preferred.or(fallback).map(|(_, index)| index)
+}
 fn stream_choices(playback: &Value) -> Value {
     json!(playback["streams"]
         .as_array()
@@ -523,14 +551,20 @@ impl PluginManager {
                 false,
             )?;
         }
+        let max_height = params.get("maxHeight").and_then(Value::as_u64);
+        let source_index = if selection.stream_index == 0 && max_height.is_some() {
+            lowest_stream_index(&playback["streams"], max_height).unwrap_or(0)
+        } else {
+            selection.stream_index
+        };
         let mut selected = playback["streams"]
-            .get(selection.stream_index)
+            .get(source_index)
             .cloned()
             .ok_or_else(|| PluginError::invalid("播放流序号不存在"))?;
         let mut provider = plugin_id.to_string();
         let mut choices = json!({"source": {
             "pluginId": plugin_id, "servers": playback["servers"].as_array().cloned().unwrap_or_default(),
-            "streams": stream_choices(&playback), "streamIndex": selection.stream_index,
+            "streams": stream_choices(&playback), "streamIndex": source_index,
             "serverId": selected.get("serverId").or_else(|| params.get("serverId"))
         }});
         let mut subtitle_providers = playback["subtitles"]
@@ -629,13 +663,18 @@ impl PluginManager {
                     e.playback_choices = Some(choices.clone());
                     e
                 })?;
+            let resolver_index = if selection.resolver_stream_index == 0 && max_height.is_some() {
+                lowest_stream_index(&resolved["streams"], max_height).unwrap_or(0)
+            } else {
+                selection.resolver_stream_index
+            };
             selected = resolved["streams"]
-                .get(selection.resolver_stream_index)
+                .get(resolver_index)
                 .cloned()
                 .ok_or_else(|| PluginError::internal("解析器没有可播放流"))?;
             choices["resolver"] = json!({"pluginId":provider,"name":resolver.meta.name,
                 "servers":resolved["servers"].as_array().cloned().unwrap_or_default(),
-                "streams":stream_choices(&resolved),"streamIndex":selection.resolver_stream_index,
+                "streams":stream_choices(&resolved),"streamIndex":resolver_index,
                 "serverId":selected.get("serverId").cloned().or_else(|| resolver_server_id.filter(|s| !s.is_empty()).map(Value::String))
             });
             subtitle_providers.extend(

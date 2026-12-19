@@ -11,7 +11,7 @@
   <a href="#与上游的关系">与上游的关系</a> ·
   <a href="#构建与运行">构建与运行</a> ·
   <a href="docs/developers/index.md">插件开发</a> ·
-  <a href="docs/plugin-protocol/README.md">HPP 协议</a> ·
+  <a href="docs/plugin-protocol/01-plugin-file.md">HPP 协议</a> ·
   <a href="docs/DEVELOPMENT.md">开发文档</a>
 </p>
 

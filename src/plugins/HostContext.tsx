@@ -51,6 +51,21 @@ export function cardRatioFor(prefs: Preferences, pluginId?: string): CardRatio {
   return own && own !== "auto" ? own : prefs.cardRatio;
 }
 export const palettes = { 蓝: "#327be8", 青绿: "#009981", 紫: "#8655df", 橙: "#ed791b", 粉: "#dc488c" };
+export type NavShortcutId = "home" | "search" | "category" | "plugins" | "profile" | "settings";
+/** 可排序/显隐的快捷按钮。电脑端「搜索」固定在顶部、「我的片库」固定在底部，不参与设置。 */
+export const NAV_SHORTCUTS: { id: NavShortcutId; label: string }[] = [
+  { id: "home", label: "首页" },
+  { id: "search", label: "搜索" },
+  { id: "category", label: "分类" },
+  { id: "plugins", label: "插件中心" },
+  { id: "profile", label: "我的片库" },
+  { id: "settings", label: "设置" },
+];
+export const NAV_SHORTCUT_IDS = NAV_SHORTCUTS.map(item => item.id);
+export const DEFAULT_SHORTCUT_ORDER: NavShortcutId[] = ["home", "search", "category", "plugins", "profile", "settings"];
+export const DEFAULT_HIDDEN_MOBILE: NavShortcutId[] = ["plugins", "settings"];
+export const DEFAULT_HIDDEN_DESKTOP: NavShortcutId[] = [];
+
 export interface Preferences {
   themeMode: "system" | "dark" | "light";
   colorSource: "dynamic" | "preset" | "custom";
@@ -61,10 +76,15 @@ export interface Preferences {
   autoHideTabBar: boolean;
   /** 电脑端收藏页手动拖动后的卡片顺序（libraryKey 列表），空表示按收藏时间倒序。 */
   favoriteOrder: string[];
+  /** 快捷按钮顺序（手机底栏与电脑侧栏共用）；隐藏项按平台分开存，避免设置同步后把另一端的按钮隐藏掉。 */
+  shortcutOrder: NavShortcutId[];
+  shortcutHiddenMobile: NavShortcutId[];
+  shortcutHiddenDesktop: NavShortcutId[];
   homeMode: "all" | "single" | "multiple"; homeIds: string[]; order: string[]; hiddenHomeIds: string[]; hiddenSections: string[]; sectionOrder: Record<string, string[]>; searchMode: "all" | "single" | "multiple"; searchIds: string[]; searchGroupId: string; mature: boolean; playbackFallback: boolean; autoNext: boolean; homeAutoPlay: boolean; groups: PluginGroup[]; chipOrder: string[]; sourceOrder: string[]; blacklist: string[]; cardRatio: CardRatio; cardRatioBySource: Record<string, CardRatio | "auto"> }
 const defaults: Preferences = {
   themeMode: "dark", colorSource: "preset", palette: "蓝", dynamicColor: palettes.蓝,
   customColor: palettes.蓝, glass: "medium", autoHideTabBar: true, favoriteOrder: [],
+  shortcutOrder: DEFAULT_SHORTCUT_ORDER, shortcutHiddenMobile: DEFAULT_HIDDEN_MOBILE, shortcutHiddenDesktop: DEFAULT_HIDDEN_DESKTOP,
   homeMode: "all", homeIds: [], order: [], hiddenHomeIds: [], hiddenSections: [], sectionOrder: {}, searchMode: "all", searchIds: [], searchGroupId: "", mature: false, playbackFallback: true, autoNext: true, homeAutoPlay: true, groups: [], chipOrder: [], sourceOrder: [], blacklist: [], cardRatio: "16:9", cardRatioBySource: {} };
 function readPreferences(): Preferences {
   try {
@@ -78,6 +98,14 @@ function readPreferences(): Preferences {
     if (["off", "light", "medium", "strong"].includes(raw.glass)) p.glass = raw.glass;
     p.autoHideTabBar = raw.autoHideTabBar !== false;
     if (Array.isArray(raw.favoriteOrder)) p.favoriteOrder = [...new Set<string>(raw.favoriteOrder.filter((v: unknown) => typeof v === "string"))];
+    const navIds = new Set<string>(NAV_SHORTCUT_IDS);
+    if (Array.isArray(raw.shortcutOrder)) {
+      const list = raw.shortcutOrder.filter((v: unknown): v is NavShortcutId => typeof v === "string" && navIds.has(v));
+      p.shortcutOrder = [...new Set([...list, ...DEFAULT_SHORTCUT_ORDER.filter(id => !list.includes(id))])];
+    }
+    for (const key of ["shortcutHiddenMobile", "shortcutHiddenDesktop"] as const) {
+      if (Array.isArray(raw[key])) p[key] = [...new Set<string>(raw[key].filter((v: unknown) => typeof v === "string" && navIds.has(v)))] as NavShortcutId[];
+    }
     for (const key of ["homeMode", "searchMode"] as const) if (["all", "single", "multiple"].includes(raw[key])) p[key] = raw[key];
     for (const key of ["homeIds", "searchIds", "order", "hiddenHomeIds", "hiddenSections", "chipOrder", "sourceOrder", "blacklist"] as const) if (Array.isArray(raw[key])) p[key] = [...new Set<string>(raw[key].filter((v: unknown) => typeof v === "string"))];
     if (raw.sectionOrder && typeof raw.sectionOrder === "object" && !Array.isArray(raw.sectionOrder)) p.sectionOrder = Object.fromEntries(Object.entries(raw.sectionOrder).filter(([,v]) => Array.isArray(v)).map(([id,v]) => [id, [...new Set((v as unknown[]).filter((id): id is string => typeof id === "string"))]]));

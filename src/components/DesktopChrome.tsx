@@ -82,14 +82,15 @@ export function DesktopTitleBar({ collapsed, onToggle }: { collapsed: boolean; o
 
 export function DesktopRail({ collapsed, extra }: { collapsed: boolean; extra?: ReactNode }) {
   const { tab, setTab, push, platform, stack } = useStore();
+  const { prefs } = useHost();
   /* 从侧栏进入的栈页（排行榜 / 设置）接管高亮，否则「我的」会一直亮着，看起来不像独立页面 */
   const top = stack[stack.length - 1];
   const railPage = top?.kind === "settings" ? "settings" : top?.kind === "plugins" ? "plugins" : null;
   const onTab = (key: Tab | "search") => !railPage && tab === key;
-  const items: { key: Tab; label: string; Icon: typeof IHome; Filled: typeof IHomeF }[] = [
-    { key: "home", label: "首页", Icon: IHome, Filled: IHomeF },
-    { key: "category", label: "分类", Icon: IGrid, Filled: IGridF },
-  ];
+  /* 侧栏只渲染设置里可配置的四个按钮（首页/分类/插件中心/设置）；「搜索」固定在顶部、「我的片库」固定在底部 */
+  const desktopOrder = prefs.shortcutOrder.filter((id): id is "home" | "category" | "plugins" | "settings" =>
+    (id === "home" || id === "category" || id === "plugins" || id === "settings") && !prefs.shortcutHiddenDesktop.includes(id));
+  const order: ("home" | "category" | "plugins" | "settings")[] = desktopOrder.length ? desktopOrder : ["home", "category", "plugins", "settings"];
   return (
     <nav className={`win-sidebar ${collapsed ? "is-compact" : ""}`} aria-label="主导航">
       <div className="win-sidebar-inner">
@@ -100,26 +101,29 @@ export function DesktopRail({ collapsed, extra }: { collapsed: boolean; extra?: 
           <kbd className="win-nav-key">/</kbd>
         </button>
         <div className="win-nav-items">
-          {items.map(({ key, label, Icon, Filled }) => (
-            <button key={key} aria-current={onTab(key) ? "page" : undefined}
-              className={`win-nav-item ${onTab(key) ? "is-selected" : ""}`}
-              onClick={() => setTab(key)}>
-              <span className="win-nav-symbol">{onTab(key) ? <Filled size={21} /> : <Icon size={21} strokeWidth={1.7} />}</span>
-              <span className="win-nav-copy">{label}</span>
-            </button>
-          ))}
-          <button className={`win-nav-item ${railPage === "plugins" ? "is-selected" : ""}`}
-            aria-current={railPage === "plugins" ? "page" : undefined}
-            onClick={() => { if (railPage !== "plugins") push({ kind: "plugins" }); }}>
-            <span className="win-nav-symbol"><ICpu size={21} strokeWidth={1.7} /></span>
-            <span className="win-nav-copy">插件中心</span>
-          </button>
-          <button className={`win-nav-item ${railPage === "settings" ? "is-selected" : ""}`}
-            aria-current={railPage === "settings" ? "page" : undefined}
-            onClick={() => { if (railPage !== "settings") push({ kind: "settings" }); }}>
-            <span className="win-nav-symbol"><ISettings size={21} strokeWidth={1.7} /></span>
-            <span className="win-nav-copy">设置</span>
-          </button>
+          {order.map(id => {
+            if (id === "home" || id === "category") {
+              const label = id === "home" ? "首页" : "分类";
+              const Icon = id === "home" ? IHome : IGrid, Filled = id === "home" ? IHomeF : IGridF;
+              return (
+                <button key={id} aria-current={onTab(id) ? "page" : undefined}
+                  className={`win-nav-item ${onTab(id) ? "is-selected" : ""}`}
+                  onClick={() => setTab(id)}>
+                  <span className="win-nav-symbol">{onTab(id) ? <Filled size={21} /> : <Icon size={21} strokeWidth={1.7} />}</span>
+                  <span className="win-nav-copy">{label}</span>
+                </button>
+              );
+            }
+            const isPlugins = id === "plugins";
+            return (
+              <button key={id} className={`win-nav-item ${railPage === id ? "is-selected" : ""}`}
+                aria-current={railPage === id ? "page" : undefined}
+                onClick={() => { if (railPage !== id) push({ kind: id }); }}>
+                <span className="win-nav-symbol">{isPlugins ? <ICpu size={21} strokeWidth={1.7} /> : <ISettings size={21} strokeWidth={1.7} />}</span>
+                <span className="win-nav-copy">{isPlugins ? "插件中心" : "设置"}</span>
+              </button>
+            );
+          })}
         </div>
         {extra && <div className="win-sidebar-extra">{extra}</div>}
         <div className="win-sidebar-bottom">

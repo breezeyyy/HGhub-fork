@@ -563,6 +563,10 @@ export async function applySettings(
           } catch {
             notes.push(`${snapshot.name || snapshot.id} 更新失败`);
           }
+        } else {
+          /* 以前这里静默跳过：仓库里的版本更高但拿不到源码（插件包太大/没传上去），
+             用户只会看到「已应用 N 项设置」，以为插件也跟着更新了。 */
+          notes.push(`${snapshot.name || snapshot.id} 有新版本 ${snapshot.version}，但同步仓库里缺少它的源码，未更新`);
         }
       }
       if (plugin.enabled !== snapshot.enabled) {
@@ -584,13 +588,43 @@ export async function applySettings(
   return { applied, notes };
 }
 
-/** 把设置文档和插件源码一起推到仓库。 */
+/** 把设置文档和插件源码一起推到仓库。
+ *  上传前先读一次远端：同一插件远端版本更高时保留远端版本与源码，
+ *  避免手机等旧设备自动上传时把电脑刚升级的插件覆盖回旧版本。 */
 export async function pushToRepo(url: string, token: string, doc: SettingsDoc, plugins: InstalledPlugin[]) {
-  const files = [{ name: SYNC_FILE, content: JSON.stringify(doc, null, 2) }];
+  let mergedDoc = doc;
+  let bundle: Awaited<ReturnType<typeof collectPluginBundle>> | null = null;
   if (doc.scope.includes("plugins")) {
-    const bundle = await collectPluginBundle(plugins);
-    files.push({ name: PLUGINS_FILE, content: JSON.stringify(bundle, null, 1) });
+    bundle = await collectPluginBundle(plugins);
+    try {
+      const remoteText = await invoke<string | null>("settings_git_pull", { url, token, file: SYNC_FILE });
+      const remoteDoc = remoteText ? parseSettingsDoc(remoteText) : null;
+      if (remoteDoc?.plugins?.length && doc.plugins?.length) {
+        const remoteBundleText = await invoke<string | null>("settings_git_pull", { url, token, file: PLUGINS_FILE }).catch(() => null);
+        const remoteCodes = parsePluginBundle(remoteBundleText);
+        const localById = new Map(bundle.plugins.map((item) => [item.id, item]));
+        const mergedPlugins = doc.plugins.map((snapshot) => {
+          const remote = remoteDoc.plugins!.find((item) => item.id === snapshot.id);
+          if (!remote?.version || !snapshot.version) return snapshot;
+          if (compareVersions(remote.version, snapshot.version) <= 0) return snapshot;
+          const code = remoteCodes[snapshot.id] || remote.code;
+          if (!code) return snapshot;
+          const localItem = localById.get(snapshot.id);
+          if (localItem) {
+            localItem.version = remote.version;
+            localItem.code = code;
+            if (remote.name) localItem.name = remote.name;
+          }
+          return { ...snapshot, version: remote.version, ...(remote.name ? { name: remote.name } : {}) };
+        });
+        mergedDoc = { ...doc, plugins: mergedPlugins };
+      }
+    } catch {
+      /* 远端读不到（首次上传/网络抖动）就按本机内容上传 */
+    }
   }
+  const files = [{ name: SYNC_FILE, content: JSON.stringify(mergedDoc, null, 2) }];
+  if (bundle) files.push({ name: PLUGINS_FILE, content: JSON.stringify(bundle, null, 1) });
   return invoke<{ cloned: boolean; branch?: string | null; commit?: string | null }>("settings_git_push", {
     url,
     token,
@@ -599,17 +633,22 @@ export async function pushToRepo(url: string, token: string, doc: SettingsDoc, p
   });
 }
 
-/** 从仓库拉取设置文档，并顺带取出插件源码。 */
-export async function pullFromRepo(url: string, token: string): Promise<{ doc: SettingsDoc; codes: Record<string, string> } | null> {
+/** 从仓库拉取设置文档，并顺带取出插件源码。插件源码包读取失败时把错误带出去，不再静默当成空。 */
+export async function pullFromRepo(url: string, token: string): Promise<{ doc: SettingsDoc; codes: Record<string, string>; bundleError?: string } | null> {
   const text = await invoke<string | null>("settings_git_pull", { url, token, file: SYNC_FILE });
   if (!text) return null;
   const doc = parseSettingsDoc(text);
   let codes: Record<string, string> = {};
+  let bundleError = "";
   if (doc.scope?.includes("plugins")) {
-    const bundle = await invoke<string | null>("settings_git_pull", { url, token, file: PLUGINS_FILE }).catch(() => null);
-    codes = parsePluginBundle(bundle);
+    try {
+      const bundle = await invoke<string | null>("settings_git_pull", { url, token, file: PLUGINS_FILE });
+      codes = parsePluginBundle(bundle);
+    } catch (e) {
+      bundleError = e instanceof Error ? e.message : String(e);
+    }
   }
-  return { doc, codes };
+  return { doc, codes, ...(bundleError ? { bundleError } : {}) };
 }
 
 /** 查询远端仓库状态，用于「最近一次提交」显示。没有令牌时返回 null。 */

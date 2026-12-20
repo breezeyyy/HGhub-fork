@@ -124,7 +124,8 @@ fn parse_repo(url: &str) -> Result<(Provider, String, String), String> {
 
 fn client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(25))
+        /* 插件源码包（全部插件约 3MB，base64 后约 4MB）在手机网络下可能超过 25 秒 */
+        .timeout(std::time::Duration::from_secs(60))
         .build()
         .map_err(|e| format!("无法创建网络客户端：{e}"))
 }

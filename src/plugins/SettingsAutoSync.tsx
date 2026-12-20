@@ -87,6 +87,12 @@ export default function SettingsAutoSync() {
       .map((entry) => `${entry.pluginId}:${entry.mediaId}`)
       .sort()
       .join("|"),
+    /* 插件安装/升级/启停也要触发自动上传：以前只盯设置项，电脑升级了插件不会推到仓库，
+       手机同步时拉到的还是旧版源码（MissAV 0.6.26 检索修复传不过去）。 */
+    host.plugins
+      .map((plugin) => `${plugin.meta.id}:${plugin.meta.version}:${plugin.enabled ? 1 : 0}`)
+      .sort()
+      .join("|"),
   ]);
   const primed = useRef(false);
   useEffect(() => {

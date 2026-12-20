@@ -1686,3 +1686,33 @@ html:not(.plat-android):not(.plat-ios) :is(
   .refined-mobile .category-source-head .hg-sort-trigger {min-height:36px;padding:7px 14px;font-size:13px}
   .hg-sort-menu button {min-height:42px;padding:10px 14px;font-size:14px}
 }
+
+/* ── 设置两级页面：首页分类列表 + 详情页 ─────────────────────────── */
+.refined-settings-home {display:flex;flex-direction:column;gap:10px;max-width:760px;margin:8px auto 0;padding:0 2px}
+.refined-settings-row {display:flex;align-items:center;gap:12px;width:100%;padding:13px 14px;border-radius:var(--r-md);background:var(--p-s1);text-align:left;color:var(--p-on);transition:background-color .16s}
+.refined-settings-row:hover {background:var(--p-s2)}
+.refined-settings-row-icon {flex:none;width:38px;height:38px;border-radius:12px;display:grid;place-items:center;background:var(--p-tint);color:var(--p-primary)}
+.refined-settings-row-copy {flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.refined-settings-row-copy strong {font-size:14px;font-weight:650}
+.refined-settings-row-copy small {font-size:11.5px;color:var(--p-mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.refined-settings-row>svg {flex:none;color:var(--p-dim)}
+.refined-settings-single {max-width:760px;margin:0 auto}
+/* 快捷按钮排序与显隐 */
+.settings-shortcut-row {display:flex;align-items:center;gap:10px;padding:12px 14px}
+.settings-shortcut-row+.settings-shortcut-row {border-top:1px solid var(--surface-border,#8882)}
+.settings-shortcut-icon {flex:none;width:32px;height:32px;border-radius:50%;display:grid;place-items:center;background:var(--p-s3);color:var(--p-primary)}
+.settings-shortcut-copy {flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+.settings-shortcut-copy strong {font-size:12.5px;font-weight:550}
+.settings-shortcut-copy small {font-size:10.5px;color:var(--p-mut)}
+.settings-shortcut-move {display:flex;gap:4px;flex:none}
+.settings-shortcut-move button {width:28px;height:28px;border-radius:8px;background:var(--p-s3);color:var(--p-mut);font-size:12px;display:grid;place-items:center}
+.settings-shortcut-move button:disabled {opacity:.35}
+.settings-shortcut-move button:hover:not(:disabled) {color:var(--p-on);background:var(--p-s4)}
+.settings-shortcut-note {font-size:11px;line-height:1.6;color:var(--p-mut);padding:10px 4px 0}
+@media(max-width:600px){
+  .refined-settings-row {padding:14px 12px}
+  .refined-settings-row-copy small {white-space:normal}
+}
+/* 手机端收藏卡拖动：拖动中不触发系统长按菜单/选中，占位槽半透明 */
+.refined-mobile .hpp-local-library .hpp-local-entry {-webkit-touch-callout:none}
+.refined-mobile .hpp-library-page .hpp-local-library.is-sorting .hpp-local-entry.is-placeholder {opacity:.28}

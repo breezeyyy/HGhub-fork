@@ -1,11 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useStore, type Tab, type Page } from "./store";
-import { IHome, ISearch, IGrid, IUser } from "./icons";
+import { IHome, ISearch, IGrid, IUser, ICpu, ISettings } from "./icons";
 import { isMobile } from "./environment";
 import { DesktopRail, DesktopTitleBar } from "./components/DesktopChrome";
 import ResizeHandles from "./components/ResizeHandles";
 import Plugins from "./pages/Plugins";
-import { HostProvider, palettes, useHost, type Preferences } from "./plugins/HostContext";
+import { HostProvider, palettes, useHost, type Preferences, type NavShortcutId } from "./plugins/HostContext";
 import { mergeOrder } from "./plugins/groups";
 import { BrowseFrame, PluginRecommendations, PluginCategory, PluginSearch, SearchSourceTree } from "./plugins/BrowsePages";
 import PluginMediaDetail from "./plugins/PluginMediaDetail";
@@ -234,9 +234,17 @@ function MediaPage({pluginId,mediaId,onBack,manage,active,start,autoPlay,onSwitc
   return plugin?<PluginMediaDetail key={pluginId+mediaId+plugin.revision} plugin={plugin} mediaId={mediaId} onBack={onBack} manage={manage} active={active} start={start} autoPlay={autoPlay} onSwitch={onSwitch}/>:<BrowseFrame title="来源不可用" tools={<button onClick={onBack}>返回</button>}><p>请重新导入或启用该作品的数据源。</p><button onClick={manage}>管理插件</button></BrowseFrame>;
 }
 
+const TAB_META: Record<NavShortcutId, { label: string; Icon: typeof IHome }> = {
+  home: { label: "首页", Icon: IHome },
+  search: { label: "搜索", Icon: ISearch },
+  category: { label: "分类", Icon: IGrid },
+  plugins: { label: "插件", Icon: ICpu },
+  profile: { label: "我的", Icon: IUser },
+  settings: { label: "设置", Icon: ISettings },
+};
 function TabBar() {
-  const { tab, setTab } = useStore();
-  const { prefs: { autoHideTabBar } } = useHost();
+  const { tab, setTab, push } = useStore();
+  const { prefs: { autoHideTabBar, shortcutOrder, shortcutHiddenMobile } } = useHost();
   const [hidden, setHidden] = useState(false);
   useEffect(() => {
     if (!autoHideTabBar || tab === "home") return;
@@ -270,20 +278,25 @@ function TabBar() {
     document.addEventListener("scroll", onScroll, true);
     return () => document.removeEventListener("scroll", onScroll, true);
   }, [autoHideTabBar, tab]);
-  const items = [
-    { k: "home", label: "首页", Icon: IHome },
-    { k: "search", label: "搜索", Icon: ISearch },
-    { k: "category", label: "分类", Icon: IGrid },
-    { k: "profile", label: "我的", Icon: IUser },
-  ] as const;
+  /* 底栏按钮按设置里的顺序和显隐渲染；全被隐藏时兜底保留首页，避免没有导航入口 */
+  let order = shortcutOrder.filter(id => !shortcutHiddenMobile.includes(id));
+  if (!order.length) order = ["home"];
   return (
     <nav className="hg-tabbar" aria-label="主导航" data-hidden={autoHideTabBar && hidden} data-home={tab === "home"}>
-      {items.map(({ k, label, Icon }) => (
-        <button key={k} onClick={() => setTab(k)} aria-current={tab === k ? "page" : undefined}>
-          <Icon size={20}/>
-          <span>{label}</span>
-        </button>
-      ))}
+      {order.map(id => {
+        const item = TAB_META[id];
+        if (!item) return null;
+        const { label, Icon } = item;
+        return (
+          <button key={id} onClick={() => {
+            if (id === "plugins" || id === "settings") push({ kind: id });
+            else setTab(id as Tab);
+          }} aria-current={tab === id ? "page" : undefined}>
+            <Icon size={20}/>
+            <span>{label}</span>
+          </button>
+        );
+      })}
     </nav>
   );
 }

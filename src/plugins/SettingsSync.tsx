@@ -27,7 +27,7 @@ import {
   type SyncKey,
 } from "./settingsTransfer";
 
-type Pending = { doc: SettingsDoc; source: string; codes: Record<string, string> };
+type Pending = { doc: SettingsDoc; source: string; codes: Record<string, string>; bundleError?: string };
 type GitStatus = {
   cloned: boolean;
   branch?: string | null;
@@ -183,6 +183,7 @@ export default function SettingsSync() {
       if (!chosen.length) throw new Error("本次勾选的同步项在文档里不存在，未做改动");
       const result = await applySettings(target.doc, chosen, plugins.current, library.current, target.codes);
       const lines = [`已应用 ${result.applied.length} 项设置`];
+      if (target.bundleError) lines.push(`插件源码包读取失败：${target.bundleError}`);
       if (result.notes.length) lines.push(result.notes.join("；"));
       window.setTimeout(() => window.location.reload(), 700);
       return `${lines.join(" · ")}，界面即将重新加载`;
@@ -309,6 +310,7 @@ export default function SettingsSync() {
               {pending.doc.version || "未知"}
             </div>
             <div className="text-[10.5px] text-mut mt-1">包含：{summary.join("、")}</div>
+            {pending.bundleError && <div className="text-[10.5px] text-danger mt-1">插件源码包读取失败：{pending.bundleError}（已装插件可能无法更新）</div>}
             <div className="text-[10.5px] text-danger mt-1">
               只覆盖上面列出的项，其余设置保持不变；应用后界面会重新加载。
             </div>

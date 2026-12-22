@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Author, MediaItem, Page } from "./protocol";
 import { onPluginAuthFailure, pluginError, type InstalledPlugin } from "./client";
 import { useHost } from "./HostContext";
+import { captureCoverForItem } from "./coverImage";
 import { usePluginRequests } from "./usePluginRequests";
 import MediaCards, { useAssetUrls } from "./MediaCards";
 import { Notice, type OpenMedia } from "./BrowsePages";
@@ -13,6 +14,9 @@ export default function CloudLibrary({ plugin: p, open }: { plugin: InstalledPlu
   const [kind, setKind] = useState<CloudKind>("favorites"), [folderId, setFolderId] = useState("");
   const [folders, setFolders] = useState<Folder[]>([]), [page, setPage] = useState<Page<MediaItem> | null>(null), [following, setFollowing] = useState<Page<Author> | null>(null);
   const [busy, setBusy] = useState(false), [error, setError] = useState(""), [notice, setNotice] = useState("");
+  const pageItems = page?.items || [];
+  const coverItems = pageItems.filter(item => item.cover);
+  const coverUrls = useAssetUrls(p.meta.id, coverItems.map(item => item.cover!));
   useEffect(() => onPluginAuthFailure(f => {
     if (f.id === p.meta.id) { epoch.current++; request.cancelAll(); setPage(null); setFollowing(null); setFolders([]); setFolderId(""); setBusy(false); if (!f.silent) setError(f.message); }
   }), [p.meta.id, request]);
@@ -38,7 +42,25 @@ export default function CloudLibrary({ plugin: p, open }: { plugin: InstalledPlu
   };
   const importPage = async () => {
     if (!page || busy) return; setBusy(true); setError("");
-    try { for (const item of page.items) await host.put(p.meta.id, item, { favorite: true }); setNotice("本页条目已导入本地收藏"); }
+    try {
+      let coverIndex = 0;
+      const coverByItem = new Map<string, string>();
+      for (const item of page.items) {
+        if (!item.cover) continue;
+        const url = coverUrls[coverIndex++];
+        if (url) coverByItem.set(item.id, url);
+      }
+      for (const item of page.items) {
+        const existing = host.library.find(entry => entry.pluginId === p.meta.id && entry.mediaId === item.id);
+        const changes: { favorite: boolean; customCover?: string } = { favorite: true };
+        if (!existing?.customCover) {
+          const cover = await captureCoverForItem(p, item, coverByItem.get(item.id));
+          if (cover) changes.customCover = cover;
+        }
+        await host.put(p.meta.id, item, changes);
+      }
+      setNotice("本页条目已导入本地收藏");
+    }
     catch (e) { setError(pluginError(e)); } finally { setBusy(false); }
   };
   useEffect(() => { void load("favorites"); return () => { epoch.current++; request.cancelAll(); }; }, [p.meta.id, p.revision]);

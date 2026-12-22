@@ -14,6 +14,13 @@ import { WatchBadge, useObserveWatchCounts, useWorkWatchStatus } from "./WatchBa
 import type { WatchStatus } from "./watchStatus";
 
 const assetKey = (asset: ImageRef) => JSON.stringify(asset);
+const favoriteKey = (pluginId: string, mediaId: string) => JSON.stringify([pluginId, mediaId]);
+
+export function FavoriteMark({ pluginId, mediaId }: { pluginId: string; mediaId: string }) {
+  const host = useHost();
+  if (!host.library.some(entry => entry.favorite && favoriteKey(entry.pluginId, entry.mediaId) === favoriteKey(pluginId, mediaId))) return null;
+  return <span className="hg-favorite-mark" role="img" aria-label="该视频已收藏" title="该视频已收藏">♥️</span>;
+}
 
 /** 标题取前 n 个字符。用 Array.from 按码点切，emoji 开头的标题不会只剩半个字。 */
 export const titleChars = (title: string, n = 2) => Array.from(title).slice(0, n).join("");
@@ -229,7 +236,7 @@ export default function MediaCards({ pluginId, items, open, landscape=false }: {
         stopAll();open(item);
       });
     };
-    return <button className="hpp-media-card" key={`${item.id}-${index}`} title={item.title} {...press.bind({pluginId,item,coverSrc:cover||"",play:()=>open(item,true)})} onClick={click} aria-label={preview?`${item.title} · 预览中，再次点击播放`:mayPreview(item)?`${item.title} · 点击预览，再点播放`:`${item.title}`}><div className="hpp-poster" data-fit={fit}>{cover?<>{fit==="contain"&&<CoverImage src={cover} title={item.title} className="hg-cover-fill" fill/>}<CoverImage src={cover} title={item.title}/></>:<span>{titleChars(item.title)}</span>}{item.badge&&<small>{item.badge}</small>}<WatchBadge status={watchStatus(pluginId,item)}/><DurationBadge seconds={durationForCard(item)} cacheKey={isMultiCard(item) ? undefined : cardDurationKey(pluginId, item.id)}/>{preview&&<CardPreview pluginId={pluginId} mediaId={item.id} preview={item.preview} onNotSingle={()=>{setPreviewing(old=>old.filter(id=>id!==item.id));open(item);}} onKind={m=>setMultiIds(old=>m?(old.includes(item.id)?old:[...old,item.id]):old.filter(id=>id!==item.id))} onFail={()=>{setPreviewing(old=>old.filter(id=>id!==item.id));setPreviewFailed(old=>old.includes(item.id)?old:[...old,item.id]);}}/>}</div><strong>{item.title}</strong>{meta?<p>{meta}</p>:null}</button>;
+    return <button className="hpp-media-card" key={`${item.id}-${index}`} title={item.title} {...press.bind({pluginId,item,coverSrc:cover||"",play:()=>open(item,true)})} onClick={click} aria-label={preview?`${item.title} · 预览中，再次点击播放`:mayPreview(item)?`${item.title} · 点击预览，再点播放`:`${item.title}`}><div className="hpp-poster" data-fit={fit}>{cover?<>{fit==="contain"&&<CoverImage src={cover} title={item.title} className="hg-cover-fill" fill/>}<CoverImage src={cover} title={item.title}/></>:<span>{titleChars(item.title)}</span>}{item.badge&&<small>{item.badge}</small>}<WatchBadge status={watchStatus(pluginId,item)}/><DurationBadge seconds={durationForCard(item)} cacheKey={isMultiCard(item) ? undefined : cardDurationKey(pluginId, item.id)}/>{preview&&<CardPreview pluginId={pluginId} mediaId={item.id} preview={item.preview} onNotSingle={()=>{setPreviewing(old=>old.filter(id=>id!==item.id));open(item);}} onKind={m=>setMultiIds(old=>m?(old.includes(item.id)?old:[...old,item.id]):old.filter(id=>id!==item.id))} onFail={()=>{setPreviewing(old=>old.filter(id=>id!==item.id));setPreviewFailed(old=>old.includes(item.id)?old:[...old,item.id]);}}/>}</div><strong><FavoriteMark pluginId={pluginId} mediaId={item.id}/>{item.title}</strong>{meta?<p>{meta}</p>:null}</button>;
   })}</div>;
 }
 
@@ -278,7 +285,7 @@ export function RowCard({ v, pluginId, onOpen, cover, ratio = "16 / 9", status }
         <DurationBadge seconds={durationForCard(v)} cacheKey={isMultiCard(v) ? undefined : cardDurationKey(pluginId, v.id)}/>
         {previewing&&<CardPreview pluginId={pluginId} mediaId={v.id} preview={v.preview} onNotSingle={()=>{setPreviewing(false);onOpen();}} onKind={setMulti} onFail={()=>{setPreviewing(false);setPreviewFailed(true);}}/>}
       </div>
-      <div className="mt-1.5 font-medium text-on row-card-title">{v.title}</div>
+      <div className="mt-1.5 font-medium text-on row-card-title"><FavoriteMark pluginId={pluginId} mediaId={v.id}/>{v.title}</div>
       <div className="text-[10px] text-mut clamp-1 mt-0.5 row-card-meta">{v.tags?.slice(0, 2).join(" · ")}</div>
     </button>
   );

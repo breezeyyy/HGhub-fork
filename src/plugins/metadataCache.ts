@@ -15,19 +15,30 @@ function trim() {
     entries.delete(id);
   }
 }
+function replace(id: string, entry: Entry, cancelPrevious: boolean) {
+  const previous = entries.get(id);
+  if (cancelPrevious && previous?.requestId) void pluginCommand('cancel', { requestId: previous.requestId }).catch(() => {});
+  entries.delete(id);
+  entries.set(id, entry);
+  trim();
+}
 export function clearMetadataCache() {
   for (const entry of entries.values()) if (entry.requestId) void pluginCommand('cancel', { requestId: entry.requestId }).catch(() => {});
   entries.clear();
 }
 export function peekMetadata<T>(plugin: InstalledPlugin, method: string, args: Record<string, unknown>): T | undefined {
   const id = key(plugin, method, args), entry = entries.get(id);
-  if (!entry || entry.expires <= Date.now()) { entries.delete(id); return undefined; }
+  if (!entry || entry.expires <= Date.now()) {
+    if (entry?.requestId) void pluginCommand('cancel', { requestId: entry.requestId }).catch(() => {});
+    entries.delete(id);
+    return undefined;
+  }
   entries.delete(id); entries.set(id, entry);
   return entry.value as T | undefined;
 }
 export function storeMetadata(plugin: InstalledPlugin, method: string, args: Record<string, unknown>, value: unknown) {
-  const id = key(plugin, method, args);
-  entries.delete(id); entries.set(id, { value, expires: Date.now() + TTL }); trim();
+  // 写入已缓存值时不取消正在进行的请求：旧实现会把 in-flight 刷新直接 cancel 掉。
+  replace(key(plugin, method, args), { value, expires: Date.now() + TTL }, false);
 }
 export async function readMetadata<T>(plugin: InstalledPlugin, method: string, args: Record<string, unknown>, refresh = false, notifyAuth = true): Promise<T> {
   if (!methods.has(method)) throw new Error('This method cannot be cached: ' + method);
@@ -44,6 +55,6 @@ export async function readMetadata<T>(plugin: InstalledPlugin, method: string, a
     if (entries.get(id) === entry) { entry.value = value; entry.expires = Date.now() + TTL; delete entry.pending; delete entry.requestId; }
     return value;
   }, error => { if (entries.get(id) === entry) entries.delete(id); throw error; });
-  entries.set(id, entry); trim();
+  replace(id, entry, true);
   return entry.pending as Promise<T>;
 }

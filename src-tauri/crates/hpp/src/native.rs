@@ -53,7 +53,7 @@ impl Native {
                 let label = string("charset")?;
                 let enc = encoding_rs::Encoding::for_label(label.as_bytes())
                     .ok_or_else(|| PluginError::invalid("未知字符集"))?;
-                json!(enc.decode(&b).0)
+                json!(enc.decode_with_bom_removal(&b).0)
             }
             "codec.base64Encode" => {
                 let b = bytes("data")?;

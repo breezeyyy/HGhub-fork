@@ -27,6 +27,21 @@ function useApplication() {
   const [volume, setVolume] = useState(() => { const v = read("hpp.volume", 0.7); return typeof v === "number" && Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0.7; });
   const [watching, setWatching] = useState(false);
   const [muted, setMuted] = useState(muteOnStartup);
+  /* 手机端静音时按音量加：原生层会派发 hghub:volume-up（部分 WebView 还会补 keydown），
+     自动取消静音；如果应用内音量本身是 0，顺手抬到可听见的水平。 */
+  useEffect(() => {
+    if (platform !== "android") return;
+    const unmute = () => {
+      setMuted(false);
+      setVolume(current => current > 0.01 ? current : 0.5);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "AudioVolumeUp" || event.key === "VolumeUp") unmute();
+    };
+    window.addEventListener("hghub:volume-up", unmute);
+    window.addEventListener("keydown", onKey);
+    return () => { window.removeEventListener("hghub:volume-up", unmute); window.removeEventListener("keydown", onKey); };
+  }, []);
   const [theater, setTheater] = useState(false), [fs, setFs] = useState(false), [clean, setClean] = useState(false);
   const [strictSecurity, setStrict] = useState(true), [strictSecurityReady, setSecurityReady] = useState(false), [securityPending, setPending] = useState(false);
   const [error, setError] = useState("");

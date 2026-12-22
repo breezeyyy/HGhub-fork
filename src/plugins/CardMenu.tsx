@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { pluginError } from "./client";
+import { captureCoverForItem, coverFileToDataUrl } from "./coverImage";
 import { useHost } from "./HostContext";
 import { useStore } from "../store";
 import { isMobile } from "../environment";
@@ -12,7 +13,7 @@ export type CardMenuTarget = { pluginId: string; item: MediaItem; coverSrc?: str
 type MenuState = CardMenuTarget & { x: number; y: number };
 
 const CardMenuContext = createContext<{
-  open: (target: CardMenuTarget, rect: DOMRect) => void;
+  open: (target: CardMenuTarget, rect: DOMRect, point?: { x: number; y: number }, guard?: boolean) => void;
   blocked: () => boolean;
   release: () => void;
   dismiss: () => void;
@@ -43,13 +44,16 @@ export function CardMenuProvider({ children }: { children: ReactNode }) {
     window.addEventListener("keydown", key);
     return () => { window.removeEventListener("pointerdown", outside); window.removeEventListener("scroll", close, true); window.removeEventListener("resize", close); window.removeEventListener("keydown", key); };
   }, [menu]);
-  const open = (target: CardMenuTarget, rect: DOMRect) => {
+  const open = (target: CardMenuTarget, rect: DOMRect, point?: { x: number; y: number }, guard = true) => {
     /* 长按松手后浏览器还会补一次 click；把卡片 click 拦到菜单出来之后。
-       只拦卡片自己的 click（卡片里检查 blocked()），不拦菜单按钮。 */
-    suppress.current = Date.now() + 650;
-    /* 菜单是在手指还按着时弹出的：松手那一下的 click 不能当成用户点了菜单项。 */
-    ignoreTap.current = Date.now() + 800;
-    setMenu({ ...target, x: rect.left + 24, y: rect.top + 24 });
+       只拦卡片自己的 click（卡片里检查 blocked()），不拦菜单按钮。
+       桌面右键没有「松手补 click」的问题，不需要拦。 */
+    if (guard) {
+      suppress.current = Date.now() + 650;
+      /* 菜单是在手指还按着时弹出的：松手那一下的 click 不能当成用户点了菜单项。 */
+      ignoreTap.current = Date.now() + 800;
+    }
+    setMenu({ ...target, x: point?.x ?? rect.left + 24, y: point?.y ?? rect.top + 24 });
   };
   return <CardMenuContext.Provider value={{
     open,
@@ -69,7 +73,7 @@ export function useCardPress() {
   const press = useRef<{ timer: number; x: number; y: number; fired: boolean } | null>(null);
   useEffect(() => () => { if (press.current) { window.clearTimeout(press.current.timer); press.current = null; } }, []);
   const cancel = () => { if (press.current) { window.clearTimeout(press.current.timer); press.current = null; } };
-  const fire = (target: CardMenuTarget, el: HTMLElement) => { ctx.open(target, el.getBoundingClientRect()); };
+  const fire = (target: CardMenuTarget, el: HTMLElement, point?: { x: number; y: number }, guard?: boolean) => { ctx.open(target, el.getBoundingClientRect(), point, guard); };
   const bind = (target: CardMenuTarget) => ({
     onPointerDown: (e: React.PointerEvent<HTMLElement>) => {
       if (!isMobile || (e.pointerType === "mouse" && e.button !== 0)) return;
@@ -94,8 +98,13 @@ export function useCardPress() {
     onPointerCancel: () => { if (press.current?.fired) ctx.release(); cancel(); },
     onPointerLeave: () => { if (press.current && !press.current.fired) cancel(); },
     onContextMenu: (e: React.MouseEvent<HTMLElement>) => {
-      if (!isMobile) return;
       e.preventDefault();
+      if (!isMobile) {
+        /* 电脑端右键：同一套卡片菜单，菜单坐标用鼠标位置；不设长按的点击拦截。 */
+        cancel();
+        fire(target, e.currentTarget, { x: e.clientX, y: e.clientY }, false);
+        return;
+      }
       /* 安卓 WebView 长按会再补一次原生 contextmenu：保留它作为兜底出菜单，
          已经出过菜单或刚关闭时不要重复开。 */
       if (press.current?.fired || ctx.blocked()) return;
@@ -125,22 +134,19 @@ function CardMenu({ menu, onClose, isGuarded }: { menu: MenuState; onClose: () =
     finally { setBusy(false); }
   };
   const pickCover = (file: File) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const image = new Image();
-      image.onload = () => {
-        const scale = Math.min(1, 720 / Math.max(image.width, image.height));
-        const canvas = document.createElement("canvas");
-        canvas.width = Math.max(1, Math.round(image.width * scale));
-        canvas.height = Math.max(1, Math.round(image.height * scale));
-        canvas.getContext("2d")?.drawImage(image, 0, 0, canvas.width, canvas.height);
-        const data = canvas.toDataURL("image/jpeg", 0.82);
-        void run(() => host.put(menu.pluginId, item, { customCover: data }));
-      };
-      image.onerror = () => setError("这张图片无法读取");
-      image.src = String(reader.result || "");
-    };
-    reader.readAsDataURL(file);
+    void coverFileToDataUrl(file)
+      .then(data => run(() => host.put(menu.pluginId, item, { customCover: data })))
+      .catch(() => setError("这张图片无法读取"));
+  };
+  /* 收藏时默认把当前封面存成指定封面（本地 data URI，随收藏同步）；
+     已经指定过封面就不覆盖。抓封面失败不影响收藏本身。 */
+  const addFavorite = async () => {
+    const plugin = host.plugins.find(plugin => plugin.meta.id === menu.pluginId);
+    await host.put(menu.pluginId, item, { favorite: true });
+    if (entry?.customCover) return;
+    void captureCoverForItem(plugin, item, menu.coverSrc)
+      .then(cover => cover ? host.put(menu.pluginId, item, { customCover: cover, customCoverIfAbsent: true }) : undefined)
+      .catch(() => undefined);
   };
   const saveCover = async () => {
     if (!menu.coverSrc) throw new Error("这张卡片还没有封面可保存");
@@ -160,7 +166,7 @@ function CardMenu({ menu, onClose, isGuarded }: { menu: MenuState; onClose: () =
       <button disabled={busy} onClick={() => { onClose(); menu.play(); }}>播放 / 查看作品</button>
       {entry?.favorite
         ? <button disabled={busy} onClick={() => setConfirming(true)}>取消收藏</button>
-        : <button disabled={busy} onClick={() => void run(() => host.put(menu.pluginId, item, { favorite: true }))}>收藏</button>}
+        : <button disabled={busy} onClick={() => void run(addFavorite)}>收藏</button>}
       {entry && <button disabled={busy} onClick={() => { setError(""); fileRef.current?.click(); }}>指定封面…</button>}
       {entry?.customCover && <button disabled={busy} onClick={() => void run(() => host.put(menu.pluginId, item, { customCover: "" }))}>恢复默认封面</button>}
       <button disabled={busy} onClick={() => void run(saveCover)}>保存封面图片</button>

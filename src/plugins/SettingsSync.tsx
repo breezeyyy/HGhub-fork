@@ -27,7 +27,7 @@ import {
   type SyncKey,
 } from "./settingsTransfer";
 
-type Pending = { doc: SettingsDoc; source: string; codes: Record<string, string>; bundleError?: string };
+type Pending = { doc: SettingsDoc; source: string; codes: Record<string, string>; covers: Record<string, string>; bundleError?: string };
 type GitStatus = {
   cloned: boolean;
   branch?: string | null;
@@ -119,7 +119,7 @@ export default function SettingsSync() {
 
   const pushDoc = async () => {
     const doc = await collectSettings(scope, plugins.current, library.current);
-    const result = await pushToRepo(repo.url.trim(), repo.token.trim(), doc, plugins.current);
+    const result = await pushToRepo(repo.url.trim(), repo.token.trim(), doc, plugins.current, library.current);
     setGit(result as GitStatus);
     updateRepo({ lastSyncAt: Date.now(), lastPushAt: doc.exportedAt });
     return `已上传 · ${stamp(Date.now())}`;
@@ -139,7 +139,7 @@ export default function SettingsSync() {
       if (!text) return "";
       const doc = parseSettingsDoc(text);
       if (!availableInDoc(doc).length) throw new Error("设置文档里没有可应用的内容");
-      setPending({ doc, source: "本地文件", codes: {} });
+      setPending({ doc, source: "本地文件", codes: {}, covers: {} });
       return "";
     });
 
@@ -181,7 +181,7 @@ export default function SettingsSync() {
       const available = availableInDoc(target.doc);
       const chosen = scope.filter((key) => available.includes(key));
       if (!chosen.length) throw new Error("本次勾选的同步项在文档里不存在，未做改动");
-      const result = await applySettings(target.doc, chosen, plugins.current, library.current, target.codes);
+      const result = await applySettings(target.doc, chosen, plugins.current, library.current, target.codes, target.covers);
       const lines = [`已应用 ${result.applied.length} 项设置`];
       if (target.bundleError) lines.push(`插件源码包读取失败：${target.bundleError}`);
       if (result.notes.length) lines.push(result.notes.join("；"));

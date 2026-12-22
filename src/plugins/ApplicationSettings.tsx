@@ -46,12 +46,13 @@ export default function ApplicationSettings({ onBack }: { onBack: () => void }) 
   const available = playbackSources(host.sources), selected = available.filter(p => host.prefs.homeIds.includes(p.meta.id));
   const request = usePluginRequests(), [resolverPrefs, setResolverPrefs] = useState<Record<string, string>>({}), [clearing, setClearing] = useState(false);
   useEffect(() => { let live = true; void request<Record<string, string>>("resolver.preferences.get").then(p => { if (live) setResolverPrefs(p); }).catch(e => { if (live) setError(pluginError(e)); }); return () => { live = false; }; }, [request]);
-  /* 二级设置页：系统返回键先回设置首页，再退出设置 */
+  /* 二级设置页（仅手机）：系统返回键先回设置首页，再退出设置；电脑端是左右分栏，返回键直接退出设置 */
   useEffect(() => {
-    if (!section) return;
+    if (!section || !isMobile) return;
     return registerBackHandler(() => { setSection(null); return true; });
   }, [section]);
-  useEffect(() => { scrollRef.current?.scrollTo({ top: 0 }); }, [section]);
+  const activeSection = isMobile ? section : (section ?? "appearance");
+  useEffect(() => { scrollRef.current?.scrollTo({ top: 0 }); }, [activeSection]);
   const clearResolver = async (site?: string) => {
     setClearing(true); setError("");
     try {
@@ -64,8 +65,8 @@ export default function ApplicationSettings({ onBack }: { onBack: () => void }) 
     try { await request("updates.policy.set", { ...host.updates.policy, ...changes }); await host.refreshUpdates(); }
     catch (e) { setError(pluginError(e)); } finally { setClearing(false); }
   };
-  const current = section ? SECTIONS.find(item => item.id === section) : null;
-  const goBack = () => { if (section) setSection(null); else onBack(); };
+  const current = activeSection ? SECTIONS.find(item => item.id === activeSection) : null;
+  const goBack = () => { if (isMobile && section) setSection(null); else onBack(); };
   const shortcutsSummary = (() => {
     const applicable: NavShortcutId[] = isMobile ? NAV_SHORTCUT_IDS : ["home", "category", "plugins", "settings"];
     const hidden = isMobile ? prefs.shortcutHiddenMobile : prefs.shortcutHiddenDesktop;
@@ -154,29 +155,52 @@ export default function ApplicationSettings({ onBack }: { onBack: () => void }) 
     </Section>
   </>;
 
-  return <div className={"absolute inset-0 bg-bg flex flex-col legacy-settings refined-page"+(isMobile?" refined-mobile":"")}>
+  const renderSection = () => {
+    switch (activeSection) {
+      case "appearance": return appearance;
+      case "shortcuts": return <ShortcutSettings/>;
+      case "playback": return playback;
+      case "library": return library;
+      case "network": return network;
+      case "plugins": return plugins;
+      case "about": return about;
+      default: return null;
+    }
+  };
+  const homeList = <div className="refined-settings-home" aria-label="设置分类">
+    {SECTIONS.map(item => <button key={item.id} className="refined-settings-row" onClick={() => setSection(item.id)}>
+      <span className="refined-settings-row-icon"><item.Icon size={18}/></span>
+      <span className="refined-settings-row-copy"><strong>{item.label}</strong><small>{item.id === "shortcuts" ? shortcutsSummary : item.hint}</small></span>
+      <IChevR size={16}/>
+    </button>)}
+  </div>;
+
+  return <div className={"absolute inset-0 bg-bg flex flex-col legacy-settings refined-page"+(isMobile?" refined-mobile":" refined-settings-desktop")}>
     <div className="shrink-0 relative overflow-hidden bg-s1" style={{paddingTop:"var(--sat, 0px)"}}>
       <div className="absolute inset-0 pointer-events-none" style={{background:"radial-gradient(90% 120% at 100% 0%, var(--p-pc) 0%, transparent 60%)",opacity:.32}}/>
       <div className="relative px-3 pt-2 pb-4"><button onClick={goBack} aria-label="返回" className="w-10 h-10 rounded-full flex items-center justify-center text-on hover:bg-s3 pressable"><IBack size={20}/></button>
-        <div className="px-2 mt-1"><div className="flex items-center gap-2"><span className="w-9 h-9 rounded-(--r-sm) bg-pc text-on-pc flex items-center justify-center">{current ? <current.Icon size={20}/> : <ISettings size={20}/>}</span><h1 className="text-[24px] font-bold tracking-wide text-on">{current ? current.label : "设置"}</h1></div><p className="text-[11px] text-mut mt-1">{current ? current.hint : "外观 · 播放 · 快捷按钮 · 数据与同步"}</p></div>
+        <div className="px-2 mt-1"><div className="flex items-center gap-2"><span className="w-9 h-9 rounded-(--r-sm) bg-pc text-on-pc flex items-center justify-center">{isMobile && current ? <current.Icon size={20}/> : <ISettings size={20}/>}</span><h1 className="text-[24px] font-bold tracking-wide text-on">{isMobile && current ? current.label : "设置"}</h1></div><p className="text-[11px] text-mut mt-1">{isMobile && current ? current.hint : "外观 · 播放 · 快捷按钮 · 数据与同步"}</p></div>
       </div>
     </div>
     <div ref={scrollRef} className="flex-1 min-h-0 scroll-y px-4 pt-1 pb-10">
       <Notice error={error||app.error}/>
-      {!section ? <div className="refined-settings-home" aria-label="设置分类">
-        {SECTIONS.map(item => <button key={item.id} className="refined-settings-row" onClick={() => setSection(item.id)}>
-          <span className="refined-settings-row-icon"><item.Icon size={18}/></span>
-          <span className="refined-settings-row-copy"><strong>{item.label}</strong><small>{item.id === "shortcuts" ? shortcutsSummary : item.hint}</small></span>
-          <IChevR size={16}/>
-        </button>)}
-      </div> : <div className="refined-settings-single">
-        {section === "appearance" && appearance}
-        {section === "shortcuts" && <ShortcutSettings/>}
-        {section === "playback" && playback}
-        {section === "library" && library}
-        {section === "network" && network}
-        {section === "plugins" && plugins}
-        {section === "about" && about}
+      {isMobile ? (!section ? homeList : <div className="refined-settings-single">{renderSection()}</div>) : <div className="settings-desktop-layout">
+        <nav className="settings-nav" aria-label="设置分类">
+          {SECTIONS.map(item => {
+            const active = activeSection === item.id;
+            return <button key={item.id} className={"settings-nav-item"+(active?" is-active":"")} aria-current={active?"page":undefined} title={item.hint} onClick={() => setSection(item.id)}>
+              <span className="settings-nav-icon"><item.Icon size={18}/></span>
+              <span className="settings-nav-copy"><strong>{item.label}</strong></span>
+            </button>;
+          })}
+        </nav>
+        <div className="settings-pane">
+          {current && <header className="settings-pane-head">
+            <span className="settings-pane-icon"><current.Icon size={20}/></span>
+            <div><h2>{current.label}</h2><p>{current.id === "shortcuts" ? shortcutsSummary : current.hint}</p></div>
+          </header>}
+          <div className="refined-settings-single">{renderSection()}</div>
+        </div>
       </div>}
     </div>
     {picker&&<SourcePicker plugins={available} close={()=>setPicker(false)} manage={()=>app.push({kind:"plugins"})}/>}

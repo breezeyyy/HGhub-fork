@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { setMobileOrientation } from "../orientation";
+import { getScreenBrightness, hasNativeScreenBrightness, resetScreenBrightness, setScreenBrightness } from "../brightness";
 import { isMobile } from "../environment";
 import { fmtTime } from "../format";
 import { useStore } from "../store";
@@ -163,6 +164,31 @@ export default function Feed({media, position, active=true, preparing=false, err
   const [barPct, setBarPct] = useState<number | null>(null);
   /* 全屏手势：左侧上下滑调亮度、右侧上下滑调音量 */
   const [brightness, setBrightness] = useState(1);
+  const brightnessRef = useRef(1), lastBrightnessNative = useRef(0);
+  /* 亮度上限 100%；Android 全屏时同步调真实屏幕亮度，不再叠加 CSS 提亮。 */
+  const applyBrightness = useCallback((value: number, force = false) => {
+    const next = Math.max(0.05, Math.min(1, value));
+    brightnessRef.current = next;
+    setBrightness(next);
+    if (!hasNativeScreenBrightness) return;
+    const now = performance.now();
+    if (!force && now - lastBrightnessNative.current < 45) return;
+    lastBrightnessNative.current = now;
+    void setScreenBrightness(next).catch(() => {});
+  }, []);
+  useEffect(() => {
+    if (isDesktop || preview || !active || !fs || !hasNativeScreenBrightness) return;
+    let live = true;
+    void getScreenBrightness().then(value => {
+      if (live && value !== null) { brightnessRef.current = value; setBrightness(value); }
+    });
+    return () => { live = false; };
+  }, [isDesktop, preview, active, fs]);
+  useEffect(() => {
+    if (!hasNativeScreenBrightness) return;
+    if (!fs || preview || !active) { void resetScreenBrightness(); return; }
+    return () => { void resetScreenBrightness(); };
+  }, [fs, preview, active]);
   const [levelHud, setLevelHud] = useState<{ kind: "bright" | "volume"; value: number } | null>(null);
   /* 横拖定位时按节流去 seek，让画面跟着手指走；松开再从这一帧接着播 */
   const lastScrubSeek = useRef(0);
@@ -252,7 +278,7 @@ export default function Feed({media, position, active=true, preparing=false, err
   const go=(delta:number)=>{ if(!active || controlsLocked || panel) return; if(preview) delta>0 ? onNext?.() : onPrevious?.(); else delta>0 ? onNextEpisode?.() : onPreviousEpisode?.(); };
   const onTimeTick=(t:number)=>{ if(!barScrub.current && gesture.current?.mode!=="scrub")setTime(t); onPosition(t,videoRef.current?.el()?.duration); };
   const onDurationTick=(d:number)=>setDuration(d);
-  useEffect(()=>{setTime(position);setDuration(0);setErr("");setZoom({scale:1,x:0,y:0,gesturing:false});},[playKey]);
+  useEffect(()=>{setTime(position);setDuration(0);setVsize({w:0,h:0});setErr("");setZoom({scale:1,x:0,y:0,gesturing:false});},[playKey]);
   useEffect(()=>()=>{clearTapTimer();if(activeRef.current){store.setClean(false);store.setFs(false);}},[]);
   useEffect(()=>{videoRef.current?.rate(effRate);},[effRate,playKey]);
   useEffect(()=>{if(!panel || !active)return;return registerBackHandler(()=>{setPanel(null);return true;},10);},[panel,active]);
@@ -261,6 +287,7 @@ export default function Feed({media, position, active=true, preparing=false, err
   useEffect(()=>{
     if(!active || controlsLocked)return;
     const key=(e:KeyboardEvent)=>{
+      if(e.altKey || e.ctrlKey || e.metaKey)return;
       const el=e.target as HTMLElement;
       const onSeekBar=!!el.matches?.('input[aria-label="播放进度"]');
       // 按钮不该挡住播放快捷键（点过播放/全屏后焦点会留在按钮上）；
@@ -404,7 +431,7 @@ export default function Feed({media, position, active=true, preparing=false, err
       playing: videoRef.current?.el()?.paused === false,
       mode: "idle" as "idle" | "hold" | "scrub" | "pan" | "level",
       side: (fs && !preview ? (e.clientX < (el.clientWidth || 1) / 2 ? "bright" : "volume") : undefined) as "bright" | "volume" | undefined,
-      baseLevel: fs && !preview ? (e.clientX < (el.clientWidth || 1) / 2 ? brightness : volume) : undefined,
+      baseLevel: fs && !preview ? (e.clientX < (el.clientWidth || 1) / 2 ? brightnessRef.current : volume) : undefined,
       timer: window.setTimeout(() => {
         const cur = gesture.current;
         if (!cur || cur.mode !== "idle" || pinchRef.current) return;
@@ -457,10 +484,12 @@ export default function Feed({media, position, active=true, preparing=false, err
       const span = boxRef.current?.clientHeight || window.innerHeight;
       const delta = (g.startY - e.clientY) / span; // 上滑为正
       if (g.side === "bright") {
-        const value = Math.max(0.25, Math.min(1.8, (g.baseLevel ?? 1) + delta * 1.6));
-        setBrightness(value); setLevelHud({ kind: "bright", value });
+        applyBrightness((g.baseLevel ?? brightnessRef.current) + delta * 1.6);
+        setLevelHud({ kind: "bright", value: brightnessRef.current });
       } else {
         const value = Math.max(0, Math.min(1, (g.baseLevel ?? volume) + delta * 1.6));
+        /* 静音时向上滑增加音量：自动取消静音，不用再去找静音按钮。 */
+        if (delta > 0 && muted) setMuted(false);
         setVolume(value); setLevelHud({ kind: "volume", value });
       }
       return;
@@ -501,6 +530,7 @@ export default function Feed({media, position, active=true, preparing=false, err
       return;
     }
     if (g.mode === "level") {
+      if (g.side === "bright") applyBrightness(brightnessRef.current, true);
       setLevelHud(null);
       return;
     }
@@ -642,11 +672,14 @@ export default function Feed({media, position, active=true, preparing=false, err
     } catch { toast("画中画开启失败", "info"); }
   };
 
+  /* 视频尺寸未知时先按 contain 摆封面，别让封面先被竖屏 cover 放大、加载完再缩回横屏。 */
   const effectiveFit: "contain" | "cover" = isDesktop
     ? "contain"
-    : isLandscapeVideo
-      ? (fs || vpLandscape ? "contain" : portraitFit)
-      : (vpLandscape ? "contain" : "cover");
+    : !vsize.h
+      ? "contain"
+      : isLandscapeVideo
+        ? (fs || vpLandscape ? "contain" : portraitFit)
+        : (vpLandscape ? "contain" : "cover");
 
   return (
     <div className="hg-swipe-viewport absolute inset-0 overflow-hidden bg-black">
@@ -684,7 +717,7 @@ export default function Feed({media, position, active=true, preparing=false, err
                 <div className={!isDesktop && fs ? "fs-immersive" : "absolute inset-0"}>
                   <div
                     className="absolute inset-0 overflow-hidden"
-                    style={{ touchAction: "none", filter: brightness !== 1 ? `brightness(${brightness})` : undefined }}>
+                    style={{ touchAction: "none", filter: !hasNativeScreenBrightness && brightness !== 1 ? `brightness(${brightness})` : undefined }}>
                     <VideoSurface
                       ref={videoRef}
                       media={media!} position={position}
@@ -935,7 +968,7 @@ export default function Feed({media, position, active=true, preparing=false, err
                 <header className="hg-preview-heading"><div><span className="hg-preview-selected">为你推荐</span><span className="hg-preview-source">{author}</span></div><button aria-label="搜索" onClick={()=>store.setTab("search")}><ISearch size={21}/></button></header>
                 <div className="hg-preview-actions">
                   <button aria-label={muted?"取消静音":"静音"} onClick={()=>setMuted(v=>!v)}><span>{muted?<IVolMute size={24}/>:<IVol size={24}/>}</span><small>{muted?"静音":"声音"}</small></button>
-                  {onFavorite&&<button onClick={onFavorite} aria-label={favorite?"取消本地收藏":"本地收藏"} aria-pressed={favorite}><span>{favorite?<IHeartF size={25}/>:<IHeart size={25}/>}</span><small>{favorite?"已收藏":"收藏"}</small></button>}
+                  {onFavorite&&<button onClick={onFavorite} aria-label={favorite?"取消本地收藏":"本地收藏"} aria-pressed={favorite}><span>{favorite?<IHeartF size={25}/>:<IHeart size={25}/>}</span>{!favorite&&<small>收藏</small>}</button>}
                   <button aria-label="作品详情" onClick={showDetails}><span className="hg-info-glyph">ⓘ</span><small>详情</small></button>
                 </div>
                 <div className="hg-preview-copy"><h1>{title}</h1><div className="hg-preview-meta"><span>{author}</span>{previewBadge}{score!==undefined&&<strong>评分 {score.toFixed(1)}</strong>}</div><button onClick={showDetails} className="hg-preview-synopsis"><span>{description || "发现下一部值得看的故事"}</span><b>展开</b></button></div>

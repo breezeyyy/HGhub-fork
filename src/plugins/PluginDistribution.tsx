@@ -31,9 +31,12 @@ const versionState = (item: { version?: string; installedVersion?: string }): "n
 
 const newer = (next: string, current?: string) => {
   if (!current) return true;
-  const a = next.split(".").map(Number), b = current.split(".").map(Number);
-  for (let i = 0; i < 3; i++) if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0);
-  return false;
+  try { return compareVersions(next, current) > 0; }
+  catch {
+    const a = next.split(".").map(Number), b = current.split(".").map(Number);
+    for (let i = 0; i < 3; i++) if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0);
+    return false;
+  }
 };
 
 export default function PluginDistribution({ plugins, reload }: { plugins: InstalledPlugin[]; reload: () => Promise<void> }) {

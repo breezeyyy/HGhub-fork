@@ -6,9 +6,10 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Mutex,
 };
 
@@ -22,7 +23,11 @@ struct Data {
 }
 pub struct Library {
     path: PathBuf,
+    covers: PathBuf,
     data: Mutex<Data>,
+}
+fn cover_path(covers: &Path, key: &str) -> PathBuf {
+    covers.join(format!("{:x}.cover", Sha256::digest(key.as_bytes())))
 }
 fn key(parts: &[&str]) -> String {
     serde_json::to_string(parts).unwrap()
@@ -54,18 +59,85 @@ fn progress_key(p: &Value) -> Result<String> {
     ]))
     .unwrap())
 }
+fn episode_progress(progress: &BTreeMap<String, Value>, plugin: &str, media: &str) -> Vec<Value> {
+    progress
+        .values()
+        .filter(|item| item["pluginId"] == plugin && item["mediaId"] == media)
+        .map(|item| {
+            json!({
+                "playlistId": item["playlistId"],
+                "episodeId": item["episodeId"],
+                "completed": item["completed"] == true
+            })
+        })
+        .collect()
+}
 impl Library {
     pub fn open(path: PathBuf) -> Result<Self> {
-        let data = if path.exists() {
+        let covers = path.with_extension("covers");
+        let mut data = if path.exists() {
             serde_json::from_slice(&std::fs::read(&path)?)
                 .map_err(|_| PluginError::internal("本地片库损坏，原文件已保留"))?
         } else {
             Data::default()
         };
+        /* 旧版把 data URI 直接塞在 library.json 里，任何一次收藏都会复制并重写
+           整个大文件。首次启动把封面迁到独立文件，主文件只保留小元数据。 */
+        let mut migrated = false;
+        let mut legacy = Vec::new();
+        for (entry_key, entry) in data.entries.iter_mut() {
+            let Some(row) = entry.as_object_mut() else { continue };
+            if let Some(value) = row.remove("customCover") {
+                migrated = true;
+                let value = value
+                    .as_str()
+                    .ok_or_else(|| PluginError::internal("本地片库封面字段无效"))?;
+                if !value.is_empty() {
+                    legacy.push((entry_key.clone(), value.to_string()));
+                }
+            }
+        }
+        for (entry_key, value) in &legacy {
+            atomic_write(&cover_path(&covers, entry_key), value.as_bytes())?;
+        }
+        if migrated {
+            atomic_write(
+                &path,
+                &serde_json::to_vec(&data)
+                    .map_err(|_| PluginError::internal("无法序列化片库"))?,
+            )?;
+        }
         Ok(Self {
             path,
+            covers,
             data: Mutex::new(data),
         })
+    }
+    fn read_cover(&self, key: &str) -> Result<Option<String>> {
+        match std::fs::read_to_string(cover_path(&self.covers, key)) {
+            Ok(value) => Ok((!value.is_empty()).then_some(value)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    }
+    fn attach_cover(&self, key: &str, entry: &mut Value) -> Result<()> {
+        if let Some(row) = entry.as_object_mut() {
+            if let Some(value) = self.read_cover(key)? {
+                row.insert("customCover".into(), json!(value));
+            }
+        }
+        Ok(())
+    }
+    fn write_cover(&self, key: &str, value: &str) -> Result<()> {
+        atomic_write(&cover_path(&self.covers, key), value.as_bytes())?;
+        Ok(())
+    }
+    fn remove_cover(&self, key: &str) -> Result<()> {
+        match std::fs::remove_file(cover_path(&self.covers, key)) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error.into()),
+        }
     }
     pub fn operation(&self, action: &str, p: &Value) -> Result<Value> {
         let mut lock = self
@@ -94,36 +166,36 @@ impl Library {
                     *lock = data.clone();
                 }
                 let mut entries = data.entries.clone();
-                for progress in data.progress.values() {
-                    let Some(plugin) = progress["pluginId"].as_str() else { continue };
-                    let Some(media) = progress["mediaId"].as_str() else { continue };
-                    if let Some(entry) = entries.get_mut(&key(&[plugin, media])) {
-                        let value = entry.as_object_mut().unwrap().entry("episodeProgress")
-                            .or_insert_with(|| json!([]));
-                        value.as_array_mut().unwrap().push(json!({
-                            "playlistId": progress["playlistId"],
-                            "episodeId": progress["episodeId"],
-                            "completed": progress["completed"] == true
-                        }));
+                for (entry_key, entry) in entries.iter_mut() {
+                    let Some(plugin) = entry["pluginId"].as_str() else { continue };
+                    let Some(media) = entry["mediaId"].as_str() else { continue };
+                    let rows = episode_progress(&data.progress, plugin, media);
+                    if !rows.is_empty() {
+                        entry["episodeProgress"] = json!(rows);
                     }
+                    self.attach_cover(entry_key, entry)?;
                 }
                 return Ok(json!(entries.values().collect::<Vec<_>>()));
             }
-            "get" => data
-                .entries
-                .get(&key(&[ident(p, "pluginId")?, ident(p, "mediaId")?]))
-                .cloned()
-                .unwrap_or(Value::Null),
+            "get" => {
+                let k = key(&[ident(p, "pluginId")?, ident(p, "mediaId")?]);
+                let mut entry = data.entries.get(&k).cloned().unwrap_or(Value::Null);
+                if !entry.is_null() {
+                    self.attach_cover(&k, &mut entry)?;
+                }
+                entry
+            }
             "sources.get" => {
                 let k = key(&[ident(p, "pluginId")?, ident(p, "mediaId")?]);
-                json!(data
-                    .associations
-                    .get(&k)
-                    .into_iter()
-                    .flatten()
-                    .filter(|other| **other != k)
-                    .filter_map(|other| data.entries.get(other))
-                    .collect::<Vec<_>>())
+                let mut rows = Vec::new();
+                for other in data.associations.get(&k).into_iter().flatten() {
+                    if *other == k { continue; }
+                    if let Some(mut entry) = data.entries.get(other).cloned() {
+                        self.attach_cover(other, &mut entry)?;
+                        rows.push(entry);
+                    }
+                }
+                json!(rows)
             }
             "sources.link" => {
                 // Validate the entire pair before changing either entry or its associations.
@@ -161,8 +233,8 @@ impl Library {
                 let plugin = ident(p, "pluginId")?;
                 let mut item = model::media_item(p["item"].clone(), true)
                     .map_err(|_| PluginError::invalid("片库条目无效"))?;
-                let id = ident(&item, "id")?;
-                let k = key(&[plugin, id]);
+                let id = ident(&item, "id")?.to_string();
+                let k = key(&[plugin, &id]);
                 let mut entry=data.entries.get(&k).cloned().unwrap_or_else(||json!({"pluginId":plugin,"mediaId":id,"favorite":false,"tracking":false,"updatedAt":now()}));
                 /* 详情页写回的是 media.getDetail 的结果，不少插件在那里不返回封面，
                    直接覆盖会把列表里本来有的封面抹掉（收藏/历史就变成只有首字）。
@@ -203,15 +275,19 @@ impl Library {
                         entry[f] = json!(value);
                     }
                 }
-                /* 用户指定的本地封面（data URI）：传空串表示恢复默认封面。 */
+                /* 用户指定的本地封面（data URI）：存独立文件，传空串表示恢复默认封面。 */
+                let mut cover_write = None;
+                let mut cover_clear = false;
                 if let Some(v) = p.get("customCover") {
                     let value = v
                         .as_str()
                         .ok_or_else(|| PluginError::invalid("customCover 必须为文本"))?;
                     if value.is_empty() {
-                        entry.as_object_mut().map(|row| row.remove("customCover"));
-                    } else {
-                        entry["customCover"] = json!(value);
+                        cover_clear = true;
+                    } else if !flag(p, "customCoverIfAbsent")?.unwrap_or(false)
+                        || self.read_cover(&k)?.is_none()
+                    {
+                        cover_write = Some(value.to_string());
                     }
                 }
                 if let Some(v) = p.get("latestLabel") {
@@ -222,8 +298,25 @@ impl Library {
                         .take(200)
                         .collect::<String>());
                 }
-                data.entries.insert(k, entry.clone());
-                entry
+                let progress = episode_progress(&data.progress, plugin, &id);
+                if !progress.is_empty() {
+                    entry["episodeProgress"] = json!(progress);
+                }
+                data.entries.insert(k.clone(), entry.clone());
+                if let Some(value) = cover_write {
+                    self.write_cover(&k, &value)?;
+                }
+                if cover_clear {
+                    self.remove_cover(&k)?;
+                }
+                atomic_write(
+                    &self.path,
+                    &serde_json::to_vec(&data)
+                        .map_err(|_| PluginError::internal("无法序列化片库"))?,
+                )?;
+                *lock = data;
+                self.attach_cover(&k, &mut entry)?;
+                return Ok(entry);
             }
             "progress.set" => {
                 let plugin = ident(p, "pluginId")?;

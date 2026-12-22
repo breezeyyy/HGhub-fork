@@ -19,6 +19,43 @@ pub fn set_orientation(landscape: bool) -> Result<(), String> {
     Err("当前平台不支持原生屏幕方向切换".into())
 }
 
+#[cfg(target_os = "android")]
+pub struct ScreenBrightnessPlugin(pub tauri::plugin::PluginHandle<tauri::Wry>);
+
+#[cfg(target_os = "android")]
+#[derive(serde::Deserialize)]
+struct BrightnessValue {
+    value: f32,
+}
+
+#[cfg(target_os = "android")]
+#[tauri::command]
+pub async fn set_screen_brightness(value: f32, plugin: tauri::State<'_, ScreenBrightnessPlugin>) -> Result<(), String> {
+    plugin.0.run_mobile_plugin_async::<()>("setBrightness", serde_json::json!({"value": value})).await
+        .map_err(|error| error.to_string())
+}
+
+#[cfg(not(target_os = "android"))]
+#[tauri::command]
+pub fn set_screen_brightness(value: f32) -> Result<(), String> {
+    let _ = value;
+    Err("当前平台不支持原生亮度调节".into())
+}
+
+#[cfg(target_os = "android")]
+#[tauri::command]
+pub async fn get_screen_brightness(plugin: tauri::State<'_, ScreenBrightnessPlugin>) -> Result<f32, String> {
+    let result = plugin.0.run_mobile_plugin_async::<BrightnessValue>("getBrightness", serde_json::json!({})).await
+        .map_err(|error| error.to_string())?;
+    Ok(result.value)
+}
+
+#[cfg(not(target_os = "android"))]
+#[tauri::command]
+pub fn get_screen_brightness() -> Result<f32, String> {
+    Err("当前平台不支持原生亮度调节".into())
+}
+
 /// 前端挂载成功后会调一次 app_boot。Rust 侧用它判断「页面到底起没起来」，
 /// 起不来时由启动看门狗兜底重载（见 lib.rs 的 spawn_boot_watchdog）。
 static BOOTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

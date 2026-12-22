@@ -22,6 +22,7 @@ function mergeComments(old: Comment[], added: Comment[]) {
 }
 function CommentList({ plugin, target, onUnsupported }: { plugin: InstalledPlugin; target: CommentTarget; onUnsupported?: () => void }) {
   const request = usePluginRequests(), epoch = useRef(0), lock = useRef(false);
+  const consumed = useRef(new Set<string>());
   const [page, setPage] = useState<Page<Comment> | null>(null), [error, setError] = useState("");
   const [loading, setLoading] = useState(false), [sending, setSending] = useState(false), [unsupported, setUnsupported] = useState(false), [canSend, setCanSend] = useState(true), [text, setText] = useState("");
   const failure = (e: unknown) => {
@@ -29,10 +30,15 @@ function CommentList({ plugin, target, onUnsupported }: { plugin: InstalledPlugi
     else if ((e as { code?: string })?.code !== "CANCELLED") setError(pluginError(e));
   };
   const load = async (cursor?: string) => {
+    if (cursor !== undefined && consumed.current.has(cursor)) return;
     const n = ++epoch.current; setLoading(true); setError("");
     try {
       const result = await request<Page<Comment>>("call", { id: plugin.meta.id, method: "comments.list", args: { target, cursor, limit: 30 } });
-      if (n === epoch.current) setPage(old => ({ ...result, next: cursor && result.next === cursor ? null : result.next, items: cursor && old ? mergeComments(old.items, result.items) : result.items }));
+      if (n !== epoch.current) return;
+      if (cursor === undefined) consumed.current.clear();
+      else consumed.current.add(cursor);
+      const next = result.next != null && consumed.current.has(result.next) ? null : result.next;
+      setPage(old => ({ ...result, next, items: cursor !== undefined && old ? mergeComments(old.items, result.items) : result.items }));
     } catch (e) { if (n === epoch.current) failure(e); }
     finally { if (n === epoch.current) setLoading(false); }
   };

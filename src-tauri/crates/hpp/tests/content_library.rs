@@ -321,3 +321,89 @@ fn completed_episodes_survive_rewatch_and_are_deleted_with_history() {
     assert!(entry.get("episodeProgress").is_none());
     assert!(entry.get("lastProgress").is_none());
 }
+
+#[test]
+fn put_returns_progress_and_optional_cover_does_not_replace_custom_cover() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = Library::open(dir.path().join("library.json")).unwrap();
+    library.operation("put", &json!({"pluginId":"a","item":{"id":"show","title":"Show"},"favorite":true})).unwrap();
+    library.operation("progress.set", &json!({
+        "pluginId":"a", "mediaId":"show", "episodeId":"first", "positionSec":95
+    })).unwrap();
+
+    let saved = library.operation("put", &json!({
+        "pluginId":"a", "item":{"id":"show","title":"Show"},
+        "customCover":"first", "customCoverIfAbsent":true
+    })).unwrap();
+    assert_eq!(saved["customCover"], "first");
+    assert_eq!(saved["episodeProgress"][0]["episodeId"], "first");
+
+    let saved = library.operation("put", &json!({
+        "pluginId":"a", "item":{"id":"show","title":"Show"},
+        "customCover":"second", "customCoverIfAbsent":true
+    })).unwrap();
+    assert_eq!(saved["customCover"], "first");
+
+    let saved = library.operation("put", &json!({
+        "pluginId":"a", "item":{"id":"show","title":"Show"},
+        "customCover":"manual"
+    })).unwrap();
+    assert_eq!(saved["customCover"], "manual");
+}
+
+#[test]
+fn custom_covers_are_migrated_out_of_the_library_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("library.json");
+    let legacy = json!({
+        "entries": {
+            "[\"a\",\"show\"]": {
+                "pluginId": "a",
+                "mediaId": "show",
+                "item": {"id": "show", "title": "Show"},
+                "favorite": true,
+                "tracking": false,
+                "updatedAt": 1,
+                "customCover": "legacy-cover-data"
+            }
+        },
+        "progress": {},
+        "associations": {}
+    });
+    std::fs::write(&path, serde_json::to_vec(&legacy).unwrap()).unwrap();
+
+    let library = Library::open(path.clone()).unwrap();
+    let entry = library
+        .operation("get", &json!({"pluginId":"a","mediaId":"show"}))
+        .unwrap();
+    assert_eq!(entry["customCover"], "legacy-cover-data");
+    assert!(path.with_extension("covers").is_dir());
+    assert!(!std::fs::read_to_string(&path)
+        .unwrap()
+        .contains("legacy-cover-data"));
+    drop(library);
+
+    let library = Library::open(path.clone()).unwrap();
+    assert_eq!(
+        library.operation("list", &json!({})).unwrap()[0]["customCover"],
+        "legacy-cover-data"
+    );
+    library
+        .operation(
+            "put",
+            &json!({"pluginId":"a","item":{"id":"show","title":"Show"},"customCover":""}),
+        )
+        .unwrap();
+    assert!(library
+        .operation("get", &json!({"pluginId":"a","mediaId":"show"}))
+        .unwrap()
+        .get("customCover")
+        .is_none());
+    drop(library);
+    let library = Library::open(path).unwrap();
+    assert!(library
+        .operation("get", &json!({"pluginId":"a","mediaId":"show"}))
+        .unwrap()
+        .get("customCover")
+        .is_none());
+}

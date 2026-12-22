@@ -119,6 +119,23 @@ mod side_buttons {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default();
+    /* 电脑端单实例：第二次启动不再开新窗口，而是把已有窗口唤到前台。
+       HGHUB_BOOT_RETRY 是白屏兜底拉起的替换进程，必须绕过单实例锁，
+       否则旧进程还占着锁、新进程会被直接退出，恢复机制就失效了。 */
+    #[cfg(desktop)]
+    let builder = if std::env::var_os("HGHUB_BOOT_RETRY").is_some() {
+        builder
+    } else {
+        builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(window) = app.get_webview_window("main") {
+                if std::env::var_os("HGHUB_HEADLESS").is_none() {
+                    let _ = window.unminimize();
+                    let _ = window.show();
+                    let _ = window.set_focus();
+                }
+            }
+        }))
+    };
     #[cfg(target_os = "android")]
     let builder = builder.plugin(tauri::plugin::Builder::<tauri::Wry, ()>::new("web-login")
         .setup(|app, api| {
@@ -131,6 +148,13 @@ pub fn run() {
         .setup(|app, api| {
             let handle = api.register_android_plugin("com.hghub.player", "PluginDocumentsPlugin")?;
             app.manage(android_documents::AndroidDocuments(handle));
+            Ok(())
+        }).build());
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(tauri::plugin::Builder::<tauri::Wry, ()>::new("screen-brightness")
+        .setup(|app, api| {
+            let handle = api.register_android_plugin("com.hghub.player", "ScreenBrightnessPlugin")?;
+            app.manage(commands::ScreenBrightnessPlugin(handle));
             Ok(())
         }).build());
     builder
@@ -217,6 +241,8 @@ pub fn run() {
             commands::app_boot,
             commands::security_set,
             commands::set_orientation,
+            commands::set_screen_brightness,
+            commands::get_screen_brightness,
             commands::debug_log,
             commands::open_url,
             commands::open_external_media

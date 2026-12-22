@@ -12,6 +12,7 @@ import { useCardPress } from "./CardMenu";
 import type { SearchHit } from "./searchModel";
 
 const count = (n: number) => n >= 10000 ? `${(n / 10000).toFixed(1).replace(/\.0$/, "")}万` : String(n);
+const favoriteKey = (pluginId: string, mediaId: string) => JSON.stringify([pluginId, mediaId]);
 type Poster = { hit: SearchHit; group: SearchHit[]; index: number };
 
 /**
@@ -40,6 +41,7 @@ const SourcePosters = memo(function SourcePosters({ pluginId, posters, name, ope
   const press = useCardPress();
   const watchStatus = useWorkWatchStatus();
   const cardRatio = cardRatioFor(host.prefs, pluginId), ratio = ratioCss(cardRatio), fit = coverFitFor(cardRatio);
+  const favorites = new Set(host.library.filter(entry => entry.favorite).map(entry => favoriteKey(entry.pluginId, entry.mediaId)));
   let imageIndex = 0;
   return <>{posters.map(({ hit: { item: v }, group, index }) => {
     const preview = previewing.includes(v.id);
@@ -63,7 +65,7 @@ const SourcePosters = memo(function SourcePosters({ pluginId, posters, name, ope
       {preview && <CardPreview pluginId={pluginId} mediaId={v.id} preview={v.preview} onNotSingle={() => activate(v, group, false)} onKind={m => markMulti(v.id, m)} onFail={() => drop(v.id)} />}
       </div>
       <div className="px-1 pb-2 pt-1.5">
-        <div className="font-semibold text-on search-result-title" title={v.title}>{v.title}</div>
+        <div className="font-semibold text-on search-result-title" title={v.title}>{favorites.has(favoriteKey(pluginId, v.id)) && <span className="hg-favorite-mark" role="img" aria-label="该视频已收藏" title="该视频已收藏">♥</span>}{v.title}</div>
         {(v.year || v.tags?.length) && <p className="search-result-meta" title={[v.year, ...(v.tags || [])].filter(Boolean).join(" · ")}>{[v.year, ...(v.tags || []).slice(0, 3)].filter(Boolean).join(" · ")}</p>}
         <div className="flex items-center justify-between gap-1 mt-1">
           <span className="text-[11px] text-mut truncate" title={`${v.author?.name || name}${sources > 1 ? ` · ${sources} 个来源` : ""}`}>{v.author?.name || name}{sources > 1 ? ` · ${sources} 个来源` : ""}</span>

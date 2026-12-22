@@ -31,5 +31,12 @@ export function rememberPlaybackSelection(media: PreparedMedia, selection: Playb
     resolverId: media.choices.resolverRoute?.forced ? undefined : resolver?.pluginId,
     resolverHost: media.choices.resolverRoute?.host,
     resolverStreamIndex: resolver?.streamIndex || 0,
-    resolverServers: resolver?.serverId ? { ...selection.resolverServers, [resolver.pluginId]: resolver.serverId } : selection.resolverServers };
+    resolverServers: (() => {
+      const next = { ...selection.resolverServers };
+      if (resolver) {
+        if (resolver.serverId) next[resolver.pluginId] = resolver.serverId;
+        else delete next[resolver.pluginId];
+      }
+      return next;
+    })() };
 }

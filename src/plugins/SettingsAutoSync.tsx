@@ -30,15 +30,24 @@ export default function SettingsAutoSync() {
   plugins.current = host.plugins;
   const library = useRef(host.library);
   library.current = host.library;
+  const coversReady = useRef(host.coversReady);
+  coversReady.current = host.coversReady;
   const pushing = useRef(false);
 
   // 启动时拉取
   useEffect(() => {
     if (sessionStorage.getItem(RELOAD_GUARD)) return;
     let live = true;
+    let retry: number | undefined;
     const timer = window.setTimeout(() => {
-      void (async () => {
+      const pull = async () => {
         try {
+          /* 启动时的收藏封面重建还没完成：此时回灌仓库会先把旧封面写回来，
+             等 HostContext 报到 coversReady 再拉取。 */
+          if (!coversReady.current) {
+            if (live) retry = window.setTimeout(() => void pull(), 500);
+            return;
+          }
           // 走带副本兜底的读取：leveldb 尾部损坏时 localStorage 里可能没有地址
           const repo = await loadRepo();
           if (!repo.auto || !repo.url.trim() || !repo.token.trim() || !live) return;
@@ -52,12 +61,16 @@ export default function SettingsAutoSync() {
           if (pulled.doc.exportedAt <= Number(localStorage.getItem("hghub.sync.autoAppliedAt") || 0)) return;
           const chosen = availableInDoc(pulled.doc);
           if (!chosen.length) return;
-          const result = await applySettings(pulled.doc, chosen, plugins.current, library.current, pulled.codes);
+          const result = await applySettings(pulled.doc, chosen, plugins.current, library.current, pulled.codes, pulled.covers);
           /* 关键：应用完必须把「远端这份文档就是本机现在的状态」记下来。
              以前只记了 RELOAD_GUARD，lastPushAt 一直是 0，于是每次启动都会
              重新判定「远端更新」→ 应用 → 重载，启动四五秒后整页刷新一次，
              用户点去别的页也会被弹回启动页。 */
-          await saveRepo({ ...repo, lastPushAt: pulled.doc.exportedAt, lastSyncAt: Date.now() });
+          await saveRepo({
+            ...repo,
+            ...(result.applied.length ? {} : { lastPushAt: pulled.doc.exportedAt }),
+            lastSyncAt: Date.now(),
+          });
           if (!result.applied.length) return;
           localStorage.setItem("hghub.sync.autoAppliedAt", String(pulled.doc.exportedAt));
           sessionStorage.setItem(RELOAD_GUARD, "1");
@@ -66,11 +79,13 @@ export default function SettingsAutoSync() {
         } catch {
           /* 自动同步失败保持静默，用户可以在设置页手动同步看具体报错 */
         }
-      })();
+      };
+      void pull();
     }, 3000);
     return () => {
       live = false;
       window.clearTimeout(timer);
+      if (retry) window.clearTimeout(retry);
     };
   }, []);
 
@@ -81,10 +96,10 @@ export default function SettingsAutoSync() {
     app.muteOnStartup,
     app.volume,
     host.prefs,
-    // 收藏变化也要触发同步，但只取收藏的键，不把观看进度算进签名
+    // 收藏变化和封面重建都要触发同步，但不把观看进度算进签名
     host.library
       .filter((entry) => entry.favorite)
-      .map((entry) => `${entry.pluginId}:${entry.mediaId}`)
+      .map((entry) => `${entry.pluginId}:${entry.mediaId}:${entry.customCover?.length || 0}`)
       .sort()
       .join("|"),
     /* 插件安装/升级/启停也要触发自动上传：以前只盯设置项，电脑升级了插件不会推到仓库，
@@ -94,12 +109,17 @@ export default function SettingsAutoSync() {
       .sort()
       .join("|"),
   ]);
-  const primed = useRef(false);
+  const baseline = useRef<string | null>(null);
   useEffect(() => {
-    if (!primed.current) {
-      primed.current = true;
+    /* 首次渲染时片库和插件还是空数组，等宿主与旧封面重建都完成后，
+       才能把当前状态记为基线；否则启动加载本身会被误判成一次设置改动。 */
+    if (!host.ready || !host.coversReady) return;
+    if (baseline.current === null) {
+      baseline.current = signature;
       return;
     }
+    if (baseline.current === signature) return;
+    baseline.current = signature;
     const repo = readRepo();
     if (!repo.auto || !repo.url.trim() || !repo.token.trim()) return;
     const timer = window.setTimeout(() => {
@@ -110,7 +130,7 @@ export default function SettingsAutoSync() {
           const scope = readScope();
           if (!scope.length) return;
           const doc = await collectSettings(scope, plugins.current, library.current);
-          await pushToRepo(repo.url.trim(), repo.token.trim(), doc, plugins.current);
+          await pushToRepo(repo.url.trim(), repo.token.trim(), doc, plugins.current, library.current);
           await saveRepo({ ...repo, lastSyncAt: Date.now(), lastPushAt: doc.exportedAt });
         } catch {
           /* 静默失败，手动同步时会给出原因 */
@@ -120,7 +140,7 @@ export default function SettingsAutoSync() {
       })();
     }, 30_000);
     return () => window.clearTimeout(timer);
-  }, [signature]);
+  }, [host.ready, host.coversReady, signature]);
 
   return null;
 }

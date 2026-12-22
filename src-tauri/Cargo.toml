@@ -1,6 +1,6 @@
 [package]
 name = "huangguo-client"
-version = "0.1.102"
+version = "0.1.111"
 description = "HGhub · 插件视频播放器"
 authors = ["HGhub"]
 license = "PolyForm-Noncommercial-1.0.0"
@@ -35,6 +35,9 @@ tokio = { version = "1", features = ["sync"] }
 [target.'cfg(any(target_os = "windows", target_os = "android"))'.dependencies]
 futures-util = "0.3"
 tokio-util = "0.7"
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri-plugin-single-instance = "=2.5.5"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 wry = "0.57"

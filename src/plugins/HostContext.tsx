@@ -4,6 +4,9 @@ import type { MediaItem } from "./protocol";
 import type { EpisodeProgress, WatchCatalogue } from "./watchStatus";
 import { clearMetadataCache } from './metadataCache';
 import { emptyUpdateState, pendingUpdates, tickPluginUpdates, type UpdateState } from "./updateClient";
+import { captureCoverForItem, coverNeedsRebuild } from "./coverImage";
+import { readMetadata } from "./metadataCache";
+import type { MediaDetail } from "./protocol";
 
 export interface LocalProgress { pluginId: string; mediaId: string; playlistId?: string; episodeId: string; positionSec: number; durationSec?: number; at: number }
 export interface LibraryEntry {
@@ -12,6 +15,8 @@ export interface LibraryEntry {
   cover?: MediaItem["cover"];
   /** 用户指定的本地封面（data URI），优先于来源封面，随收藏一起同步。 */
   customCover?: string;
+  /** 来自已删除重复源的旧插件 ID；仅前端映射时使用，不写回片库。 */
+  legacyPluginId?: string;
   favorite: boolean; tracking: boolean; updatedAt: number; favoritedAt?: number; lastProgress?: LocalProgress; latestLabel?: string;
   /** 本地保存的每一集进度，用来在卡片上判断「看过 / 已看完」。 */
   episodeProgress?: EpisodeProgress[];
@@ -20,6 +25,8 @@ interface WatchMetadata { count: number; catalogue?: WatchCatalogue; at: number 
 /** 观看缓存只留最近 300 部 / 约 900KB：localStorage 通常只有 5MB，写满会静默失败。 */
 const WATCH_META_MAX_ITEMS = 300;
 const WATCH_META_MAX_CHARS = 900_000;
+/** 旧版自动封面只存列表缩略图；记录「封面指纹」，避免每次启动重复处理。 */
+const COVER_REBUILD_KEY = "hpp.covers.rebuilt.v3";
 export interface PluginGroup { id: string; name: string; pluginIds: string[] }
 /** 卡片封面比例：默认横版 16:9，专门做竖版封面的源可以单独调成 3:4 或海报原生的 2:3。 */
 export type CardRatio = "16:9" | "3:4" | "2:3";
@@ -97,7 +104,7 @@ function readPreferences(): Preferences {
       if (typeof raw[key] === "string" && /^#[0-9a-f]{6}$/i.test(raw[key])) p[key] = raw[key];
     if (["off", "light", "medium", "strong"].includes(raw.glass)) p.glass = raw.glass;
     p.autoHideTabBar = raw.autoHideTabBar !== false;
-    if (Array.isArray(raw.favoriteOrder)) p.favoriteOrder = [...new Set<string>(raw.favoriteOrder.filter((v: unknown) => typeof v === "string"))];
+    if (Array.isArray(raw.favoriteOrder)) p.favoriteOrder = remapFavoriteOrder([...new Set<string>(raw.favoriteOrder.filter((v: unknown) => typeof v === "string"))]);
     const navIds = new Set<string>(NAV_SHORTCUT_IDS);
     if (Array.isArray(raw.shortcutOrder)) {
       const list = raw.shortcutOrder.filter((v: unknown): v is NavShortcutId => typeof v === "string" && navIds.has(v));
@@ -134,19 +141,75 @@ const Ctx = createContext<{
   observeWatchMetadata: (items: { pluginId: string; item: MediaItem; catalogue?: WatchCatalogue }[]) => void;
   plugins: InstalledPlugin[]; sources: InstalledPlugin[]; library: LibraryEntry[]; error: string; ready: boolean;
   reload: () => Promise<void>; refreshLibrary: () => Promise<void>; prefs: Preferences; setPrefs: (p: Partial<Preferences>) => void;
-  put: (pluginId: string, item: MediaItem, changes?: { favorite?: boolean; tracking?: boolean; latestLabel?: string; customCover?: string }) => Promise<void>;
+  put: (pluginId: string, item: MediaItem, changes?: { favorite?: boolean; tracking?: boolean; latestLabel?: string; customCover?: string; customCoverIfAbsent?: boolean }) => Promise<void>;
   authPrompt: { id: string; message: string } | null; clearAuth: () => void;
   updates: UpdateState; refreshUpdates: () => Promise<void>;
+  coversReady: boolean;
 }>(null!);
 export const useHost = () => useContext(Ctx);
 export const libraryKey = (pluginId: string, mediaId: string) => JSON.stringify([pluginId, mediaId]);
+
+/** 删除重复源 / 旧 51 吃瓜后，把仍留在设置里的旧 ID 原地改到保留源。
+    实时别名：本机数据已经迁移，但设置同步可能在另一台设备还没更新时继续下发旧 ID。 */
+export const PLUGIN_ALIASES: Record<string, string> = {
+  "zhenguojian.cg51": "zhenguojian.cg51.paged",
+  "zhenguojian.4kav": "4kav",
+  "huangguo.source": "huangguo",
+  "zhenguojian.huangguo": "huangguo",
+  "hghub.huangguo": "huangguo",
+  "zhenguojian.jpyy": "jpyy",
+  "zhenguojian.madou": "madou",
+  "zhenguojian.wwgz": "wwgz",
+  "zhenguojian.hkdoll": "hkdoll",
+  "zhenguojian.apple": "apple",
+  "zhenguojian.xingya": "xingya",
+  "zhenguojian.avtoday": "avtoday",
+  "zhenguojian.pornhub": "pornhub",
+  "zhenguojian.xhamster": "xhamster",
+  "hhkan.source": "hhkan",
+  "local.pianku": "pianku.source",
+  "local.dapian": "dpw.source",
+  "zhenguojian.hanime": "hanime",
+};
+export const canonicalPluginId = (id: string) => PLUGIN_ALIASES[id] || id;
+
+/** 只修脚本解析事故留下的标题，不动用户或来源自定义的正常标题。 */
+const BROKEN_TITLE = /^(?:页尾|首页|上一页|下一页|尾页|end|footer)$/i;
+function remapFavoriteOrder(keys: string[]): string[] {
+  const out: string[] = [];
+  for (const key of keys) {
+    try {
+      const parts = JSON.parse(key);
+      if (Array.isArray(parts) && typeof parts[0] === "string") parts[0] = canonicalPluginId(parts[0]);
+      const next = JSON.stringify(parts);
+      if (!out.includes(next)) out.push(next);
+    } catch {
+      if (!out.includes(key)) out.push(key);
+    }
+  }
+  return out;
+}
+const remapLibraryEntry = (entry: LibraryEntry): LibraryEntry => {
+  const pluginId = canonicalPluginId(entry.pluginId);
+  if (pluginId === entry.pluginId) return entry;
+  return {
+    ...entry,
+    pluginId,
+    legacyPluginId: entry.pluginId,
+    ...(entry.lastProgress ? { lastProgress: { ...entry.lastProgress, pluginId } } : {}),
+  };
+};
 export function HostProvider({ children }: { children: React.ReactNode }) {
   const [cached] = useState(readCachedPlugins);
   const [plugins, setPlugins] = useState<InstalledPlugin[]>(cached), [library, setLibrary] = useState<LibraryEntry[]>([]), [error, setError] = useState("");
+  const coverRebuild = useRef(false);
+  const titleRepair = useRef(false);
+  const aliasCleanup = useRef(false);
   // 缓存可以先画，但首页要等真正的 list() 回来才能起播，否则会拿过期片源去请求。
   const [ready, setReady] = useState(false);
   const [authPrompt, setAuthPrompt] = useState<{ id: string; message: string } | null>(null);
   const [updates, setUpdates] = useState(emptyUpdateState), startup = useRef<Promise<UpdateState> | null>(null), updateBusy = useRef(false);
+  const [coversReady, setCoversReady] = useState(false);
   const refreshUpdates = useCallback(async () => { setUpdates(await pluginCommand<UpdateState>("updates.state")); }, []);
   useEffect(() => {
     let live = true;
@@ -176,7 +239,8 @@ export function HostProvider({ children }: { children: React.ReactNode }) {
   const libraryRevision = useRef(0);
   const refreshLibrary = useCallback(async () => {
     const revision = ++libraryRevision.current;
-    const updated = await pluginCommand<LibraryEntry[]>("library.list");
+    const rows = await pluginCommand<LibraryEntry[]>("library.list");
+    const updated = rows.map(remapLibraryEntry);
     // 片库刷新可能并发（播放中 5 秒一次保存 + 收藏操作），只用最后一次的结果。
     if (revision === libraryRevision.current) setLibrary(updated);
   }, []);
@@ -240,6 +304,117 @@ export function HostProvider({ children }: { children: React.ReactNode }) {
     const changed = () => { clearMetadataCache(); void reload(); void refreshLibrary().catch(e => setError(pluginError(e))); };
     window.addEventListener("hpp.changed", changed); return () => window.removeEventListener("hpp.changed", changed);
   }, [reload, refreshLibrary]);
+  /* 已删除的重复源可能通过设置同步再次回到本机。把旧键里的收藏状态迁移到保留源，
+     再取消旧键的收藏，避免同一部作品出现两张收藏卡。 */
+  useEffect(() => {
+    const stale = library.filter(entry => entry.legacyPluginId && entry.favorite);
+    if (!stale.length || aliasCleanup.current) return;
+    aliasCleanup.current = true;
+    void (async () => {
+      for (const entry of stale) {
+        try {
+          await pluginCommand("library.put", {
+            pluginId: entry.pluginId,
+            item: entry.item,
+            favorite: true,
+            tracking: entry.tracking,
+            ...(entry.latestLabel ? { latestLabel: entry.latestLabel } : {}),
+            ...(entry.customCover ? { customCover: entry.customCover } : {}),
+          }, { silent: true });
+          await pluginCommand("library.put", { pluginId: entry.legacyPluginId!, item: entry.item, favorite: false }, { silent: true });
+        } catch { /* 迁移失败时保留旧键，下次启动再试，不能先删旧收藏 */ }
+      }
+      await refreshLibrary().catch(() => {});
+      aliasCleanup.current = false;
+    })();
+  }, [library, refreshLibrary]);
+  /* 旧版自动封面只存列表缩略图，放到全局启动流程里逐条重建：
+     优先取详情页原图，失败再退回现有封面。串行处理，避免同时拉起大量图片代理会话。 */
+  useEffect(() => {
+    if (!library.length || !plugins.length || coverRebuild.current) return;
+    coverRebuild.current = true;
+    /* 这里不能跟着 effect 清理取消：每写回一张封面都会 refreshLibrary，
+       若清理把循环标记为失效，第一条写完后就会停住。组件卸载只发生在应用退出。 */
+    let stopped = false;
+    void (async () => {
+      const rebuilt = new Map<string, number>();
+      try {
+        const saved = JSON.parse(localStorage.getItem(COVER_REBUILD_KEY) || "[]");
+        if (Array.isArray(saved)) {
+          for (const key of saved) if (typeof key === "string") rebuilt.set(key, -1);
+        } else if (saved && typeof saved === "object") {
+          for (const [key, length] of Object.entries(saved)) {
+            if (typeof length === "number") rebuilt.set(key, length);
+          }
+        }
+      } catch { /* 标记损坏时按全量检查 */ }
+      let fixed = 0, changedMark = false;
+      for (const entry of library) {
+        if (stopped) break;
+        if (!entry.favorite || !entry.customCover) continue;
+        const key = libraryKey(entry.pluginId, entry.mediaId);
+        const stale = await coverNeedsRebuild(entry.customCover);
+        if (!stale && rebuilt.get(key) === entry.customCover.length) continue;
+        if (!stale) {
+          rebuilt.set(key, entry.customCover.length);
+          changedMark = true;
+          continue;
+        }
+        const plugin = plugins.find(item => item.meta.id === entry.pluginId);
+        if (!plugin) continue;
+        try {
+          const cover = await captureCoverForItem(plugin, entry.item);
+          if (cover) {
+            await pluginCommand("library.put", {
+              pluginId: entry.pluginId,
+              item: entry.item,
+              customCover: cover,
+            }, { silent: true });
+            rebuilt.set(key, cover.length);
+            changedMark = true;
+            fixed += 1;
+          } else {
+            rebuilt.set(key, entry.customCover.length);
+            changedMark = true;
+          }
+        } catch { /* 单条失败不影响其它收藏，下次启动再试 */ }
+      }
+      if (changedMark) {
+        try { localStorage.setItem(COVER_REBUILD_KEY, JSON.stringify(Object.fromEntries(rebuilt))); }
+        catch { /* 标记存不下时交由尺寸检查兜底 */ }
+      }
+      if (fixed) await refreshLibrary().catch(() => {});
+    })().finally(() => { coverRebuild.current = false; setCoversReady(true); });
+    return () => { stopped = true; };
+  }, [library, plugins, refreshLibrary]);
+  /* 修复旧版搜索解析留下的错误标题：只在详情页能给出真实标题时覆盖，
+     改完之后记住条目指纹，不因为同步回旧文档而在每次启动重复请求。 */
+  useEffect(() => {
+    const broken = library.filter(entry => entry.favorite && BROKEN_TITLE.test(entry.item.title.trim()));
+    if (!broken.length || !plugins.length || titleRepair.current) return;
+    titleRepair.current = true;
+    let live = true;
+    void (async () => {
+      let changed = 0;
+      for (const entry of broken) {
+        if (!live) break;
+        const plugin = plugins.find(item => item.meta.id === entry.pluginId);
+        if (!plugin?.methods.includes("media.getDetail")) continue;
+        const detail = await readMetadata<MediaDetail>(plugin, "media.getDetail", { id: entry.mediaId }, false, false).catch(() => null);
+        const title = detail?.title?.trim();
+        if (!title || BROKEN_TITLE.test(title) || title === entry.item.title) continue;
+        try {
+          await pluginCommand("library.put", {
+            pluginId: entry.pluginId,
+            item: { ...entry.item, title },
+          }, { silent: true });
+          changed += 1;
+        } catch { /* 单条失败不影响其它条目 */ }
+      }
+      if (live && changed) await refreshLibrary().catch(() => {});
+    })().finally(() => { titleRepair.current = false; });
+    return () => { live = false; };
+  }, [library, plugins, refreshLibrary]);
   useEffect(() => onPluginAuthFailure(f => { clearMetadataCache(); if (!f.silent) setAuthPrompt(f); }), []);
   useEffect(() => onPluginAuthSuccess(id => { clearMetadataCache(); setAuthPrompt(old => old?.id === id ? null : old); }), []);
   /* 黑名单里的源一律不参与任何浏览/搜索；即使它因为订阅刷新被重新装回来也看不见。
@@ -247,6 +422,22 @@ export function HostProvider({ children }: { children: React.ReactNode }) {
   const sources = useMemo(() => plugins.filter(p => p.enabled && p.meta.kind !== "resolver" && !prefs.blacklist.includes(p.meta.id) && ["ready", "unloaded"].includes(p.status) && (prefs.mature || !p.meta.mature)).sort((a,b) => {
     const index = (id: string) => { const n=prefs.order.indexOf(id);return n<0?10000:n; }; return index(a.meta.id)-index(b.meta.id);
   }), [plugins, prefs]);
-  const put = useCallback(async (pluginId: string, item: MediaItem, changes: { favorite?: boolean; tracking?: boolean; latestLabel?: string; customCover?: string } = {}) => { await pluginCommand("library.put", { pluginId, item, ...changes }); await refreshLibrary(); }, [refreshLibrary]);
-  return <Ctx.Provider value={{ watchMetadata, observeWatchMetadata, plugins, sources, library, error, ready, reload, refreshLibrary, prefs, setPrefs, put, authPrompt, clearAuth: () => setAuthPrompt(null), updates, refreshUpdates }}>{children}</Ctx.Provider>;
+  const put = useCallback(async (pluginId: string, item: MediaItem, changes: { favorite?: boolean; tracking?: boolean; latestLabel?: string; customCover?: string; customCoverIfAbsent?: boolean } = {}) => {
+    const saved = remapLibraryEntry(await pluginCommand<LibraryEntry>("library.put", { pluginId, item, ...changes }));
+    /* library.put 已经返回写入后的条目。只合并这一条，避免为了收藏一张卡把
+       整库（包含所有 data URI 封面）重新读一遍；同时让仍在途的 list 结果失效。 */
+    libraryRevision.current += 1;
+    setLibrary(old => {
+      const key = libraryKey(saved.pluginId, saved.mediaId);
+      const index = old.findIndex(entry => libraryKey(entry.pluginId, entry.mediaId) === key);
+      if (index < 0) return [...old, saved];
+      const previous = old[index];
+      const merged = { ...saved };
+      if (!merged.episodeProgress && previous.episodeProgress) merged.episodeProgress = previous.episodeProgress;
+      const next = old.slice();
+      next[index] = merged;
+      return next;
+    });
+  }, []);
+  return <Ctx.Provider value={{ watchMetadata, observeWatchMetadata, plugins, sources, library, error, ready, reload, refreshLibrary, prefs, setPrefs, put, authPrompt, clearAuth: () => setAuthPrompt(null), updates, refreshUpdates, coversReady }}>{children}</Ctx.Provider>;
 }

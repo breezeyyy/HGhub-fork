@@ -6,7 +6,7 @@ use crate::{
     PluginError, PluginManager, Result,
 };
 use axum::{
-    body::Body,
+    body::{Body, Bytes},
     extract::{Path, Query, State},
     http::{HeaderMap, Method, Response, StatusCode},
     routing::get,
@@ -27,6 +27,9 @@ use std::{
 use tokio_util::sync::CancellationToken;
 
 const MAX_RESOURCE: usize = 8 * 1024 * 1024;
+/// 流式媒体上游超过这么久没有任何新字节，视为失效连接：结束响应交给播放器重试，
+/// 而不是无限等待一个再也不会有数据的响应体。
+const UPSTREAM_IDLE_TIMEOUT: Duration = Duration::from_secs(10);
 static MEDIA_TRANSFERS: once_cell::sync::Lazy<Arc<tokio::sync::Semaphore>> =
     once_cell::sync::Lazy::new(|| Arc::new(tokio::sync::Semaphore::new(6)));
 /* 封面并发：全局 32 条，但每个源单独再限 8 条。
@@ -967,6 +970,32 @@ async fn proxy(
     }
     proxy_upstream(manager, session, id, r, method, incoming, MAX_RESOURCE).await
 }
+fn abort_on_idle<S>(
+    stream: S,
+) -> impl futures_util::Stream<Item = std::result::Result<Bytes, std::io::Error>>
+where
+    S: futures_util::Stream<Item = std::result::Result<Bytes, reqwest::Error>>,
+{
+    let stream = Box::pin(stream);
+    futures_util::stream::unfold((stream, false), |(mut stream, finished)| async move {
+        if finished {
+            return None;
+        }
+        match tokio::time::timeout(UPSTREAM_IDLE_TIMEOUT, stream.next()).await {
+            Ok(Some(Ok(chunk))) => Some((Ok(chunk), (stream, false))),
+            Ok(Some(Err(error))) => Some((Err(std::io::Error::other(error)), (stream, true))),
+            Ok(None) => None,
+            Err(_) => Some((
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "上游媒体流空闲超时",
+                )),
+                (stream, true),
+            )),
+        }
+    })
+}
+
 async fn proxy_upstream(
     manager: &Arc<PluginManager>,
     session: &Arc<Session>,
@@ -1035,7 +1064,7 @@ async fn proxy_upstream(
             }
         }
         let cancel = session.cancel.clone();
-        let stream = upstream.bytes_stream();
+        let stream = abort_on_idle(upstream.bytes_stream());
         let body = if method == Method::HEAD {
             Body::empty()
         } else {

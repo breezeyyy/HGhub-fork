@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { IBack, IStar, IStarF, Logo } from "../icons";
 import { pluginError } from "./client";
+import { captureCoverForItem } from "./coverImage";
 import { cardMinFor, cardRatioFor, coverFitFor, ratioCss, useHost } from "./HostContext";
 import { cardDurationKey } from "./cardDurations";
 import { DurationBadge, titleChars, useAssetUrls } from "./MediaCards";
@@ -32,6 +33,7 @@ export default function MediaDetailPage({ pluginId, mediaId, playlistId, coverHi
   const [detail, setDetail] = useState<MediaDetail | null>(null), [error, setError] = useState("");
   const [page, setPage] = useState(0), [selectedList, setSelectedList] = useState(playlistId || "");
   const [moreBusy, setMoreBusy] = useState(false);
+  const [favoriteBusy, setFavoriteBusy] = useState(false);
   const metadataRequest = usePluginRequests();
   /* 换页/换播放列表时盖一层整页加载：卡片是一张张冒出来的，看起来像在逐张重排。 */
   const [switching, setSwitching] = useState(false);
@@ -103,15 +105,25 @@ export default function MediaDetailPage({ pluginId, mediaId, playlistId, coverHi
      几十集的长剧集每集都去拉一段流截帧太费流量，继续用主封面兜底。 */
   const captureFrames = episodes.length > 0 && episodes.length <= 12;
   const favorite = !!entry?.favorite;
-  const toggleFavorite = () => {
-    if (!detail) return;
-    void host.put(pluginId, detail, { favorite: !favorite }).catch(e => setError(pluginError(e)));
+  const toggleFavorite = async () => {
+    if (!detail || favoriteBusy) return;
+    setFavoriteBusy(true);
+    try {
+      if (favorite) { await host.put(pluginId, detail, { favorite: false }); return; }
+      await host.put(pluginId, detail, { favorite: true });
+      if (!entry?.customCover) {
+        void captureCoverForItem(plugin, { id: mediaId, cover: coverAsset }, poster)
+          .then(cover => cover ? host.put(pluginId, detail, { customCover: cover, customCoverIfAbsent: true }) : undefined)
+          .catch(() => undefined);
+      }
+    } catch (e) { setError(pluginError(e)); }
+    finally { setFavoriteBusy(false); }
   };
   return <div className={`hpp-page hpp-detail-page refined-page${isMobile ? " refined-mobile" : ""}`}>
     <header className="hpp-header hpp-detail-page-header">
       <button aria-label="返回" onClick={onBack}><IBack size={21}/></button>
       <h1>作品详情</h1>
-      <button aria-label={favorite ? "取消本地收藏" : "本地收藏"} aria-pressed={favorite} onClick={toggleFavorite}>
+      <button aria-label={favorite ? "取消本地收藏" : "本地收藏"} aria-pressed={favorite} disabled={favoriteBusy} onClick={() => void toggleFavorite()}>
         {favorite ? <IStarF size={21}/> : <IStar size={21}/>}
       </button>
     </header>

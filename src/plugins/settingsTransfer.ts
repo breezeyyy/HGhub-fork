@@ -1,7 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { compareVersions } from "../appUpdates";
 import { pluginCommand, type InstalledPlugin } from "./client";
-import { libraryKey, type LibraryEntry } from "./HostContext";
+import { canonicalPluginId, libraryKey, PLUGIN_ALIASES, type LibraryEntry } from "./HostContext";
+import { coverNeedsRebuild } from "./coverImage";
 import { APP_VERSION } from "../environment";
 
 /**
@@ -223,9 +224,19 @@ export function writeScope(scope: SyncKey[]) {
 
 /** 插件源码单独存一个文件：内容不带时间戳，插件没变时 Git 不会产生新提交。 */
 export const PLUGINS_FILE = "hghub-plugins.json";
+/** 自定义封面单独存一个文件：GitCode 对单个 JSON 请求约 10MB 就拒收，
+    75 张 1280px 封面放进设置文档后整份文档超过 20MB，上传会静默失败。 */
+export const FAVORITES_FILE = "hghub-favorites.json";
+const COVER_CHUNK_CHARS = 2_000_000;
 export interface PluginBundleDoc {
   format: "hghub-plugins-v1";
   plugins: { id: string; name: string; version: string; code: string }[];
+}
+
+export interface FavoriteCoverDoc {
+  format: "hghub-favorites-v1";
+  parts?: number;
+  covers: { pluginId: string; mediaId: string; customCover: string }[];
 }
 
 export async function collectPluginBundle(plugins: InstalledPlugin[]): Promise<PluginBundleDoc> {
@@ -237,6 +248,51 @@ export async function collectPluginBundle(plugins: InstalledPlugin[]): Promise<P
     if (code) items.push({ id: plugin.meta.id, name: plugin.meta.name, version: plugin.meta.version, code });
   }
   return { format: "hghub-plugins-v1", plugins: items };
+}
+
+/** 只收自定义封面，收藏本体留在设置文档里，避免主文档被图片撑到无法上传。 */
+export function collectFavoriteCovers(library: LibraryEntry[]): FavoriteCoverDoc {
+  return {
+    format: "hghub-favorites-v1",
+    covers: library
+      .filter((entry) => entry.favorite && entry.customCover)
+      .map((entry) => ({
+        pluginId: entry.pluginId,
+        mediaId: entry.mediaId,
+        customCover: entry.customCover!,
+      })),
+  };
+}
+
+/** GitCode 按请求体限制大小，单文件拆成多个 2MB 片段；读取端按清单拼回。 */
+export function splitFavoriteCovers(doc: FavoriteCoverDoc): { files: { name: string; content: string }[]; manifest: FavoriteCoverDoc } {
+  const text = JSON.stringify(doc, null, 1);
+  const parts = Math.max(1, Math.ceil(text.length / COVER_CHUNK_CHARS));
+  if (parts === 1) {
+    return { files: [{ name: FAVORITES_FILE, content: text }], manifest: doc };
+  }
+  const files = Array.from({ length: parts }, (_, index) => ({
+    name: `${FAVORITES_FILE}.${index}`,
+    content: text.slice(index * COVER_CHUNK_CHARS, (index + 1) * COVER_CHUNK_CHARS),
+  }));
+  return { files, manifest: { format: "hghub-favorites-v1", parts, covers: [] } };
+}
+
+export function parseFavoriteCovers(text: string | null): Record<string, string> {
+  if (!text) return {};
+  try {
+    const doc = JSON.parse(text) as FavoriteCoverDoc;
+    if (doc?.format !== "hghub-favorites-v1" || !Array.isArray(doc.covers)) return {};
+    return Object.fromEntries(
+      doc.covers
+        .filter((item) => typeof item?.pluginId === "string"
+          && typeof item?.mediaId === "string"
+          && typeof item.customCover === "string")
+        .map((item) => [libraryKey(canonicalPluginId(item.pluginId), item.mediaId), item.customCover]),
+    );
+  } catch {
+    return {};
+  }
 }
 
 /** 解析插件源码文件，返回「插件 ID → 源码」。 */
@@ -345,6 +401,8 @@ export async function collectSettings(
     const proxy = await pluginCommand<unknown>("proxy.get").catch(() => null);
     doc.network = { strict, proxy };
   }
+  /* 封面单独上传（见 FAVORITES_FILE）；这里只留条目本身，避免主文档超出平台请求上限。
+     导出成单文件时没有第二个文件，仍把封面内联进去。 */
   if (scope.includes("favorites")) {
     doc.favorites = library
       .filter((entry) => entry.favorite)
@@ -353,7 +411,7 @@ export async function collectSettings(
         mediaId: entry.mediaId,
         title: entry.item.title,
         item: entry.item,
-        ...(entry.customCover ? { customCover: entry.customCover } : {}),
+        ...(withCode && entry.customCover ? { customCover: entry.customCover } : {}),
       }));
   }
   if (scope.includes("plugins")) {
@@ -380,7 +438,8 @@ export async function collectSettings(
         if (code) snapshot.code = code;
       }
     }
-    doc.plugins = snapshots;
+    /* 已删除的重复源可能仍留在另一台设备的仓库里；本机不再上传旧 ID，避免重新装回来。 */
+    doc.plugins = snapshots.filter(snapshot => !(snapshot.id in PLUGIN_ALIASES));
   }
   return doc;
 }
@@ -431,6 +490,7 @@ export async function applySettings(
   plugins: InstalledPlugin[],
   library: LibraryEntry[] = [],
   codes: Record<string, string> = {},
+  covers: Record<string, string> = {},
 ): Promise<ApplyResult> {
   const applied: SyncKey[] = [];
   const notes: string[] = [];
@@ -487,21 +547,35 @@ export async function applySettings(
     /* 以仓库为准（覆盖式）：仓库里有的补成收藏，仓库里没有的取消收藏，
        这样在任意一台设备上删掉收藏，其它设备同步后也会删掉。
        只在「本机没有 / 不是收藏 / 自定义封面不同」时才写，避免几百条全量重写。 */
-    const remote = new Map(
-      doc.favorites
-        .filter((favorite) => favorite?.pluginId && favorite?.item)
-        .map((favorite) => [libraryKey(favorite.pluginId, favorite.mediaId), favorite]),
-    );
+    const remote = new Map<string, FavoriteEntry>();
+    for (const favorite of doc.favorites) {
+      if (!favorite?.pluginId || !favorite?.item) continue;
+      const pluginId = canonicalPluginId(favorite.pluginId);
+      const key = libraryKey(pluginId, favorite.mediaId);
+      const previous = remote.get(key);
+      if (!previous || (!previous.customCover && favorite.customCover)) {
+        remote.set(key, { ...favorite, pluginId });
+      }
+    }
     let added = 0, removed = 0;
     for (const [key, favorite] of remote) {
       const local = library.find((entry) => libraryKey(entry.pluginId, entry.mediaId) === key);
+      const cover = covers[key] ?? favorite.customCover;
+      if (cover !== undefined) favorite.customCover = cover;
+      /* 旧设备或旧仓库里的缩略图不能覆盖本机已经重建的原图。
+         两边都清晰时仍以仓库为准，保留用户在别的设备主动换封面的能力。 */
+      const preserveCover = !!local?.customCover
+        && local.customCover !== favorite.customCover
+        && !(await coverNeedsRebuild(local.customCover))
+        && await coverNeedsRebuild(favorite.customCover);
+      if (local?.favorite && preserveCover) continue;
       if (local?.favorite && (local.customCover || "") === (favorite.customCover || "")) continue;
       try {
         await pluginCommand("library.put", {
           pluginId: favorite.pluginId,
           item: favorite.item,
           favorite: true,
-          ...(favorite.customCover !== undefined ? { customCover: favorite.customCover } : {}),
+          ...(favorite.customCover !== undefined && !preserveCover ? { customCover: favorite.customCover } : {}),
         });
         if (!local?.favorite) added += 1;
       } catch {
@@ -523,7 +597,8 @@ export async function applySettings(
   if (scope.includes("plugins") && usable.includes("plugins") && doc.plugins) {
     const local = new Map(plugins.map((p) => [p.meta.id, p]));
     let touched = 0;
-    for (const snapshot of doc.plugins) {
+    const snapshots = doc.plugins.filter(snapshot => !(snapshot.id in PLUGIN_ALIASES));
+    for (const snapshot of snapshots) {
       let plugin = local.get(snapshot.id);
       // 本机没有这个来源：带着源码一起装回来
       if (!plugin) {
@@ -581,7 +656,7 @@ export async function applySettings(
       }
       touched += 1;
     }
-    const missing = doc.plugins.length - touched;
+    const missing = snapshots.length - touched;
     if (missing > 0) notes.push(`有 ${missing} 个来源本机未安装且没有源码，已跳过`);
     if (touched) applied.push("plugins");
   }
@@ -591,7 +666,13 @@ export async function applySettings(
 /** 把设置文档和插件源码一起推到仓库。
  *  上传前先读一次远端：同一插件远端版本更高时保留远端版本与源码，
  *  避免手机等旧设备自动上传时把电脑刚升级的插件覆盖回旧版本。 */
-export async function pushToRepo(url: string, token: string, doc: SettingsDoc, plugins: InstalledPlugin[]) {
+export async function pushToRepo(
+  url: string,
+  token: string,
+  doc: SettingsDoc,
+  plugins: InstalledPlugin[],
+  library: LibraryEntry[] = [],
+) {
   let mergedDoc = doc;
   let bundle: Awaited<ReturnType<typeof collectPluginBundle>> | null = null;
   if (doc.scope.includes("plugins")) {
@@ -625,6 +706,12 @@ export async function pushToRepo(url: string, token: string, doc: SettingsDoc, p
   }
   const files = [{ name: SYNC_FILE, content: JSON.stringify(mergedDoc, null, 2) }];
   if (bundle) files.push({ name: PLUGINS_FILE, content: JSON.stringify(bundle, null, 1) });
+  if (doc.scope.includes("favorites")) {
+    const split = splitFavoriteCovers(collectFavoriteCovers(library));
+    /* 清单也写到主文件：读取端先看 parts，再取每一片。 */
+    files.push({ name: FAVORITES_FILE, content: JSON.stringify(split.manifest, null, 1) });
+    files.push(...split.files.filter(file => file.name !== FAVORITES_FILE));
+  }
   return invoke<{ cloned: boolean; branch?: string | null; commit?: string | null }>("settings_git_push", {
     url,
     token,
@@ -634,12 +721,38 @@ export async function pushToRepo(url: string, token: string, doc: SettingsDoc, p
 }
 
 /** 从仓库拉取设置文档，并顺带取出插件源码。插件源码包读取失败时把错误带出去，不再静默当成空。 */
-export async function pullFromRepo(url: string, token: string): Promise<{ doc: SettingsDoc; codes: Record<string, string>; bundleError?: string } | null> {
+export interface PulledSettings {
+  doc: SettingsDoc;
+  codes: Record<string, string>;
+  covers: Record<string, string>;
+  bundleError?: string;
+}
+
+export async function pullFromRepo(url: string, token: string): Promise<PulledSettings | null> {
   const text = await invoke<string | null>("settings_git_pull", { url, token, file: SYNC_FILE });
   if (!text) return null;
   const doc = parseSettingsDoc(text);
   let codes: Record<string, string> = {};
+  let covers: Record<string, string> = {};
   let bundleError = "";
+  if (doc.scope?.includes("favorites")) {
+    try {
+      const coversText = await invoke<string | null>("settings_git_pull", { url, token, file: FAVORITES_FILE });
+      if (coversText) {
+        const manifest = JSON.parse(coversText) as FavoriteCoverDoc;
+        if (manifest.parts && manifest.parts > 1) {
+          const pieces = await Promise.all(Array.from({ length: manifest.parts }, (_, index) =>
+            invoke<string | null>("settings_git_pull", { url, token, file: `${FAVORITES_FILE}.${index}` })));
+          if (pieces.some(piece => piece === null)) throw new Error("封面分片不完整");
+          covers = parseFavoriteCovers(pieces.join(""));
+        } else {
+          covers = parseFavoriteCovers(coversText);
+        }
+      }
+    } catch {
+      /* 旧仓库没有封面文件时仍按文档里的内联封面或本机现有封面处理 */
+    }
+  }
   if (doc.scope?.includes("plugins")) {
     try {
       const bundle = await invoke<string | null>("settings_git_pull", { url, token, file: PLUGINS_FILE });
@@ -648,7 +761,7 @@ export async function pullFromRepo(url: string, token: string): Promise<{ doc: S
       bundleError = e instanceof Error ? e.message : String(e);
     }
   }
-  return { doc, codes, ...(bundleError ? { bundleError } : {}) };
+  return { doc, codes, covers, ...(bundleError ? { bundleError } : {}) };
 }
 
 /** 查询远端仓库状态，用于「最近一次提交」显示。没有令牌时返回 null。 */

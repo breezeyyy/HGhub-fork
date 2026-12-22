@@ -301,18 +301,19 @@ pub async fn settings_git_push(
         token.trim(),
     )
     .await?;
-    // 插件源码是附加文件，失败不回滚主文档（设置本体已经上传成功）
-    if let Some(bundle) = files.iter().find(|f| f.name != files[0].name) {
-        let _ = write_file(
+    /* 插件源码和封面分片都是附加文件。主文档已经上传成功时不再回滚，
+       但任一附加文件失败都必须报出来，不能让调用方把不完整的上传记成成功。 */
+    for extra in &files[1..] {
+        write_file(
             provider,
             &owner,
             &repo,
-            &bundle.name,
-            &bundle.content,
+            &extra.name,
+            &extra.content,
             &message,
             token.trim(),
         )
-        .await;
+        .await?;
     }
     let (commit, commit_at) = latest_commit(provider, &owner, &repo, token.trim()).await;
     Ok(GitStatus { cloned: true, branch: Some(branch), commit, commit_at })

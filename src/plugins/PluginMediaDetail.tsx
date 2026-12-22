@@ -9,6 +9,7 @@ import PluginPlayer from "./PluginPlayer";
 import type { FeedPresentation } from "../components/Feed";
 import type { QualityOption, LineOption } from "../components/QualityMenu";
 import { useAssetUrls } from "./MediaCards";
+import { captureCoverForItem } from "./coverImage";
 import type { Episode, MediaDetail, MediaItem, Page, Playlist } from "./protocol";
 import { WatchBadge, watchLabel, progressList, useObserveWatchCounts, useWorkWatchStatus } from "./WatchBadge";
 import { buildCatalogue, episodeIdentity, observedPlaybackStatus, progressByEpisode, type WatchStatus } from "./watchStatus";
@@ -114,6 +115,7 @@ export default function PluginMediaDetail({ plugin, mediaId, onBack, manage, act
   const attempted = useRef(new Set<string>());
   const sequence = useRef(0), position = useRef(0), refreshed = useRef(false), current = useRef<{ ep: Episode; playlistId?: string } | null>(null);
   const detailRef = useRef<MediaItem | null>(detail || entryItem || null), latestHost = useRef(host); detailRef.current = detail || entryItem || null; latestHost.current = host;
+  const favoriteBusy = useRef(false);
   const session = useRef<PreparedMedia | null>(null), lastSave = useRef(0);
   const failedWhileHidden = useRef(false);
   const transitioning = useRef(false), bufferAhead = useRef(0), playing = useRef(false);
@@ -489,7 +491,21 @@ export default function PluginMediaDetail({ plugin, mediaId, onBack, manage, act
     <button onClick={()=>void host.put(plugin.meta.id,detail,{tracking:!entry?.tracking}).catch(e=>setError(pluginError(e)))}>{entry?.tracking?"取消追更":"追更"}</button>
     {resume&&<button disabled={busy} onClick={()=>{const list=detail.playlists.find(p=>p.id===resume.playlistId),ep=list?.episodes.find(e=>e.id===resume.episodeId);if(list&&ep){setPlaylist(list.id);void play(ep,"play",list.id);}else setError("上次分集暂未加载，请加载对应播放列表后选集。");}}>继续观看 · {Math.floor(resume.positionSec)} 秒</button>}
     {active&&<MediaInteractions plugin={plugin} detail={detail}/>}<button onClick={manage}>管理此插件</button></>:<p>{error||"正在读取作品…"}</p>;
-  const favoriteAction = () => { const item = detail || entryItem; if (item) void host.put(plugin.meta.id,item,{favorite:!entry?.favorite}).catch(e=>setError(pluginError(e))); };
+  const favoriteAction = async () => {
+    const item = detail || entryItem;
+    if (!item || favoriteBusy.current) return;
+    favoriteBusy.current = true;
+    try {
+      if (entry?.favorite) { await host.put(plugin.meta.id, item, { favorite: false }); return; }
+      await host.put(plugin.meta.id, item, { favorite: true });
+      if (!entry?.customCover) {
+        void captureCoverForItem(plugin, item, poster)
+          .then(cover => cover ? host.put(plugin.meta.id, item, { customCover: cover, customCoverIfAbsent: true }) : undefined)
+          .catch(() => undefined);
+      }
+    } catch (e) { setError(pluginError(e)); }
+    finally { favoriteBusy.current = false; }
+  };
   return <div className={`legacy-media-page ${fullPlayback ? "hg-watching" : homePreview ? "hg-discovering" : "hg-detail-entry"}`}>
     {active && !busy && choices?.external && <div className="absolute inset-x-4 top-4 z-50"><ExternalPlayback key={choices.external.url} target={choices.external}/></div>}
     {playbackRequested &&
@@ -505,7 +521,7 @@ export default function PluginMediaDetail({ plugin, mediaId, onBack, manage, act
       qualityBadge={(() => { const s=effectiveChoices?.streams.find(x=>x.index===qualitySelected); return s?.height?`${s.height}P`:(s?.label||undefined); })()}
       episodeLabel={episode?.label||String(episode?.episodeNumber??episode?.index??1)} episodeCount={detail?.episodeCount||entryItem?.episodeCount||currentList?.episodes.length}
       social={detail&&active?<MediaInteractions compact plugin={plugin} detail={detail}/>:undefined}
-      onBack={fullPlayback ? leavePlayback : onBack} favorite={!!entry?.favorite} onFavorite={detail||entryItem?()=>void host.put(plugin.meta.id,(detail||entryItem)!,{favorite:!entry?.favorite}).catch(e=>setError(pluginError(e))):undefined}
+      onBack={fullPlayback ? leavePlayback : onBack} favorite={!!entry?.favorite} onFavorite={detail||entryItem?()=>void favoriteAction():undefined}
       onPreviousEpisode={!busy&&previousEpisode&&!previousEpisode.locked?()=>void advanceEpisode(-1):undefined}
       onNextEpisode={!busy&&((nextEpisode&&!nextEpisode.locked)||(!nextEpisode&&currentList?.next&&plugin.methods.includes('media.listEpisodes')))?()=>void advanceEpisode(1):undefined}
       panels={{detail:detailPanel,episodes:episodesPanel,playback:playbackPanel,comments:plugin.methods.includes("comments.list")?<CommentsPanel embedded plugin={plugin} mediaId={mediaId} episodeId={current.current?.ep.id}/>:undefined}}
@@ -528,7 +544,7 @@ export default function PluginMediaDetail({ plugin, mediaId, onBack, manage, act
       onStopped={()=>{playing.current=false;prefetch.stopWarm();if(transitioning.current || (media?.sessionId!==session.current?.sessionId || media?.version!==session.current?.version))return;progress.pause();void save().catch(e=>setError(pluginError(e)));}}
       onEnded={()=>{if(transitioning.current || (media?.sessionId!==session.current?.sessionId || media?.version!==session.current?.version))return;viewing.current.status="completed";progress.end();void save().catch(()=>{});if(active&&host.prefs.autoNext){if(fullPlayback)void advanceEpisode(1);else presentation.onNext?.();}}} onFailure={failed}/>}
     {detailOpen && detailSettled && !singleEpisode && active && <MediaDetailSheet item={detail || entryItem || null} poster={poster} source={plugin.meta.name} coverRatio={cardRatioFor(host.prefs, plugin.meta.id)}
-      favorite={!!entry?.favorite} onFavorite={favoriteAction} onClose={()=>{setDetailOpen(false);if(!homePreview&&!fullPlayback)onBack?.();}}
+      favorite={!!entry?.favorite} onFavorite={() => void favoriteAction()} onClose={()=>{setDetailOpen(false);if(!homePreview&&!fullPlayback)onBack?.();}}
       onPlay={beginPlayback} busy={busy || !canPlay || !detail || (!media && !currentList?.episodes.some(ep=>!ep.locked) && !currentList?.next)}
       playLabel={busy ? "正在准备…" : episode ? `继续${episode.label || `第 ${episode.index} 集`}` : resume ? "继续观看" : "立即播放"}
       error={error} onRetry={()=>{setError("");setDetailRound(v=>v+1);}}>

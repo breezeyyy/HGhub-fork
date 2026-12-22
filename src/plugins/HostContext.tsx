@@ -213,12 +213,16 @@ export function HostProvider({ children }: { children: React.ReactNode }) {
   const refreshUpdates = useCallback(async () => { setUpdates(await pluginCommand<UpdateState>("updates.state")); }, []);
   useEffect(() => {
     let live = true;
-    // StrictMode can subscribe twice; one host startup operation belongs to this app lifetime.
-    if (!startup.current) startup.current = pluginCommand<UpdateState>("updates.startup", { requestId: crypto.randomUUID() });
-    void startup.current.then(state => { if (live) setUpdates(state); }).catch(e => { if (live) setError(pluginError(e)); });
+    // Defer startup update checks so first-screen render and media startup stay uncontested.
+    const runStartup = () => {
+      if (!startup.current) startup.current = pluginCommand<UpdateState>("updates.startup", { requestId: crypto.randomUUID() });
+      void startup.current.then(state => { if (live) setUpdates(state); }).catch(e => { if (live) setError(pluginError(e)); });
+    };
+    const timer = startup.current ? undefined : window.setTimeout(runStartup, 6000);
+    if (startup.current) runStartup();
     const changed = () => { void refreshUpdates().catch(e => setError(pluginError(e))); };
     window.addEventListener("hpp.updates.changed", changed);
-    return () => { live = false; window.removeEventListener("hpp.updates.changed", changed); };
+    return () => { live = false; if (timer !== undefined) clearTimeout(timer); window.removeEventListener("hpp.updates.changed", changed); };
   }, [refreshUpdates]);
   useEffect(() => {
     if (!updates.policy.autoInstall || !pendingUpdates(updates).length) return;

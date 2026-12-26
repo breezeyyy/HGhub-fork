@@ -32,7 +32,7 @@ export interface MediaItem {
   durationSec?: number; stats?: Partial<Record<"plays" | "hot" | "likes" | "favorites" | "comments", number>>;
   author?: Author; publishedAt?: number; updatedAt?: number; badge?: string; entryEpisodeId?: string;
 }
-export interface Episode { id: string; index: number; season?: number; episodeNumber?: number; label?: string; title?: string; durationSec?: number; airDate?: number; thumbnail?: ImageRef; locked?: boolean; lockReason?: string }
+export interface Episode { id: string; index: number; season?: number; episodeNumber?: number; label?: string; title?: string; durationSec?: number; airDate?: number; thumbnail?: ImageRef; locked?: boolean; lockReason?: string; detailId?: string }
 export interface Playlist { id: string; label?: string; kind?: "main" | "dub" | "extra" | "other"; episodes: Episode[]; next?: string | null }
 export interface MediaDetail extends MediaItem {
   playlists: Playlist[]; seasons?: { number: number; label: string }[];

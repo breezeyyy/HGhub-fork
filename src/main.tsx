@@ -52,3 +52,16 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
     </ErrorBoundary>
   </React.StrictMode>,
 );
+
+/* 回前台 / 重新聚焦 / 网络恢复后清一次连接池：休眠或切后台久了的旧连接可能已半开，
+   继续复用会让起播、缓冲卡到读超时。Rust 侧窗口焦点也会做同样的事，前端这条覆盖安卓等窗口事件缺失的场景。 */
+let lastPoolEvict = 0;
+function evictNetworkPool() {
+  const now = Date.now();
+  if (now - lastPoolEvict < 2500) return;
+  lastPoolEvict = now;
+  invoke("evict_network_pool").catch(() => {});
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) evictNetworkPool(); });
+window.addEventListener("focus", evictNetworkPool);
+window.addEventListener("online", evictNetworkPool);

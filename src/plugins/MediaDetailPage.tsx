@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { IBack, IStar, IStarF, Logo } from "../icons";
-import { pluginError } from "./client";
+import { pluginError, type InstalledPlugin } from "./client";
+import { cardRoute } from "./cardRoute";
 import { captureCoverForItem } from "./coverImage";
 import { cardMinFor, cardRatioFor, coverFitFor, ratioCss, useHost } from "./HostContext";
 import { cardDurationKey } from "./cardDurations";
@@ -19,14 +20,15 @@ import type { Episode, ImageRef, MediaDetail, MediaItem, Page, Playlist } from "
 import "./watch-status.css";
 
 type Open = (pluginId: string, mediaId: string, start?: { playlistId: string; episodeId: string }) => void;
+type OpenDetail = (pluginId: string, mediaId: string, cover?: ImageRef) => void;
 
 /**
  * 多集作品的新详情页：整页取代过去的详情弹窗。
  * 头部是原来的简介/收藏/评分，下面把「集数按钮」换成作品卡片——
  * 和首页/分类卡片一样支持静音预览、看过角标，点开按指定集起播。
  */
-export default function MediaDetailPage({ pluginId, mediaId, playlistId, coverHint, onBack, open, active }: {
-  pluginId: string; mediaId: string; playlistId?: string; coverHint?: ImageRef; onBack: () => void; open: Open; active: boolean;
+export default function MediaDetailPage({ pluginId, mediaId, playlistId, coverHint, onBack, open, openDetail, active }: {
+  pluginId: string; mediaId: string; playlistId?: string; coverHint?: ImageRef; onBack: () => void; open: Open; openDetail?: OpenDetail; active: boolean;
 }) {
   const host = useHost(), app = useStore(), request = usePluginRequests();
   const plugin = host.sources.find(p => p.meta.id === pluginId);
@@ -135,21 +137,21 @@ export default function MediaDetailPage({ pluginId, mediaId, playlistId, coverHi
             <img src={poster} alt=""/>
           </> : <Logo size={36}/>}
         </div>
-        <div>
+        <div className="hg-detail-copy">
           <h2>{detail?.title || entry?.item.title || "正在读取作品…"}</h2>
           <p>{[detail?.year || entry?.item.year, detail?.episodeCount || entry?.item.episodeCount ? `共 ${detail?.episodeCount || entry?.item.episodeCount} 集` : "", plugin?.meta.name].filter(Boolean).join(" · ")}</p>
           {detail?.score !== undefined && <strong className="hg-detail-score">★ {detail.score.toFixed(1)} <small>分</small></strong>}
           <div className="hg-detail-tags">{detail?.tags?.map(tag => <span key={tag}>{tag}</span>)}</div>
         </div>
+        {(detail?.description || entry?.item.description) && <p className="hg-synopsis">{detail?.description || entry?.item.description}</p>}
       </section>
-      <div className="hg-synopsis"><p>{detail?.description || entry?.item.description || "暂无简介"}</p></div>
       {error && <div role="alert" className="hg-detail-error"><p>{error}</p></div>}
       {(detail?.playlists.length || 0) > 1 && <nav className="hpp-playlists" aria-label="播放列表">
         {detail!.playlists.map(p => <button key={p.id} aria-pressed={p.id === list?.id} className={p.id === list?.id ? "selected" : ""}
           onClick={() => goList(p.id)}>{p.label || p.id}</button>)}
       </nav>}
       {!!episodes.length && <section className="hg-detail-episodes">
-        <div className="hpp-section-title"><h3>选集</h3><span>{detail?.episodeCount || episodes.length} 集</span></div>
+        <div className="hpp-section-title"><h3>选集</h3><span>{episodes.length} 集{canLoadMore && "已加载"}</span></div>
         {maxPage > 0 && <div className="hg-episode-ranges" aria-label="分集范围">{Array.from({ length: maxPage + 1 }, (_, i) =>
           <button key={i} aria-pressed={page === i} onClick={() => goPage(i)}>{i * perPage + 1}–{Math.min((i + 1) * perPage, episodes.length)}</button>)}</div>}
         {/* 换页时用分类页同款的卡片占位，而不是整屏模糊遮罩 */}
@@ -161,7 +163,7 @@ export default function MediaDetailPage({ pluginId, mediaId, playlistId, coverHi
                 episode={episode} page={page * perPage + index + 1} item={detail!}
                 fallbackPoster={poster} fit={fit} allowCapture={captureFrames} preview={detail!.preview}
                 status={states.get(episodeIdentity(catalogue ?? undefined, list!.id, episode.id))}
-                active={active}
+                active={active} plugin={plugin} openDetail={openDetail}
                 open={open} />)}
           </div>
           {switching && <div className="hpp-preview-skeleton hg-episode-skeleton" data-ratio={cardRatio} role="status" aria-label="正在加载分集">
@@ -170,7 +172,7 @@ export default function MediaDetailPage({ pluginId, mediaId, playlistId, coverHi
         </div>
       </section>}
       {canLoadMore && <button className="hg-load-episodes" disabled={moreBusy} onClick={() => void loadMore()}>{moreBusy ? "加载中…" : `加载更多分集（已加载 ${episodes.length} 集）`}</button>}
-      {!episodes.length && !!detail && <p className="hpp-muted">这个来源没有提供可播放的分集。</p>}
+      {!episodes.length && !!detail && !canLoadMore && <p className="hpp-muted" role="status">这个来源没有提供可播放的分集。</p>}
     </div></div>
   </div>;
 }
@@ -190,11 +192,13 @@ function useEpisodeFrame(enabled: boolean, key: string | null, load: () => Promi
   return frame;
 }
 
-function EpisodeCard({ pluginId, mediaId, playlistId, episode, page, item, fallbackPoster, fit, allowCapture, preview, status, active, open }: {
+function EpisodeCard({ pluginId, mediaId, playlistId, episode, page, item, fallbackPoster, fit, allowCapture, preview, status, active, plugin, openDetail, open }: {
   pluginId: string; mediaId: string; playlistId: string; episode: Episode; page: number; item: MediaItem;
-  fallbackPoster: string; fit: "cover" | "contain"; allowCapture: boolean; preview?: ImageRef; status?: WatchStatus; active: boolean; open: Open;
+  fallbackPoster: string; fit: "cover" | "contain"; allowCapture: boolean; preview?: ImageRef; status?: WatchStatus; active: boolean;
+  plugin?: InstalledPlugin; openDetail?: OpenDetail; open: Open;
 }) {
-  const [previewing, setPreviewing] = useState(false), [failed, setFailed] = useState(false);
+  const [previewing, setPreviewing] = useState(false), [failed, setFailed] = useState(false), [checking, setChecking] = useState(false);
+  const [nested, setNested] = useState(false);
   const press = useCardPress();
   // 全局停预览（进播放页、换页签、换片源）时把状态收回来，否则卡片会停在「预览中」但画面是黑的
   useEffect(() => {
@@ -231,16 +235,29 @@ function EpisodeCard({ pluginId, mediaId, playlistId, episode, page, item, fallb
   const cover = urls[0] || frame || fallbackPoster;
   const label = episode.label || (episode.episodeNumber !== undefined ? `第 ${episode.episodeNumber} 集` : `第 ${page} 集`);
   const play = () => open(pluginId, mediaId, { playlistId, episodeId: episode.id });
-  const click = () => {
-    if (press.blocked()) return;
+  /* 合集/榜单里的条目可能又是另一个多集详情页（如「年度大瓜汇总」）：先查目标详情，
+     是多集就直接压入下一级详情页（不预览片段），可以逐层嵌套；单集仍走预览→播放。 */
+  const nestedTarget = !!episode.detailId && episode.detailId !== mediaId;
+  const click = async () => {
+    if (press.blocked() || checking) return;
     if (previewing) { setPreviewing(false); play(); return; }
+    if (nestedTarget && openDetail) {
+      setChecking(true);
+      const route = await cardRoute(plugin, { id: episode.detailId!, title: episode.title || label } as MediaItem).catch(() => "preview" as const);
+      setChecking(false);
+      if (route === "detail") {
+        setNested(true);
+        openDetail(pluginId, episode.detailId!, episode.thumbnail);
+        return;
+      }
+    }
     if (failed || episode.locked) { play(); return; }
     setPreviewing(true);
   };
-  return <button ref={cardRef} className="hpp-media-card hg-episode-card" disabled={episode.locked} title={episode.lockReason || episode.title || label}
-    aria-label={previewing ? `${label} · 预览中，再次点击播放` : `${label} · 点击预览，再点播放`}
+  return <button ref={cardRef} className="hpp-media-card hg-episode-card" disabled={episode.locked} title={episode.lockReason || (nestedTarget ? `${episode.title || label} · 打开合集详情` : episode.title || label)} aria-busy={checking || undefined}
+    aria-label={checking ? `${label} · 正在读取详情` : nested ? `${label} · 合集详情` : previewing ? `${label} · 预览中，再次点击播放` : nestedTarget ? `${label} · 点击查看合集详情` : `${label} · 点击预览，再点播放`}
     {...press.bind({ pluginId, item, coverSrc: cover || "", play })}
-    onClick={click}>
+    onClick={() => void click()}>
     <div className="hpp-poster" data-fit={fit}>
       {fit === "contain" && cover && <img src={cover} alt="" aria-hidden="true" className="hg-cover-fill"/>}
       <span>{titleChars(label)}</span>

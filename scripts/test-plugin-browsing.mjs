@@ -1,4 +1,4 @@
-import { openRecommendations, selectCategorySource } from "./frontend-navigation.mjs";
+import { chooseDropdown, openRecommendations, selectCategorySource } from "./frontend-navigation.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -16,9 +16,8 @@ export async function testPluginBrowsing({ page, dispatch, root, output, report,
   }
   await page.reload();
   await selectCategorySource(page,names[0]);
-  const tabs = page.getByRole("navigation", {name:"分类片源"});
-  for (const name of names) await tabs.getByRole("button", { name, exact: true }).waitFor();
-  await tabs.getByRole("button", { name: names[0], exact: true }).click();
+  const sources = page.locator('.category-tree-source[data-tree-parent="__all__"]');
+  for (const name of names) await sources.getByText(name, { exact: true }).waitFor();
   await page.getByRole("button", { name: /分页影院甲 · 分类默认 · 0/ }).waitFor();
   await page.locator(".legacy-category-heading").first().click();
   const scrollToBottom = async () => { await page.locator(".hpp-media-card:visible, .legacy-search-poster:visible").first().waitFor(); await page.locator(".hpp-more:visible").last().scrollIntoViewIfNeeded(); };
@@ -33,8 +32,8 @@ export async function testPluginBrowsing({ page, dispatch, root, output, report,
   const catalogCalls = (await call(ids[0])).filter(c => c.method === "catalog.list");
   assert.equal(catalogCalls.filter(c => c.args.cursor === "opaque:second").length, 2);
   assert.equal(catalogCalls.filter(c => c.args.cursor === "opaque:third").length, 1);
-  await page.getByLabel("分类排序", { exact: true }).selectOption("slow");
-  await page.getByLabel("分类排序", { exact: true }).selectOption("fast");
+  await chooseDropdown(page.getByLabel("分类排序", { exact: true }), "slow");
+  await chooseDropdown(page.getByLabel("分类排序", { exact: true }), "fast");
   await page.getByRole("button", { name: /分类fast · 0/ }).waitFor();
   assert.equal(await page.getByRole("button", { name: /分类slow/ }).count(), 0);
   await page.getByLabel("2026", { exact: true }).check();
@@ -78,7 +77,7 @@ export async function testPluginBrowsing({ page, dispatch, root, output, report,
   await scrollToBottom(); await page.getByRole("alert").filter({ hasText: "重复分页游标" }).waitFor();
   assert.equal(await page.locator(".hpp-media-card:visible").count(), 23);
   await rail.getByRole("button", { name: "分类", exact: true }).click();
-  await tabs.getByRole("button", { name: names[0], exact: true }).click();
+  await sources.getByText(names[0], { exact: true }).click();
   await page.getByRole("button", { name: /分页影院甲 · 分类默认 · 0/ }).waitFor();
   assert.equal((await call(ids[0])).filter(c => c.method === "catalog.getCategories").length, metadataCalls, "Fulfilled category metadata is cached for the plugin revision");
   const revised = template.replaceAll("__PLUGIN_ID__", ids[0]).replaceAll("__PLUGIN_NAME__", names[0]).replace("分页短剧", "修订后的分类");

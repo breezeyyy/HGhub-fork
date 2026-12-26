@@ -6,7 +6,7 @@
 .hpp-header p{opacity:.55;line-height:1.6}
 .hpp-content{max-width:none;width:100%;padding:10px 24px 36px}
 .hpp-page button{border-radius:7px}
-.hpp-page button:active{transform:scale(.98)}
+.hpp-page button:enabled:active{opacity:.8}
 .hpp-page input[type=checkbox],.hpp-page input[type=radio]{accent-color:var(--p-primary)}
 .hpp-page button:focus-visible,.hpp-source-picker button:focus-visible{outline:2px solid var(--p-primary);outline-offset:3px}
 .hpp-source-tabs{gap:6px}
@@ -148,7 +148,7 @@
 .is-immersive .hpp-playback-options{position:absolute;z-index:5;right:24px;bottom:138px;max-width:260px;padding:6px;margin:0;opacity:.65}
 .is-immersive .hpp-playback-options>button{font-size:10px;background:#ffffff12;color:#fff}
 .is-immersive .hpp-playback-options>div:empty{display:none}
-.is-immersive .hpp-playback-options:has(select){background:#141519ed;border:1px solid #fff2;border-radius:8px;opacity:1;padding:10px;font-size:11px}
+.is-immersive .hpp-playback-options:has(.hg-dropdown){background:#141519ed;border:1px solid #fff2;border-radius:8px;opacity:1;padding:10px;font-size:11px}
 .is-immersive .hpp-now-playing{position:absolute;bottom:103px;left:26px;right:95px;z-index:3;pointer-events:none;text-shadow:0 2px 10px #0008}
 .hpp-now-playing small{font-size:11px;color:#ffffffa6}
 .hpp-now-playing h2{font-size:21px;font-weight:650;margin:7px 0 12px;max-width:650px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}

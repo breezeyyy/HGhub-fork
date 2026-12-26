@@ -1,3 +1,4 @@
+import Dropdown from "../components/Dropdown";
 import { useEffect, useRef, useState } from "react";
 import { pluginError, releaseMedia, type InstalledPlugin, type PlaybackChoices, type PreparedMedia } from "./client";
 import { initialPlaybackSelection, rememberPlaybackSelection, type PlaybackSelection } from "./playbackSelection";
@@ -84,6 +85,8 @@ export default function ContentPlayer({ plugin, action, contentId, active = true
 function ContentPlaybackOptions({ label, choices, disabled, server, stream }: {
   label: string; choices: PlaybackChoices; disabled: boolean; server: (id: string) => void; stream: (index: number) => void;
 }) {
-  return <div>{choices.servers.length > 1 && <label>{label}播放线路<select aria-label={`${label}播放线路`} disabled={disabled} value={choices.serverId || ""} onChange={e => server(e.target.value)}><option value="">插件默认</option>{choices.servers.map(s => <option key={s.id} value={s.id}>{s.label || s.id}</option>)}</select></label>}
-    {choices.streams.length > 1 && <label>{label}播放流<select aria-label={`${label}播放流`} disabled={disabled} value={choices.streamIndex} onChange={e => stream(Number(e.target.value))}>{choices.streams.map(s => <option key={s.index} value={s.index}>{s.label || `${s.height ? `${s.height}p · ` : ""}${s.format || s.kind || "播放流"}`}</option>)}</select></label>}</div>;
+  return <div>{choices.servers.length > 1 && <label>{label}播放线路<Dropdown label={label+"播放线路"} disabled={disabled} value={choices.serverId || ""} onChange={server}
+      options={[{value:"",label:"插件默认"}, ...choices.servers.map(s => ({value:s.id, label:s.label || s.id}))]}/></label>}
+    {choices.streams.length > 1 && <label>{label}播放流<Dropdown label={label+"播放流"} disabled={disabled} value={choices.streamIndex} onChange={stream}
+      options={choices.streams.map(s => ({value:s.index, label:s.label || (s.height ? s.height+"p · " : "")+(s.format || s.kind || "播放流")}))}/></label>}</div>;
 }

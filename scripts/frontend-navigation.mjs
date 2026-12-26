@@ -1,6 +1,13 @@
+export async function chooseDropdown(trigger, value) {
+  await trigger.click();
+  await trigger.page().getByRole("listbox").locator("button[value=" + JSON.stringify(value) + "]").click();
+}
+
 export async function selectCategorySource(page, name) {
   await page.getByRole("navigation", { name: "主导航" }).getByRole("button", { name: "分类", exact: true }).click();
-  await page.getByRole("navigation", { name: "分类片源" }).getByRole("button", { name, exact: true }).click();
+  const all = page.locator('.category-tree-group[data-tree-id="__all__"]');
+  if (await all.getAttribute("aria-expanded") === "false") await all.click();
+  await page.locator('.category-tree-source[data-tree-parent="__all__"]').getByText(name, { exact: true }).click();
 }
 export async function openRecommendations(page, name) {
   await selectCategorySource(page, name);

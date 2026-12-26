@@ -406,6 +406,7 @@ fn episode(v: Value, http: bool) -> Result<Value> {
             "thumbnail",
             "locked",
             "lockReason",
+            "detailId",
         ],
     );
     if let Some(v) = o.remove("thumbnail") {
@@ -428,6 +429,15 @@ fn episode(v: Value, http: bool) -> Result<Value> {
     }
     for k in ["label", "title", "lockReason"] {
         text(&mut o, k, 200)?;
+    }
+    if let Some(v) = o.get("detailId") {
+        if !v.is_string() || v.as_str().is_none_or(|s| s.trim().is_empty()) {
+            return Err(PluginError::internal("detailId 必须为非空字符串"));
+        }
+    }
+    if let Some(v) = o.get_mut("detailId") {
+        let trimmed = v.as_str().unwrap_or("").chars().take(200).collect::<String>();
+        *v = Value::String(trimmed);
     }
     if o.get("locked").is_some_and(|v| !v.is_boolean()) {
         return Err(PluginError::internal("locked 必须为布尔值"));

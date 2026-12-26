@@ -131,7 +131,14 @@ impl Network {
         }
         let mut response = tokio::select! {
             _ = cancel.cancelled() => return Err(PluginError::cancelled()),
-            value = request.send() => value.map_err(|e| PluginError::new("NETWORK", crate::proxy::connection_error(&e)))?,
+            value = request.send() => value.map_err(|e| {
+                // HTTP/2 连接被对端断开时，连接级错误会先冒在 send 上而不是读体时；
+                // 同样记下来源改用 HTTP/1.1，下一跳请求不再撞坏连接。
+                if crate::network::pool::h2_allowed(Some(host)) && !e.is_timeout() && !e.is_connect() {
+                    crate::network::pool::mark_h2_blocked(host);
+                }
+                PluginError::new("NETWORK", crate::proxy::connection_error(&e))
+            })?,
         };
         if self.receive_cookies(
             &outgoing.target,

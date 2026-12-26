@@ -405,7 +405,8 @@ impl Network {
             return Err(PluginError::cancelled());
         }
         let origin_guard = pool::validate_target(target, self.strict(), cancel).await?;
-        Ok((pool::shared_client(self.strict())?, origin_guard))
+        let allow_h2 = pool::h2_allowed(target.host_str());
+        Ok((pool::shared_client(self.strict(), allow_h2)?, origin_guard))
     }
     pub async fn request(
         &self,
@@ -662,9 +663,17 @@ impl Network {
                 )
                 .await?;
             let mut meta = json!({"status":resp.status.as_u16(),"ok":resp.status.is_success(),"url":resp.url.as_str(),"headers":{},"setCookies":[],"fromCache":false});
-            for (k, v) in &resp.headers {
-                if let Ok(s) = v.to_str() {
-                    meta["headers"][k.as_str()] = json!(s);
+            /* 同名响应头（vary / www-authenticate / link 等）可能有多个值，逐个覆盖会丢掉前面的；
+               按 HTTP 语义用 ", " 拼起来，和上游实现保持一致。set-cookie 仍单独按数组返回。 */
+            for key in resp.headers.keys() {
+                let values = resp
+                    .headers
+                    .get_all(key)
+                    .iter()
+                    .filter_map(|v| v.to_str().ok())
+                    .collect::<Vec<_>>();
+                if !values.is_empty() {
+                    meta["headers"][key.as_str()] = json!(values.join(", "));
                 }
             }
             meta["setCookies"] = json!(resp

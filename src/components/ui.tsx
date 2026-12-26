@@ -17,7 +17,7 @@ export function Avatar({ hue = 250, icon, name, size = 40, ring = false, classNa
 }
 
 /* ——— 底部弹层 ——— */
-export function Sheet({ open, onClose, children, z = "z-40" }: { open: boolean; onClose: () => void; children: React.ReactNode; z?: string }) {
+export function Sheet({ open, onClose, children, z = "z-40", side = false }: { open: boolean; onClose: () => void; children: React.ReactNode; z?: string; side?: boolean }) {
   const [render, setRender] = useState(open);
   useEffect(() => {
     if (open) setRender(true);
@@ -28,11 +28,26 @@ export function Sheet({ open, onClose, children, z = "z-40" }: { open: boolean; 
     <div className={`absolute inset-0 ${z}`}>
       <div className={`absolute inset-0 ${open ? "a-fade" : "opacity-0 transition-opacity duration-200"}`}
         style={{ background: "rgba(0,0,0,.55)" }} onClick={onClose} />
-      <div className={`absolute bottom-0 inset-x-0 bg-s2 elev-3 overflow-hidden ${open ? "a-sheet" : "a-sheet-out"}`}
-        style={{ paddingBottom: "var(--sab, 0px)", borderTopLeftRadius: "var(--r-lg)", borderTopRightRadius: "var(--r-lg)" }}>
-        <div className="pt-3 pb-1 flex justify-center"><div className="w-8 h-1 rounded-full bg-dim/70" /></div>
-        {children}
-      </div>
+      {side ? (
+        /* 横屏全屏：面板改成右侧抽屉，从右往左滑出，左侧继续露出视频，不再用底栏遮掉大半画面。 */
+        <div className={`hg-sheet-side absolute top-0 right-0 bottom-0 bg-s2 elev-3 overflow-hidden flex flex-col ${open ? "a-sheet-side" : "a-sheet-side-out"}`}
+          style={{
+            width: "min(360px, 44vw)", minWidth: 280,
+            paddingTop: "max(env(safe-area-inset-top), 6px)",
+            paddingBottom: "max(env(safe-area-inset-bottom), 6px)",
+            paddingRight: "env(safe-area-inset-right, 0px)",
+            borderTopLeftRadius: "var(--r-lg)", borderBottomLeftRadius: "var(--r-lg)",
+            boxShadow: "-18px 0 48px rgba(0,0,0,.42), inset 1px 0 0 rgba(255,255,255,.06)",
+          }}>
+          {children}
+        </div>
+      ) : (
+        <div className={`absolute bottom-0 inset-x-0 bg-s2 elev-3 overflow-hidden ${open ? "a-sheet" : "a-sheet-out"}`}
+          style={{ paddingBottom: "var(--sab, 0px)", borderTopLeftRadius: "var(--r-lg)", borderTopRightRadius: "var(--r-lg)" }}>
+          <div className="pt-3 pb-1 flex justify-center"><div className="w-8 h-1 rounded-full bg-dim/70" /></div>
+          {children}
+        </div>
+      )}
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import { openRecommendations, installedTab, importTab, playerPanel, chooseEpisode } from "./frontend-navigation.mjs";
+import { chooseDropdown, openRecommendations, installedTab, importTab, playerPanel, chooseEpisode } from "./frontend-navigation.mjs";
 // Windows integration: real Rust/QuickJS + real React + Edge media decoding.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -126,13 +126,13 @@ try {
   await page.getByRole("button", { name: /合成影像/ }).click(); await page.waitForFunction(() => document.querySelector('video')?.currentTime > 0.2);
   await chooseEpisode(page, '普通视频'); await page.waitForFunction(() => document.querySelector("video")?.currentTime > 0.5);
   await page.evaluate(() => { document.querySelector("video").currentTime = 3; }); await page.waitForFunction(() => document.querySelector("video")?.currentTime > 3.2);
-  await page.getByLabel("源播放流", { exact: true }).selectOption("1");
+  await chooseDropdown(page.getByLabel("源播放流", { exact: true }), "1");
   await page.waitForFunction(() => document.querySelector('[aria-label="源播放流"]')?.value === "1" && !document.querySelector('[aria-label="源播放流"]').disabled);
   await page.waitForFunction(() => document.querySelector("video")?.currentTime > 3);
-  await page.getByLabel("源播放线路", { exact: true }).selectOption("source-backup");
+  await chooseDropdown(page.getByLabel("源播放线路", { exact: true }), "source-backup");
   await page.waitForFunction(() => document.querySelector('[aria-label="源播放线路"]')?.value === "source-backup" && !document.querySelector('[aria-label="源播放线路"]').disabled);
   await page.waitForFunction(() => document.querySelector("video")?.currentTime > 3);
-  assert.equal(await page.getByLabel("源播放线路", { exact: true }).inputValue(), "source-backup");
+  assert.equal(await page.getByLabel("源播放线路", { exact: true }).getAttribute("value"), "source-backup");
   await page.screenshot({ path: join(output, "playback-options.png") });
   // Simulate fatal decoder errors while keeping all media synthetic and deterministic.
   await page.evaluate(() => document.querySelector("video").dispatchEvent(new Event("error")));
@@ -144,7 +144,7 @@ try {
   report.passed.push("A fatal playback failure refreshes once, tries each remaining candidate once, then stops without a retry loop");
   report.passed.push("Search through native HTTP, provider-protected cover, settings reinitialization, detail, progressive decode and seek");
   await chooseEpisode(page, 'HLS 清单'); await page.waitForFunction(() => document.querySelector("video")?.currentTime > 0.5);
-  assert.equal(await page.getByLabel("源播放线路", { exact: true }).inputValue(), "source-backup");
+  assert.equal(await page.getByLabel("源播放线路", { exact: true }).getAttribute("value"), "source-backup");
   await page.screenshot({ path: join(output, "hls-playing.png") }); report.passed.push("Actual HLS playback through rewritten init segment and media fragment");
   await page.getByRole("button", { name: "刷新播放", exact: true }).click(); await page.waitForFunction(() => document.querySelector("video")?.currentTime > 0.5);
   const choiceResolver = `export const meta={id:"fixture.selection-resolver",name:"选择测试解析器",kind:"resolver",matches:["127.0.0.1"],version:"1.0.0",protocol:1,allowInsecureHttp:true,defaultHeaders:{"X-Fixture-Token":"local-fixture"}};
@@ -160,23 +160,23 @@ try {
   await page.evaluate(() => window.dispatchEvent(new Event("hpp.changed")));
   await chooseEpisode(page, '解析器播放');
   await page.waitForFunction(() => document.querySelector("video")?.currentTime > 0.5);
-  await page.getByLabel("解析器播放流", { exact:true }).selectOption("1");
+  await chooseDropdown(page.getByLabel("解析器播放流", { exact:true }), "1");
   await page.waitForFunction(() => document.querySelector('[aria-label="解析器播放流"]')?.value === "1" && !document.querySelector('[aria-label="解析器播放流"]').disabled);
   await page.waitForFunction(() => document.querySelector("video")?.currentTime > 0.5);
-  await page.getByLabel("解析器播放线路", { exact:true }).selectOption("resolver-backup");
+  await chooseDropdown(page.getByLabel("解析器播放线路", { exact:true }), "resolver-backup");
   await page.waitForFunction(() => document.querySelector('[aria-label="解析器播放线路"]')?.value === "resolver-backup" && !document.querySelector('[aria-label="解析器播放线路"]').disabled);
   await page.waitForFunction(() => document.querySelector("video")?.currentTime > 0.5);
-  assert.equal(await page.getByLabel("源播放线路", { exact:true }).inputValue(), "source-backup");
+  assert.equal(await page.getByLabel("源播放线路", { exact:true }).getAttribute("value"), "source-backup");
   await page.getByRole("button", { name:"刷新播放", exact:true }).click();
   await page.waitForFunction(() => document.querySelector("video")?.currentTime > 0.5);
-  assert.equal(await page.getByLabel("解析器播放线路", { exact:true }).inputValue(), "resolver-backup");
+  assert.equal(await page.getByLabel("解析器播放线路", { exact:true }).getAttribute("value"), "resolver-backup");
   const selectedServers = await page.evaluate(() => JSON.parse(localStorage.getItem("hpp.playback.servers")));
   assert.equal(selectedServers[JSON.stringify(["source","fixture.local"])], "source-backup");
   assert.equal(selectedServers[JSON.stringify(["resolver","fixture.selection-resolver"])], "resolver-backup");
   await page.screenshot({path:join(output,"resolver-playback-options.png")});
   await chooseEpisode(page, '备用流测试');
   await page.getByRole("alert").filter({hasText:"当前播放器尚不支持该媒体格式"}).waitFor();
-  await page.getByLabel("源播放流",{exact:true}).selectOption("1");
+  await chooseDropdown(page.getByLabel("源播放流",{exact:true}), "1");
   await page.waitForFunction(() => document.querySelector("video")?.currentTime > 0.5);
   report.passed.push("An unsupported first candidate keeps the host-owned stream selector available so another candidate can be played");
   report.passed.push("Source and resolver server controls use separate IDs, resolver candidate streams play, and refresh retains both stages' selections");
@@ -236,7 +236,7 @@ try {
   await page.locator('.legacy-category-heading').first().click();
   await page.getByLabel("2026", { exact: true }).check();
   await page.getByRole("button", { name: /筛选后的虚构短剧/ }).waitFor();
-  await page.getByLabel("分类排序", { exact: true }).selectOption("latest");
+  await chooseDropdown(page.getByLabel("分类排序", { exact: true }), "latest");
   await page.getByText("最新", { exact: true }).last().waitFor();
   await page.screenshot({ path: join(output, "plugin-category.png") });
   const searchRules = await page.evaluate(async () => {
@@ -304,7 +304,7 @@ try {
   assert(await formPlugin.getByRole("button", { name: "完成登录", exact: true }).isDisabled());
   await formPlugin.getByLabel("邮箱", { exact: true }).fill("viewer@example.com");
   await formPlugin.getByLabel("验证数字", { exact: true }).fill("12.5");
-  await formPlugin.getByLabel("区域", { exact: true }).selectOption("local");
+  await chooseDropdown(formPlugin.getByLabel("区域", { exact: true }), "local");
   await formPlugin.getByLabel("短信码", { exact: true }).fill("123456");
   await formPlugin.getByLabel("图形验证码", { exact: true }).fill("HGhub");
   await page.screenshot({ path: join(output, "forms-multistep.png") });

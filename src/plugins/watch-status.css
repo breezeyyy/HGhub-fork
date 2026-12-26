@@ -1,15 +1,14 @@
-/* 卡片角标：贴在封面上，两种主题下都用深底白字，靠模糊底衬托可读性。 */
+/* 卡片角标：贴在封面上，两种主题下都用深底白字，避免每张卡片单独模糊。 */
 .hg-watch-badge {
   display: inline-block;
   padding: 2px 5px;
   border-radius: 4px;
-  background: rgba(12, 15, 20, .72);
+  background: rgba(9, 12, 18, .86);
   color: #fff;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
   line-height: 1.25;
   white-space: nowrap;
-  backdrop-filter: blur(6px);
 }
 .hg-watch-badge[data-watch-status="completed"] {
   background: #216144;
@@ -45,15 +44,14 @@
   bottom: 6px;
   padding: 2px 5px;
   border-radius: 4px;
-  background: rgba(12, 15, 20, .72);
+  background: rgba(9, 12, 18, .86);
   color: #fff;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
   line-height: 1.25;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
   text-shadow: 0 1px 2px #0007;
-  backdrop-filter: blur(6px);
 }
 /* 特别篇这类长标签：字号缩小一档，避免四个字撑破格子。 */
 .hg-episode-picker .hpp-episodes.hpp-episodes-labeled button,

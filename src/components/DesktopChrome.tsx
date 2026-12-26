@@ -57,7 +57,7 @@ export function DesktopTitleBar({ collapsed, onToggle }: { collapsed: boolean; o
         <Logo size={24} />
         <span>HG<span className="win-wordmark-light">hub</span></span>
       </div>
-      <button className="win-caption-tool" aria-label={collapsed ? "展开侧栏" : "收起侧栏"} onClick={onToggle}>
+      <button className="win-caption-tool" aria-expanded={!collapsed} aria-label={collapsed ? "展开侧栏" : "收起侧栏"} onClick={onToggle}>
         <ISidebar size={17} strokeWidth={1.7} />
       </button>
       <div className="win-drag-region" data-tauri-drag-region />
@@ -96,9 +96,9 @@ export function DesktopRail({ collapsed, extra }: { collapsed: boolean; extra?: 
     <nav className={`win-sidebar ${collapsed ? "is-compact" : ""}`} aria-label="主导航">
       <div className="win-sidebar-inner">
         <button className={`win-search-launch ${onTab("search") ? "is-selected" : ""}`}
-          onClick={() => setTab("search")} aria-label="搜索">
+          onClick={() => setTab("search")} aria-label="搜索" aria-keyshortcuts="/" aria-current={onTab("search") ? "page" : undefined} title="搜索 (/)">
           <ISearch size={19} strokeWidth={1.7} />
-          <span className="win-nav-copy">搜索你感兴趣的</span>
+          <span className="win-nav-copy">搜索作品</span>
           <kbd className="win-nav-key">/</kbd>
         </button>
         <div className="win-nav-items">
@@ -107,7 +107,7 @@ export function DesktopRail({ collapsed, extra }: { collapsed: boolean; extra?: 
               const label = id === "home" ? "首页" : "分类";
               const Icon = id === "home" ? IHome : IGrid, Filled = id === "home" ? IHomeF : IGridF;
               return (
-                <button key={id} aria-current={onTab(id) ? "page" : undefined}
+                <button key={id} aria-label={label} title={collapsed ? label : undefined} aria-current={onTab(id) ? "page" : undefined}
                   className={`win-nav-item ${onTab(id) ? "is-selected" : ""}`}
                   onClick={() => setTab(id)}>
                   <span className="win-nav-symbol">{onTab(id) ? <Filled size={21} /> : <Icon size={21} strokeWidth={1.7} />}</span>
@@ -117,7 +117,7 @@ export function DesktopRail({ collapsed, extra }: { collapsed: boolean; extra?: 
             }
             const isPlugins = id === "plugins";
             return (
-              <button key={id} className={`win-nav-item ${railPage === id ? "is-selected" : ""}`}
+              <button key={id} aria-label={isPlugins ? "插件中心" : "设置"} title={collapsed ? (isPlugins ? "插件中心" : "设置") : undefined} className={`win-nav-item ${railPage === id ? "is-selected" : ""}`}
                 aria-current={railPage === id ? "page" : undefined}
                 onClick={() => { if (railPage !== id) push({ kind: id }); }}>
                 <span className="win-nav-symbol">{isPlugins ? <ICpu size={21} strokeWidth={1.7} /> : <ISettings size={21} strokeWidth={1.7} />}</span>
@@ -128,7 +128,7 @@ export function DesktopRail({ collapsed, extra }: { collapsed: boolean; extra?: 
         </div>
         {extra && <div className="win-sidebar-extra">{extra}</div>}
         <div className="win-sidebar-bottom">
-          <button aria-label="我的" className={`win-account ${onTab("profile") ? "is-selected" : ""}`} aria-current={onTab("profile") ? "page" : undefined} onClick={() => setTab("profile")}>
+          <button aria-label="我的" title="我的片库" className={`win-account ${onTab("profile") ? "is-selected" : ""}`} aria-current={onTab("profile") ? "page" : undefined} onClick={() => setTab("profile")}>
             <IUser size={25}/>
             <span className="win-account-copy">
               <strong>我的片库</strong>

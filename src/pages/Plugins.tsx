@@ -1,3 +1,4 @@
+import Dropdown from "../components/Dropdown";
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { ICpu, IBack, IPlus } from "../icons";
 import { pluginCommand, pluginError, type InstalledPlugin } from "../plugins/client";
@@ -8,7 +9,7 @@ import { usePluginRequests } from "../plugins/usePluginRequests";
 import PluginForms from "../plugins/PluginForms";
 import PluginDistribution from "../plugins/PluginDistribution";
 import PluginHealth from "../plugins/PluginHealth";
-import { CARD_RATIOS, CARD_RATIO_LABEL, useHost, type CardRatio } from "../plugins/HostContext";
+import { CARD_RATIOS, CARD_RATIO_LABEL, useHost } from "../plugins/HostContext";
 import { useDragAutoScroll } from "../plugins/useDragAutoScroll";
 import { isMobile } from "../environment";
 import { registerBackHandler } from "../back";
@@ -242,7 +243,11 @@ function PluginManagement({ plugins, reload, focusId = "", onBack }: { plugins: 
     </article>)}</div></section>)}
     </div><aside className="refined-plugin-detail" key={isMobile ? "mobile" : selectedPlugin?.meta.id}>
       {!isMobile && !selectedPlugin && updates}
-      {selectedPlugin?<><div className="plugin-overview"><span className="refined-glyph">{selectedPlugin.meta.name.slice(0,1)}</span><div><h2>{selectedPlugin.meta.name} <small>v{selectedPlugin.meta.version}</small></h2><p>{selectedPlugin.meta.id} · {statuses[selectedPlugin.status]}</p><p>{selectedPlugin.meta.description}</p><small>{selectedPlugin.origin?.manifestName||selectedPlugin.source||"粘贴代码"}</small></div><button onClick={()=>setOptions(null)}>收起</button></div><ErrorMessage error={selectedPlugin.error?.message||""}/><label className="hpp-setting">所属分组<select disabled={busy} value={groupOf(groups, selectedPlugin.meta.id)?.id || ""} onChange={e=>setPrefs({groups:assignGroup(groups, selectedPlugin.meta.id, e.target.value || null)})}><option value="">未分组</option>{groups.map(g=><option key={g.id} value={g.id}>{g.name}</option>)}</select></label><label className="hpp-setting">卡片封面比例<select disabled={busy} aria-label="卡片封面比例" value={prefs.cardRatioBySource[selectedPlugin.meta.id] || "auto"} onChange={e=>{const next={...prefs.cardRatioBySource};const v=e.target.value;if(v==="auto")delete next[selectedPlugin.meta.id];else next[selectedPlugin.meta.id]=v as CardRatio;setPrefs({cardRatioBySource:next});}}><option value="auto">跟随全局（{CARD_RATIO_LABEL[prefs.cardRatio]}）</option>{CARD_RATIOS.map(r=><option key={r} value={r}>{CARD_RATIO_LABEL[r]}</option>)}</select></label><PluginOptions key={selectedPlugin.meta.id+selectedPlugin.revision} plugin={selectedPlugin} reload={reload}><section className="plugin-maintenance"><h3>版本维护</h3>{selectedPlugin.enabled&&selectedPlugin.status!=="ready"&&<button disabled={busy} onClick={()=>void perform("retry",{id:selectedPlugin.meta.id})}>重试初始化</button>}{selectedPlugin.canRestore&&<button disabled={busy} onClick={()=>void perform("restore",{id:selectedPlugin.meta.id})}>恢复上一可用版本</button>}<button onClick={()=>setTab("import")}>插件更新与订阅</button><button disabled={busy} onClick={()=>void share([selectedPlugin])}>导出此插件</button><button className="danger" disabled={busy} onClick={()=>{if(window.confirm("移除「"+selectedPlugin.meta.name+"」及其本地存储与 Cookie？"))void perform("remove",{id:selectedPlugin.meta.id});}}>移除插件</button>
+      {selectedPlugin?<><div className="plugin-overview"><span className="refined-glyph">{selectedPlugin.meta.name.slice(0,1)}</span><div><h2>{selectedPlugin.meta.name} <small>v{selectedPlugin.meta.version}</small></h2><p>{selectedPlugin.meta.id} · {statuses[selectedPlugin.status]}</p><p>{selectedPlugin.meta.description}</p><small>{selectedPlugin.origin?.manifestName||selectedPlugin.source||"粘贴代码"}</small></div><button onClick={()=>setOptions(null)}>收起</button></div><ErrorMessage error={selectedPlugin.error?.message||""}/><label className="hpp-setting">所属分组<Dropdown label="所属分组" disabled={busy} value={groupOf(groups, selectedPlugin.meta.id)?.id || ""}
+        onChange={id => setPrefs({groups:assignGroup(groups, selectedPlugin.meta.id, id || null)})}
+        options={[{value:"",label:"未分组"}, ...groups.map(g => ({value:g.id, label:g.name}))]}/></label><label className="hpp-setting">卡片封面比例<Dropdown label="卡片封面比例" disabled={busy} value={prefs.cardRatioBySource[selectedPlugin.meta.id] || "auto"}
+        onChange={ratio => {const next={...prefs.cardRatioBySource};if(ratio==="auto")delete next[selectedPlugin.meta.id];else next[selectedPlugin.meta.id]=ratio;setPrefs({cardRatioBySource:next});}}
+        options={[{value:"auto",label:"跟随全局（"+CARD_RATIO_LABEL[prefs.cardRatio]+"）"}, ...CARD_RATIOS.map(value => ({value, label:CARD_RATIO_LABEL[value]}))]}/></label><PluginOptions key={selectedPlugin.meta.id+selectedPlugin.revision} plugin={selectedPlugin} reload={reload}><section className="plugin-maintenance"><h3>版本维护</h3>{selectedPlugin.enabled&&selectedPlugin.status!=="ready"&&<button disabled={busy} onClick={()=>void perform("retry",{id:selectedPlugin.meta.id})}>重试初始化</button>}{selectedPlugin.canRestore&&<button disabled={busy} onClick={()=>void perform("restore",{id:selectedPlugin.meta.id})}>恢复上一可用版本</button>}<button onClick={()=>setTab("import")}>插件更新与订阅</button><button disabled={busy} onClick={()=>void share([selectedPlugin])}>导出此插件</button><button className="danger" disabled={busy} onClick={()=>{if(window.confirm("移除「"+selectedPlugin.meta.name+"」及其本地存储与 Cookie？"))void perform("remove",{id:selectedPlugin.meta.id});}}>移除插件</button>
               <button className="danger" disabled={busy} onClick={()=>{
                 if(!window.confirm("把「"+selectedPlugin.meta.name+"」加入黑名单并移除？\n加入后即使重新导入或订阅刷新，也不会再出现在搜索和分类里。"))return;
                 setPrefs({blacklist:[...new Set([...prefs.blacklist,selectedPlugin.meta.id])]});
@@ -288,7 +293,8 @@ function PluginOptions({ plugin: p, reload, children }: { plugin: InstalledPlugi
     {!isMobile && !!p.meta.settings?.length && <h3>插件设置</h3>}
     {p.meta.settings?.map(s => <div className="hpp-setting" key={s.key}><label htmlFor={`setting-${s.key}`}>{s.label}<small>{s.description}</small></label><SettingInput setting={s} value={settings[s.key]} disabled={busy || !settingsLoaded} onChange={v => setSettings(old => ({ ...old, [s.key]: v }))} /><button disabled={busy || !settingsLoaded} onClick={() => void update("settings.set", { key: s.key, value: settings[s.key] })}>保存</button></div>)}
     {notice && <p role="status" className="hpp-muted">{notice}</p>}
-    {!!endpoints.length && <label className="hpp-setting">站点线路<select value={p.endpoint?.id || ""} disabled={busy} onChange={e => void update("endpoint.set", { endpointId: e.target.value })}>{endpoints.map(e => <option value={e.id} key={e.id}>{e.label || e.id} · {e.url}</option>)}</select></label>}
+    {!!endpoints.length && <label className="hpp-setting">站点线路<Dropdown label="站点线路" value={p.endpoint?.id || ""} disabled={busy} onChange={endpointId => void update("endpoint.set", { endpointId })}
+      options={endpoints.map(e => ({value:e.id, label:(e.label || e.id)+" · "+e.url}))}/></label>}
     {p.enabled && p.methods.includes("endpoints.list") && <div className="hpp-distribution-buttons"><button disabled={busy} onClick={() => {
       setBusy(true); setError(""); void request<Endpoint[]>("endpoint.list", {id:p.meta.id,refresh:true}).then(async r=>{setEndpoints(r);setProbes([]);await reload();}).catch(e=>setError(pluginError(e))).finally(()=>setBusy(false));
     }}>刷新站点线路</button><button disabled={busy} onClick={() => {
@@ -302,6 +308,6 @@ function PluginOptions({ plugin: p, reload, children }: { plugin: InstalledPlugi
 function SettingInput({ setting: s, value, disabled, onChange }: { setting: Setting; value: unknown; disabled: boolean; onChange: (v: unknown) => void }) {
   const id = `setting-${s.key}`;
   if (s.type === "switch") return <input id={id} type="checkbox" disabled={disabled} checked={value === true} onChange={e => onChange(e.target.checked)} />;
-  if (s.type === "select") return <select id={id} disabled={disabled} value={String(value ?? "")} onChange={e => onChange(e.target.value)}>{s.options?.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}</select>;
+  if (s.type === "select") return <Dropdown id={id} label={s.label} disabled={disabled} value={String(value ?? "")} onChange={onChange} options={s.options || []}/>;
   return <input id={id} type={s.type === "number" ? "number" : s.type === "password" ? "password" : "text"} disabled={disabled} placeholder={s.placeholder} min={s.min} max={s.max} value={String(value ?? "")} onChange={e => onChange(s.type === "number" ? Number(e.target.value) : e.target.value)} />;
 }

@@ -1,3 +1,4 @@
+import { chooseDropdown } from "./frontend-navigation.mjs";
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
@@ -140,7 +141,7 @@ export async function testWatchExperience({ page, browser, dispatch, base, ui, r
   assert.equal(await mobile.locator(".hg-tabbar").count(), 0);
   await shot(mobile, "mobile-playing");
   await button(mobile, "更多").click();
-  await mobile.getByLabel("播放速度", { exact: true }).selectOption("1.5");
+  await chooseDropdown(mobile.getByLabel("播放速度", { exact: true }), "1.5");
   assert.equal(await mobile.locator("video").evaluate(v => v.playbackRate), 1.5);
   await shot(mobile, "mobile-more");
   await button(mobile, "关闭面板").click();

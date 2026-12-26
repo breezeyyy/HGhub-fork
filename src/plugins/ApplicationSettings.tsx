@@ -1,3 +1,4 @@
+import Dropdown from "../components/Dropdown";
 import ProxySettings from "./ProxySettings";
 import SettingsSync from "./SettingsSync";
 import { playbackSources, SourcePicker } from "./ImmersiveHome";
@@ -7,9 +8,9 @@ import { Toggle } from "../components/ui";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { checkAppUpdate, type AppRelease } from "../appUpdates";
-import { CARD_SIZES, CARD_SIZE_LABEL, useStore, type Tab } from "../store";
+import { CARD_SIZES, CARD_SIZE_LABEL, useStore } from "../store";
 import { APP_VERSION, isMobile } from "../environment";
-import { CARD_RATIOS, CARD_RATIO_LABEL, palettes, useHost, NAV_SHORTCUT_IDS, type Preferences, type CardRatio, type NavShortcutId } from "./HostContext";
+import { CARD_RATIOS, CARD_RATIO_LABEL, palettes, useHost, NAV_SHORTCUT_IDS, type Preferences, type NavShortcutId } from "./HostContext";
 import { Notice } from "./BrowsePages";
 import { pluginError } from "./client";
 import { usePluginRequests } from "./usePluginRequests";
@@ -76,14 +77,12 @@ export default function ApplicationSettings({ onBack }: { onBack: () => void }) 
 
   const appearance = <>
     <Section title="主题"><Setting icon={app.theme==="dark"?<IMoon size={16}/>:<ISun size={16}/>} title="主题模式">
-        <select className="settings-select" aria-label="主题模式" value={prefs.themeMode} onChange={e=>setPrefs({themeMode:e.target.value as Preferences["themeMode"]})}>
-          <option value="system">跟随系统</option><option value="dark">深色</option><option value="light">浅色</option>
-        </select>
+        <Dropdown label="主题模式" value={prefs.themeMode} onChange={themeMode => setPrefs({ themeMode })}
+          options={[{value:"system",label:"跟随系统"}, {value:"dark",label:"深色"}, {value:"light",label:"浅色"}]}/>
       </Setting>
       <Setting icon={<ISettings size={16}/>} title="主题色来源">
-        <select className="settings-select" aria-label="主题色来源" value={prefs.colorSource} onChange={e=>setPrefs({colorSource:e.target.value as Preferences["colorSource"]})}>
-          <option value="dynamic">动态取色</option><option value="preset">预设色板</option><option value="custom">自定义颜色</option>
-        </select>
+        <Dropdown label="主题色来源" value={prefs.colorSource} onChange={colorSource => setPrefs({ colorSource })}
+          options={[{value:"dynamic",label:"动态取色"}, {value:"preset",label:"预设色板"}, {value:"custom",label:"自定义颜色"}]}/>
       </Setting>
       {prefs.colorSource==="preset" ? <div className="hg-palette" role="group" aria-label="预设色板">
         {(Object.keys(palettes) as Preferences["palette"][]).map(palette=>
@@ -94,20 +93,19 @@ export default function ApplicationSettings({ onBack }: { onBack: () => void }) 
           onChange={e=>setPrefs(prefs.colorSource==="dynamic"?{dynamicColor:e.target.value}:{customColor:e.target.value})}/>
       </Setting>}
       <Setting icon={<ISun size={16}/>} title="玻璃强度">
-        <select className="settings-select" aria-label="玻璃强度" value={prefs.glass} onChange={e=>setPrefs({glass:e.target.value as Preferences["glass"]})}>
-          <option value="off">关闭</option><option value="light">轻</option><option value="medium">中</option><option value="strong">强</option>
-        </select>
+        <Dropdown label="玻璃强度" value={prefs.glass} onChange={glass => setPrefs({ glass })}
+          options={[{value:"off",label:"关闭"}, {value:"light",label:"轻"}, {value:"medium",label:"中"}, {value:"strong",label:"强"}]}/>
       </Setting>
     </Section>
     <Section title="布局">
       {isMobile&&<Setting icon={<IGrid size={16}/>} title="滚动时自动隐藏底栏"><Toggle label="滚动时自动隐藏底栏" on={prefs.autoHideTabBar} onChange={autoHideTabBar=>setPrefs({autoHideTabBar})}/></Setting>}
-      <Setting icon={<IGrid size={16}/>} title="卡片大小" description={`${CARD_SIZE_LABEL[app.cardSize]} · 每行张数按窗口宽度自动排列`}><select className="settings-select" aria-label="卡片大小" value={app.cardSize} onChange={e=>app.setCardSize(Number(e.target.value))}>{CARD_SIZES.map(n=><option value={n} key={n}>{CARD_SIZE_LABEL[n]}</option>)}</select></Setting>
+      <Setting icon={<IGrid size={16}/>} title="卡片大小" description={`${CARD_SIZE_LABEL[app.cardSize]} · 每行张数按窗口宽度自动排列`}><Dropdown label="卡片大小" value={app.cardSize} onChange={app.setCardSize} options={CARD_SIZES.map(value => ({value, label:CARD_SIZE_LABEL[value]}))}/></Setting>
       <Setting icon={<IGrid size={16}/>} title="卡片比例" description="默认横版 16:9；竖版会完整显示海报不裁切，专门做竖版封面的源可以在插件设置里单独改">
-        <select className="settings-select is-ratio" aria-label="卡片比例" value={host.prefs.cardRatio} onChange={e=>host.setPrefs({cardRatio:e.target.value as CardRatio})}>
-          {CARD_RATIOS.map(r=><option key={r} value={r}>{CARD_RATIO_LABEL[r]}</option>)}
-        </select>
+        <Dropdown label="卡片比例" value={prefs.cardRatio} onChange={cardRatio => setPrefs({ cardRatio })}
+          options={CARD_RATIOS.map(value => ({value, label:CARD_RATIO_LABEL[value]}))}/>
       </Setting>
-      <Setting icon={<IGrid size={16}/>} title="启动后打开"><select className="settings-select" aria-label="启动后打开" value={app.startPage} onChange={e=>app.setStartPage(e.target.value as Tab)}><option value="home">首页</option><option value="search">搜索</option><option value="category">分类</option><option value="profile">我的</option></select></Setting>
+      <Setting icon={<IGrid size={16}/>} title="启动后打开"><Dropdown label="启动后打开" value={app.startPage} onChange={app.setStartPage}
+        options={[{value:"home",label:"首页"}, {value:"search",label:"搜索"}, {value:"category",label:"分类"}, {value:"profile",label:"我的"}]}/></Setting>
     </Section>
   </>;
 
@@ -176,12 +174,10 @@ export default function ApplicationSettings({ onBack }: { onBack: () => void }) 
   </div>;
 
   return <div className={"absolute inset-0 bg-bg flex flex-col legacy-settings refined-page"+(isMobile?" refined-mobile":" refined-settings-desktop")}>
-    <div className="shrink-0 relative overflow-hidden bg-s1" style={{paddingTop:"var(--sat, 0px)"}}>
-      <div className="absolute inset-0 pointer-events-none" style={{background:"radial-gradient(90% 120% at 100% 0%, var(--p-pc) 0%, transparent 60%)",opacity:.32}}/>
-      <div className="relative px-3 pt-2 pb-4"><button onClick={goBack} aria-label="返回" className="w-10 h-10 rounded-full flex items-center justify-center text-on hover:bg-s3 pressable"><IBack size={20}/></button>
-        <div className="px-2 mt-1"><div className="flex items-center gap-2"><span className="w-9 h-9 rounded-(--r-sm) bg-pc text-on-pc flex items-center justify-center">{isMobile && current ? <current.Icon size={20}/> : <ISettings size={20}/>}</span><h1 className="text-[24px] font-bold tracking-wide text-on">{isMobile && current ? current.label : "设置"}</h1></div><p className="text-[11px] text-mut mt-1">{isMobile && current ? current.hint : "外观 · 播放 · 快捷按钮 · 数据与同步"}</p></div>
-      </div>
-    </div>
+    <header className="hpp-header">
+      <button onClick={goBack} aria-label="返回"><IBack size={20}/></button>
+      <h1>{isMobile && current ? current.label : "设置"}</h1>
+    </header>
     <div ref={scrollRef} className="flex-1 min-h-0 scroll-y px-4 pt-1 pb-10">
       <Notice error={error||app.error}/>
       {isMobile ? (!section ? homeList : <div className="refined-settings-single">{renderSection()}</div>) : <div className="settings-desktop-layout">
@@ -196,7 +192,6 @@ export default function ApplicationSettings({ onBack }: { onBack: () => void }) 
         </nav>
         <div className="settings-pane">
           {current && <header className="settings-pane-head">
-            <span className="settings-pane-icon"><current.Icon size={20}/></span>
             <div><h2>{current.label}</h2><p>{current.id === "shortcuts" ? shortcutsSummary : current.hint}</p></div>
           </header>}
           <div className="refined-settings-single">{renderSection()}</div>
@@ -297,4 +292,4 @@ function AppUpdateSetting() {
 
 // Reused Settings row/section structure from 5f88442.
 function Section({title,children}:{title:string;children:ReactNode}) {return <div className="refined-settings-group"><h2 className="text-[10.5px] font-semibold text-dim tracking-wide px-1 mt-4 mb-1.5">{title}</h2><section className="rounded-(--r-md) bg-s2">{children}</section></div>;}
-function Setting({icon,title,description,children}:{icon:ReactNode;title:string;description?:ReactNode;children?:ReactNode}) {return <div className="flex items-center gap-3 px-3.5 py-3"><span className="shrink-0 w-8 h-8 rounded-full bg-s3 flex items-center justify-center text-primary">{icon}</span><div className="flex-1 min-w-0"><div className="text-[12.5px] text-on">{title}</div>{description&&<div className="text-[10.5px] text-mut">{description}</div>}</div><div className="shrink-0 flex">{children}</div></div>;}
+function Setting({icon,title,description,children}:{icon:ReactNode;title:string;description?:ReactNode;children?:ReactNode}) {return <div className="settings-entry flex items-center gap-3 px-3.5 py-3"><span className="shrink-0 w-8 h-8 rounded-full bg-s3 flex items-center justify-center text-primary">{icon}</span><div className="flex-1 min-w-0"><div className="text-[12.5px] text-on">{title}</div>{description&&<div className="text-[10.5px] text-mut">{description}</div>}</div><div className="shrink-0 flex">{children}</div></div>;}

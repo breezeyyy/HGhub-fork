@@ -9,28 +9,29 @@
 .hg-preview-heading{position:absolute;inset:0 0 auto;z-index:20;padding:24px 28px;display:flex;align-items:center;justify-content:space-between;background:linear-gradient(#0007,transparent);color:#fff}
 .hg-preview-heading>div{display:flex;align-items:center;gap:20px;min-width:0}
 .hg-preview-selected{position:relative;font-size:18px;font-weight:750;white-space:nowrap}
-.hg-preview-selected::after{content:"";position:absolute;bottom:-10px;left:calc(50% - 10px);width:20px;height:3px;background:var(--p-primary);border-radius:3px}
+.hg-preview-selected::after{content:"";position:absolute;bottom:-8px;left:0;width:24px;height:3px;background:var(--p-video-accent);border-radius:3px}
 .hg-preview-source{font-size:12px;color:#ffffff98;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .hg-preview-heading>button{width:40px;height:40px;display:grid;place-items:center}
 .hg-preview-actions{position:absolute;right:24px;bottom:130px;z-index:20;display:flex;flex-direction:column;gap:20px;color:#fff}
 .hg-preview-actions button{display:flex;flex-direction:column;align-items:center;gap:5px}
-.hg-preview-actions button>span{display:grid;place-items:center;width:44px;height:44px;background:#11151abb;backdrop-filter:blur(12px);border-radius:50%}
-.hg-preview-actions button[aria-pressed=true]{color:var(--p-primary)}
+.hg-preview-actions button>span{display:grid;place-items:center;width:44px;height:44px;background:#090c12d4;border-radius:50%}
+.hg-preview-actions button[aria-pressed=true]{color:var(--p-video-accent)}
 .hg-preview-actions small{font-size:12px;color:#fffd}
-.hg-info-glyph{font-size:30px;font-family:Arial,sans-serif}
+.mode-preview .hg-preview-heading>button {width:44px;height:44px;border-radius:50%;background:#090c1270}
 .hg-preview-copy{position:absolute;left:28px;right:100px;bottom:124px;z-index:20;text-shadow:0 2px 12px #0009;color:#fff}
 .hg-preview-copy h1{font-size:24px;line-height:1.35;font-weight:750;margin:0 0 10px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.hg-preview-meta{display:flex;align-items:center;gap:12px;font-size:12px;color:#ffffffad;margin-bottom:10px}
+.hg-preview-meta{display:flex;align-items:center;gap:12px;font-size:12px;color:#ffffffdc;margin-bottom:10px}
 .hg-preview-meta strong{font-weight:600;color:#f2d48b;background:#b3903d25;border-radius:4px;padding:3px 7px}
-.hg-preview-synopsis{display:flex;align-items:baseline;gap:14px;width:100%;font-size:13px;line-height:1.7;text-align:left;color:#ffffffba}
+.hg-preview-synopsis{display:flex;align-items:baseline;gap:14px;width:100%;font-size:13px;line-height:1.7;text-align:left;color:#ffffffe0}
 .hg-preview-synopsis>span{flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .hg-preview-synopsis b{color:#fff;flex-shrink:0;font-weight:500}
-.hg-preview-footer{position:absolute;inset:auto 0 0;z-index:20;border-radius:18px 18px 0 0;background:#242424ed;padding:8px 28px 12px;color:#fff}
+.hg-preview-footer{position:absolute;inset:auto 0 0;z-index:20;border-radius:18px 18px 0 0;background:linear-gradient(transparent, #05080cf2 80%);padding:8px 28px 12px;color:#fff}
 .hg-preview-watch{width:100%;min-height:48px;display:flex;align-items:center;gap:10px;text-align:left;font-size:15px;font-weight:650}
+.hg-preview-watch>svg:first-child{color:var(--p-video-accent)}
 .hg-preview-watch>span{flex:1}
 .hg-preview-watch>svg:last-child{color:#fff8}
 .hg-preview-footer input{display:block;width:100%;height:28px;appearance:none;background:transparent;cursor:pointer;accent-color:#fff}
-.hg-preview-footer input::-webkit-slider-runnable-track{height:3px;border-radius:3px;background:linear-gradient(to right,#eee var(--progress),#ffffff30 var(--progress))}
+.hg-preview-footer input::-webkit-slider-runnable-track{height:3px;border-radius:3px;background:linear-gradient(to right,var(--p-video-accent) var(--progress),#ffffff30 var(--progress))}
 .hg-preview-footer input::-webkit-slider-thumb{appearance:none;width:7px;height:7px;border-radius:50%;background:#fff;margin-top:-2px}
 .hg-preview-footer input::-moz-range-track{height:3px;background:#ffffff30}
 .hg-preview-footer input::-moz-range-progress{height:3px;background:#fff}
@@ -42,15 +43,15 @@
 .hg-watch-heading>button{display:grid;place-items:center;flex-shrink:0;width:36px;height:40px;border-radius:50%}
 .hg-watch-title{flex:1;min-width:0}
 .hg-watch-title h1{font-size:17px;font-weight:700;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
-.hg-watch-title p{font-size:12px;color:#ffffff90;margin-top:4px}
+.hg-watch-title p{font-size:13px;color:#ffffffcf;margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .hg-watch-window-actions{align-self:flex-start}
-.hg-watch-window-actions button{color:#fff9}
+.hg-watch-window-actions button{color:#fffd}
 .is-idle .hg-watch-heading{opacity:0;pointer-events:none}
 .mode-full .desktop-controls{padding:36px 28px 18px;color:#fff}
-.hg-player-times{display:flex;justify-content:space-between;font-size:12px;color:#fffa;font-variant-numeric:tabular-nums}
+.hg-player-times{display:flex;justify-content:space-between;font-size:13px;color:#fffc;font-variant-numeric:tabular-nums}
 .hg-player-times>span:first-child{color:#fff}
 .mode-full .desktop-seek{height:32px}
-.mode-full .desktop-control-row{gap:8px}
+.mode-full .desktop-control-row{gap:clamp(2px,.5vw,10px)}
 .mode-full .player-volume{order:0}
 .mode-full .player-control-spacer{order:1}
 /* 画质和倍速同一组，紧跟在倍速左边（DOM 里画质就在倍速前面）。 */
@@ -58,7 +59,17 @@
 .mode-full .player-speed-slot{order:2}
 .mode-full .desktop-control-row>.player-control:not(.primary-play){order:3}
 .mode-full .desktop-control-row>.player-control[aria-label="上一集"],.mode-full .desktop-control-row>.player-control[aria-label="下一集"]{order:0}
-.mode-full .player-volume-slider{width:68px}
+.mode-full .player-volume-slider{width:74px}
+@media(max-width:960px) {
+  .mode-full .player-control { min-width:32px; padding-inline:5px; }
+  .mode-full .desktop-controls { padding-inline:12px; }
+  .mode-full .player-volume:not(:hover,:focus-within) .player-volume-slider {width:0}
+}
+@media(max-width:720px) {
+  .mode-full .desktop-control-row { flex-wrap:wrap;height:auto;justify-content:center; }
+  .mode-full .player-control-spacer { flex-basis:100%; }
+  .mode-full .player-quality-pop { position:fixed;right:12px;bottom:60px; }
+}
 .mode-full .legacy-panel-heading h2{flex:1;font-size:17px;font-weight:700}
 .mode-full .legacy-panel-heading{padding:22px 20px 16px;border:0}
 .mode-full .legacy-panel-body{padding:8px 20px 24px}
@@ -108,7 +119,10 @@
 .hg-episode-ranges button[aria-pressed=true]{color:var(--p-on);font-weight:700}
 .hg-episode-picker .hpp-episodes,.legacy-panel-body .hg-episode-picker .hpp-episodes{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:8px;margin:0}
 .hg-episode-picker .hpp-episodes button{position:relative;min-height:48px;border-radius:12px;background:var(--p-s3);font-size:14px;font-weight:600;padding:6px 2px}
-.hg-episode-picker .hpp-episodes button.selected{background:color-mix(in srgb,var(--p-primary) 14%,transparent);color:var(--p-primary)}
+.hg-episode-picker .hpp-episodes button.selected{background:var(--p-tint);color:var(--p-primary);box-shadow:inset 0 0 0 1px var(--p-primary)}
+.hg-episode-picker .hg-episode-ranges button {min-height:40px;border-radius:var(--r-sm)}
+.hg-episode-picker .hg-episode-ranges button[aria-pressed=true] {background:var(--p-primary);color:var(--p-on-primary)}
+.hg-episode-picker .hpp-episodes button:hover:not(:disabled){box-shadow:inset 0 0 0 1px var(--p-primary)}
 .hg-episode-picker button:disabled{opacity:.35;cursor:not-allowed}
 .hg-episode-picker .hpp-episodes i{position:absolute;top:5px;right:5px;font-size:6px;font-style:normal;letter-spacing:1px}
 .hg-episode-picker .hpp-episodes small{display:block;font-size:8px;font-weight:400}
@@ -198,13 +212,16 @@
 
 /* ── 移动端播放页：只要进度条，不要一排按钮 ───────────────────────── */
 .hg-mobile-seek { position:absolute; left:0; right:0; z-index:30; padding:0 16px; pointer-events:none }
-.hg-mobile-seek-track { position:relative; height:26px; display:flex; align-items:center; pointer-events:auto; touch-action:none; cursor:pointer }
+.hg-mobile-seek-track { position:relative; height:36px; display:flex; align-items:center; pointer-events:auto; touch-action:none; cursor:pointer }
 .hg-mobile-seek-track::before {
   content:""; position:absolute; left:0; right:0; height:3px; border-radius:999px;
-  background:rgba(255,255,255,.28); transition:height .15s ease;
+  background:rgba(255,255,255,.16); transition:height .15s ease;
 }
 .hg-mobile-seek.is-dragging .hg-mobile-seek-track::before { height:5px }
-.hg-mobile-seek-fill { position:absolute; left:0; height:3px; border-radius:999px; background:#fff; transition:height .15s ease }
+.hg-mobile-seek-buffer { position:absolute; left:0; right:0; height:3px; pointer-events:none; transition:height .15s ease }
+.hg-mobile-seek-buffer > i { position:absolute; top:0; height:100%; border-radius:999px; background:rgba(255,255,255,.38) }
+.hg-mobile-seek.is-dragging .hg-mobile-seek-buffer { height:5px }
+.hg-mobile-seek-fill { position:absolute; left:0; height:3px; border-radius:999px; background:var(--p-video-accent); transition:height .15s ease }
 .hg-mobile-seek.is-dragging .hg-mobile-seek-fill { height:5px }
 .hg-mobile-seek-knob {
   position:absolute; width:11px; height:11px; margin-left:-5.5px; border-radius:50%;
@@ -223,13 +240,106 @@
 }
 .hg-mobile-seek-time {
   display:flex; justify-content:space-between; align-items:center; margin-top:-1px;
-  font-size:11px; font-weight:600; color:rgba(255,255,255,.78); font-variant-numeric:tabular-nums;
+  font-size:12px; font-weight:600; color:rgba(255,255,255,.9); font-variant-numeric:tabular-nums;
   text-shadow:0 1px 3px rgba(0,0,0,.6);
 }
 .hg-mobile-seek-right { display:flex; align-items:center; gap:10px }
 .hg-mobile-seek-right button {
   pointer-events:auto; display:flex; align-items:center; justify-content:center;
-  width:28px; height:28px; border-radius:50%; color:#fff;
-  background:rgba(0,0,0,.34); backdrop-filter:blur(8px);
+  width:44px; height:44px; border-radius:50%; color:#fff;
+  background:rgba(0,0,0,.6);
 }
 .hg-mobile-seek-right button:active { transform:scale(.92) }
+
+/* —— 横屏全屏播放面板：右侧抽屉，视频留在左侧继续可见 —— */
+.hg-sheet-side .hg-player-sheet { height: 100%; max-height: 100%; }
+.hg-sheet-side .legacy-panel-heading { padding-top: 10px; padding-bottom: 10px; }
+.hg-sheet-side .legacy-panel-body { padding: 14px 16px; }
+.hg-sheet-side .hg-more-shortcuts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.hg-sheet-side .hg-more-menu .hg-more-shortcuts button { min-height: 68px; }
+/* 更多面板：画面比例四档（自适应 / 适应 / 铺满 / 拉伸） */
+.hg-fit-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; }
+.hg-fit-row > span { color: var(--p-on); font-size: 12px; white-space: nowrap; }
+.legacy-panel-body .hg-fit-options { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.legacy-panel-body .hg-fit-options button { padding: 5px 10px; min-height: 28px; border-radius: 999px; font-size: 11.5px; line-height: 1; background: var(--p-s3); color: var(--p-mut); border: 0; cursor: pointer; }
+.legacy-panel-body .hg-fit-options button[aria-pressed="true"] { background: var(--p-primary); color: var(--p-on-primary); font-weight: 600; }
+
+/* 直接覆盖视频的控件在两种主题下均保持深底亮字。 */
+.hg-video-wait, .hg-video-error, .hg-level-hud {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  color: white;
+  font-size: 13px;
+  line-height: var(--hg-leading);
+}
+.hg-video-wait {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  justify-content: center;
+  pointer-events: none;
+}
+.hg-video-wait .spinner { border-top-color: var(--p-video-accent); }
+.hg-video-wait span, .hg-up-next {
+  background: #090c12dc;
+  padding: 8px 16px;
+  color: white;
+  border-radius: var(--r-md);
+}
+.hg-video-error {
+  pointer-events: auto;
+  width: min(360px, calc(100% - 40px));
+  max-height: 70%;
+  overflow: auto;
+  padding: 20px;
+  background: #090c12f2;
+  border: 1px solid var(--p-highlight);
+  border-radius: var(--r-lg);
+  text-align: center;
+}
+.hg-video-error > span:first-child { font-size: 17px; font-weight: 650; }
+.hg-video-message { color: #d7dbe3; overflow-wrap: anywhere; }
+.hg-video-error button { min-height: 44px; padding-inline: 24px; background: var(--p-video-accent); color: #11151b; border-radius: var(--r-md); font-weight: 650; }
+.hg-up-next {
+  position: absolute;
+  top: calc(var(--sat, 0px) + 84px);
+  right: max(20px, env(safe-area-inset-right));
+  max-width: 70%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  z-index: 20;
+  font-size: 14px;
+  pointer-events: none;
+  border-left: 3px solid var(--p-video-accent);
+}
+.hg-video::cue { background: #000b; color: #fff; text-shadow: 0 1px 3px #000; }
+.hg-level-hud { background: #090c12dc; padding: 12px 14px; border-radius: var(--r-lg); }
+.hg-level-hud > div > div, .hg-fs-seek .bg-white:not(i) { background: var(--p-video-accent); }
+.hg-fit-controls { white-space: nowrap; }
+.hg-fit-controls button { height: 40px; font-size: 13px; background: #090c12ce; backdrop-filter: none; }
+:is(.plat-android,.plat-ios) .hg-watch-heading > button,
+.hg-fs-actions button, .hg-fs-controls button, .hg-player-sheet .legacy-panel-heading > button {
+  width: 44px;
+  height: 44px;
+  backdrop-filter: none;
+}
+.hg-fs-actions { right: max(16px, env(safe-area-inset-right)); gap: 4px; }
+.hg-fs-title {
+  left: max(16px, env(safe-area-inset-left));
+  right: calc(204px + max(16px, env(safe-area-inset-right)));
+}
+.hg-fs-title p:first-child { font-size: 15px; }
+.hg-fs-controls, .hg-fs-seek {
+  padding-inline: max(16px, env(safe-area-inset-left)) max(16px, env(safe-area-inset-right));
+}
+.hg-fs-controls { bottom: max(8px, env(safe-area-inset-bottom)); }
+.hg-fs-controls button:last-of-type { width: auto; min-width: 60px; }
+.hg-fs-seek { bottom: max(52px, calc(env(safe-area-inset-bottom) + 44px)); height: 34px; }
+.hg-sheet-side .hg-player-sheet { padding-right: env(safe-area-inset-right); padding-bottom: env(safe-area-inset-bottom); }
+.hg-player-sheet .hg-fit-options button { min-height: 40px; }
+.hg-player-sheet .hg-episode-ranges button { min-height: 44px; }
+.hg-watch-heading > button:hover { background: #ffffff1f; }
+.win-root .hg-player-ui :is(.desktop-controls,.hg-watch-heading) button:focus-visible { outline-color: var(--p-video-accent); }

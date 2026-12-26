@@ -22,8 +22,93 @@ type DnsKey = (u64, String, bool);
 static DNS_CACHE: Lazy<Mutex<HashMap<DnsKey, (Instant, Vec<IpAddr>)>>> =
     Lazy::new(|| Mutex::new(HashMap::new()));
 
-static SHARED_CLIENTS: Lazy<Mutex<HashMap<(u64, bool), reqwest::Client>>> =
+static SHARED_CLIENTS: Lazy<Mutex<HashMap<(u64, bool, bool), reqwest::Client>>> =
     Lazy::new(|| Mutex::new(HashMap::new()));
+
+/// 上一次取客户端时的（单调时钟、墙钟）。睡眠/待机唤醒后墙钟会比单调时钟多走一大截，
+/// 池里的连接多半已是半开状态，继续复用会卡到读超时，所以检测到跳变就换一批新连接。
+static POOL_PULSE: Lazy<Mutex<Option<(Instant, std::time::SystemTime)>>> =
+    Lazy::new(|| Mutex::new(None));
+const SLEEP_CLOCK_JUMP: Duration = Duration::from_secs(10);
+const LONG_IDLE_EVICT: Duration = Duration::from_secs(120);
+
+/// 清空共享连接池与固定 DNS 结果；唤回前台、网络切换或长时间空闲后调用，下次请求重新建连。
+pub(crate) fn evict_connections() {
+    SHARED_CLIENTS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clear();
+    DNS_CACHE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clear();
+    if let Ok(mut pulse) = POOL_PULSE.lock() {
+        *pulse = Some((Instant::now(), std::time::SystemTime::now()));
+    }
+}
+
+fn evict_if_slept() {
+    let now_mono = Instant::now();
+    let now_wall = std::time::SystemTime::now();
+    let mut pulse = POOL_PULSE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((mono, wall)) = *pulse {
+        let mono_gap = now_mono.saturating_duration_since(mono);
+        let wall_gap = now_wall.duration_since(wall).unwrap_or(Duration::ZERO);
+        let slept = wall_gap.saturating_sub(mono_gap) >= SLEEP_CLOCK_JUMP;
+        if slept || mono_gap >= LONG_IDLE_EVICT {
+            SHARED_CLIENTS
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clear();
+            DNS_CACHE
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clear();
+        }
+    }
+    *pulse = Some((now_mono, now_wall));
+}
+
+/// Origins whose HTTP/2 connection dropped mid-body. Some CDNs accept h2 via ALPN
+/// but cut the connection under concurrent requests; remember them for a while and
+/// use HTTP/1.1 for that origin so requests stop failing/retrying one by one.
+static H2_BLOCKED: Lazy<Mutex<HashMap<String, Instant>>> =
+    Lazy::new(|| Mutex::new(HashMap::new()));
+const H2_BLOCK_TTL: Duration = Duration::from_secs(600);
+
+fn h2_disabled_by_env() -> bool {
+    std::env::var("HGHUB_DISABLE_HTTP2")
+        .ok()
+        .is_some_and(|v| matches!(v.trim(), "1" | "true" | "TRUE" | "yes"))
+}
+
+pub(crate) fn h2_allowed(host: Option<&str>) -> bool {
+    !h2_disabled_by_env() && !host.is_some_and(h2_blocked)
+}
+
+pub(crate) fn h2_blocked(host: &str) -> bool {
+    let mut blocked = H2_BLOCKED.lock().unwrap_or_else(|e| e.into_inner());
+    match blocked.get(host) {
+        Some(at) if at.elapsed() < H2_BLOCK_TTL => true,
+        Some(_) => {
+            blocked.remove(host);
+            false
+        }
+        None => false,
+    }
+}
+
+/// Record that HTTP/2 body delivery from `host` failed. Returns whether an
+/// HTTP/1.1 retry can help (i.e. HTTP/2 was enabled for this request).
+pub(crate) fn mark_h2_blocked(host: &str) -> bool {
+    if h2_disabled_by_env() {
+        return false;
+    }
+    let mut blocked = H2_BLOCKED.lock().unwrap_or_else(|e| e.into_inner());
+    blocked.retain(|_, at| at.elapsed() < H2_BLOCK_TTL);
+    blocked.insert(host.to_string(), Instant::now());
+    true
+}
 
 /// Reference-counted set of origin hostnames currently executing requests after
 /// passing `validate_target`. Lets `PolicyDnsResolver` distinguish untrusted origin
@@ -191,9 +276,10 @@ impl Resolve for PolicyDnsResolver {
 
 /// Return a shared HTTP/2-enabled client bound to the current proxy generation and
 /// SSRF policy mode. Never holds a lock across network I/O or DNS resolution.
-pub(crate) fn shared_client(strict: bool) -> Result<reqwest::Client> {
+pub(crate) fn shared_client(strict: bool, allow_h2: bool) -> Result<reqwest::Client> {
+    evict_if_slept();
     let gen = crate::proxy::generation();
-    let key = (gen, strict);
+    let key = (gen, strict, allow_h2);
     {
         let clients = SHARED_CLIENTS.lock().unwrap();
         if let Some(client) = clients.get(&key) {
@@ -203,36 +289,36 @@ pub(crate) fn shared_client(strict: bool) -> Result<reqwest::Client> {
     let config = crate::proxy::snapshot();
     let proxy_hosts = crate::proxy::configured_proxy_hosts(&config);
     let allow_system_proxy_dns = config.mode == crate::proxy::Mode::System;
-    let disable_h2 = std::env::var("HGHUB_DISABLE_HTTP2")
-        .ok()
-        .is_some_and(|v| matches!(v.trim(), "1" | "true" | "TRUE" | "yes"));
     let mut builder = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .referer(false)
         .connect_timeout(Duration::from_secs(10))
-        .pool_idle_timeout(Duration::from_secs(180))
+        /* 空闲连接 30 秒就回收，并打开 TCP 保活：Wi-Fi 切换或路由器回收 NAT 后旧连接不至于一直挂着。 */
+        .pool_idle_timeout(Duration::from_secs(30))
         .pool_max_idle_per_host(16)
         .tcp_nodelay(true)
+        .tcp_keepalive(Duration::from_secs(20))
         .user_agent("HGhub/HPP-dev")
         .dns_resolver(Arc::new(PolicyDnsResolver {
             strict,
             proxy_hosts,
             allow_system_proxy_dns,
         }));
-    builder = if disable_h2 {
-        builder.http1_only()
-    } else {
+    builder = if allow_h2 {
         builder
             .http2_adaptive_window(true)
-            .http2_keep_alive_interval(Some(Duration::from_secs(30)))
-            .http2_keep_alive_while_idle(true)
+            .http2_keep_alive_interval(Some(Duration::from_secs(15)))
+            .http2_keep_alive_timeout(Duration::from_secs(8))
+            .http2_keep_alive_while_idle(false)
+    } else {
+        builder.http1_only()
     };
     let client = crate::proxy::configure(builder, &config)
         .map_err(|e| PluginError::new("NETWORK", e))?
         .build()
         .map_err(|_| PluginError::new("NETWORK", "无法创建 HTTP 客户端"))?;
     let mut clients = SHARED_CLIENTS.lock().unwrap();
-    clients.retain(|(g, _), _| *g == gen);
+    clients.retain(|(g, _, _), _| *g == gen);
     let entry = clients.entry(key).or_insert_with(|| client.clone());
     Ok(entry.clone())
 }
@@ -243,10 +329,31 @@ mod tests {
 
     #[test]
     fn shared_client_reuses_same_pool_for_same_policy() {
-        let a = shared_client(false).unwrap();
-        let b = shared_client(false).unwrap();
+        let a = shared_client(false, true).unwrap();
+        let b = shared_client(false, true).unwrap();
         let _ = (a, b);
-        assert!(SHARED_CLIENTS.lock().unwrap().contains_key(&(crate::proxy::generation(), false)));
+        assert!(SHARED_CLIENTS.lock().unwrap().contains_key(&(crate::proxy::generation(), false, true)));
+        // A blocked origin falls back to the HTTP/1.1 client until the mark expires.
+        assert!(mark_h2_blocked("cdn.example"));
+        assert!(!h2_allowed(Some("cdn.example")));
+        assert!(h2_allowed(Some("other.example")));
+        let h1 = shared_client(false, false).unwrap();
+        let _ = h1;
+        assert!(SHARED_CLIENTS.lock().unwrap().contains_key(&(crate::proxy::generation(), false, false)));
+    }
+
+    #[test]
+    fn evict_connections_drops_pooled_clients() {
+        // 用独立的 (strict=true, h2=false) 组合，避免与并行测试里的客户端互相干扰。
+        let _ = shared_client(true, false).unwrap();
+        let gen = crate::proxy::generation();
+        assert!(SHARED_CLIENTS.lock().unwrap().contains_key(&(gen, true, false)));
+        evict_connections();
+        assert!(!SHARED_CLIENTS.lock().unwrap().contains_key(&(gen, true, false)));
+        // 驱逐后仍能正常重建客户端。
+        let _ = shared_client(true, false).unwrap();
+        let gen = crate::proxy::generation();
+        assert!(SHARED_CLIENTS.lock().unwrap().contains_key(&(gen, true, false)));
     }
 
     #[tokio::test]

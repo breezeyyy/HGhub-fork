@@ -1087,20 +1087,208 @@ async fn proxy(
     );
     Ok(Response::from_parts(parts, Body::from_stream(stream)))
 }
+const RESUME_MAX_RETRIES: u8 = 3;
+
+/// 流式媒体（HLS 分片 / 直链）断流续传所需的请求上下文。
+struct ResumeSpec {
+    network: Arc<Network>,
+    url: url::Url,
+    headers: HeaderMap,
+    cancel: CancellationToken,
+    host: Option<Arc<str>>,
+    total: u64,
+    if_range: Option<axum::http::header::HeaderValue>,
+}
+
+struct ResumeState {
+    spec: ResumeSpec,
+    stream: std::pin::Pin<
+        Box<dyn futures_util::Stream<Item = std::result::Result<Bytes, reqwest::Error>> + Send>,
+    >,
+    received: u64,
+    retries: u8,
+    skip: u64,
+}
+
+fn parse_content_range_start(value: &str) -> Option<(u64, Option<u64>)> {
+    let rest = value.trim().strip_prefix("bytes ")?;
+    let (span, total) = rest.split_once('/')?;
+    let (start, _) = span.split_once('-')?;
+    let start = start.trim().parse::<u64>().ok()?;
+    let total = if total.trim() == "*" {
+        None
+    } else {
+        Some(total.trim().parse::<u64>().ok()?)
+    };
+    Some((start, total))
+}
+
+/// 从已发出的字节数位置继续向上游要剩下的部分（Range + If-Range）。
+async fn resume_media(state: &mut ResumeState) -> std::result::Result<(), std::io::Error> {
+    state.retries += 1;
+    let mut headers = state.spec.headers.clone();
+    headers.remove(axum::http::header::RANGE);
+    headers.remove(axum::http::header::IF_RANGE);
+    headers.insert(
+        axum::http::header::RANGE,
+        axum::http::header::HeaderValue::from_str(&format!("bytes={}-", state.received))
+            .map_err(|_| std::io::Error::other("媒体续传范围无效"))?,
+    );
+    if let Some(value) = &state.spec.if_range {
+        headers.insert(axum::http::header::IF_RANGE, value.clone());
+    }
+    let response = tokio::select! {
+        _ = state.spec.cancel.cancelled() => return Err(std::io::Error::new(std::io::ErrorKind::Interrupted, "已取消")),
+        value = tokio::time::timeout(Duration::from_secs(20), state.spec.network.request(
+            state.spec.url.as_str(),
+            Method::GET,
+            headers,
+            None,
+            true,
+            true,
+            network::Queue::Media,
+            &state.spec.cancel,
+        )) => value.map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "媒体续传超时"))?,
+    }
+    .map_err(|_| std::io::Error::other("媒体续传请求失败"))?;
+    let status = response.status();
+    if status.as_u16() == 206 {
+        let range = response
+            .headers()
+            .get(axum::http::header::CONTENT_RANGE)
+            .and_then(|v| v.to_str().ok())
+            .and_then(parse_content_range_start);
+        match range {
+            Some((start, total)) if start == state.received => {
+                if let Some(total) = total {
+                    state.spec.total = total;
+                }
+                state.stream = Box::pin(response.bytes_stream());
+                state.skip = 0;
+                Ok(())
+            }
+            _ => Err(std::io::Error::other("媒体续传响应范围无效")),
+        }
+    } else if status == 200 {
+        /* 对端忽略 Range 时重新下全量：跳过已经发给播放器的前缀，只续送后面的字节。 */
+        state.stream = Box::pin(response.bytes_stream());
+        state.skip = state.received;
+        Ok(())
+    } else {
+        Err(std::io::Error::other(format!(
+            "媒体续传失败（HTTP {}）",
+            status.as_u16()
+        )))
+    }
+}
+
+/// 带空闲超时与断流续传的流式响应体：中途断开/提前 EOF 时用 Range 从断点继续，最多重试 3 次。
+fn resumable_stream(
+    first: reqwest::Response,
+    spec: ResumeSpec,
+) -> impl futures_util::Stream<Item = std::result::Result<Bytes, std::io::Error>> + Send {
+    let initial = ResumeState {
+        spec,
+        stream: Box::pin(first.bytes_stream()),
+        received: 0,
+        retries: 0,
+        skip: 0,
+    };
+    futures_util::stream::unfold(Some(initial), |state: Option<ResumeState>| async move {
+        let mut state = state?;
+        loop {
+            match tokio::time::timeout(UPSTREAM_IDLE_TIMEOUT, state.stream.next()).await {
+                Ok(Some(Ok(chunk))) => {
+                    if state.skip > 0 {
+                        let skip = state.skip.min(chunk.len() as u64) as usize;
+                        state.skip -= skip as u64;
+                        if skip == chunk.len() {
+                            continue;
+                        }
+                        let rest = chunk.slice(skip..);
+                        state.received += rest.len() as u64;
+                        return Some((Ok(rest), Some(state)));
+                    }
+                    state.received += chunk.len() as u64;
+                    return Some((Ok(chunk), Some(state)));
+                }
+                Ok(None) => {
+                    if state.received >= state.spec.total {
+                        return None;
+                    }
+                    if state.retries >= RESUME_MAX_RETRIES {
+                        return Some((
+                            Err(std::io::Error::new(
+                                std::io::ErrorKind::UnexpectedEof,
+                                "上游媒体流提前结束",
+                            )),
+                            None,
+                        ));
+                    }
+                    if let Err(error) = resume_media(&mut state).await {
+                        return Some((Err(error), None));
+                    }
+                }
+                Ok(Some(Err(error))) => {
+                    /* HTTP/2 读体中途被掐断时先标记来源改走 HTTP/1.1，再按 Range 续传同一段响应。 */
+                    if let Some(host) = state.spec.host.as_deref() {
+                        if crate::network::pool::h2_allowed(Some(host)) {
+                            crate::network::pool::mark_h2_blocked(host);
+                        }
+                    }
+                    if state.retries >= RESUME_MAX_RETRIES {
+                        return Some((Err(std::io::Error::other(error)), None));
+                    }
+                    if let Err(resume_error) = resume_media(&mut state).await {
+                        return Some((Err(resume_error), None));
+                    }
+                }
+                Err(_) => {
+                    if state.retries >= RESUME_MAX_RETRIES {
+                        return Some((
+                            Err(std::io::Error::new(
+                                std::io::ErrorKind::TimedOut,
+                                "上游媒体流空闲超时",
+                            )),
+                            None,
+                        ));
+                    }
+                    if let Err(error) = resume_media(&mut state).await {
+                        return Some((Err(error), None));
+                    }
+                }
+            }
+        }
+    })
+}
+
 fn abort_on_idle<S>(
     stream: S,
+    host: Option<std::sync::Arc<str>>,
 ) -> impl futures_util::Stream<Item = std::result::Result<Bytes, std::io::Error>>
 where
     S: futures_util::Stream<Item = std::result::Result<Bytes, reqwest::Error>>,
 {
     let stream = Box::pin(stream);
-    futures_util::stream::unfold((stream, false), |(mut stream, finished)| async move {
+    futures_util::stream::unfold((stream, false), move |(mut stream, finished)| {
+        let host = host.clone();
+        async move {
         if finished {
             return None;
         }
         match tokio::time::timeout(UPSTREAM_IDLE_TIMEOUT, stream.next()).await {
             Ok(Some(Ok(chunk))) => Some((Ok(chunk), (stream, false))),
-            Ok(Some(Err(error))) => Some((Err(std::io::Error::other(error)), (stream, true))),
+            Ok(Some(Err(error))) => {
+                /* 流式媒体（HLS 分片/密钥）读一半断连：很多 CDN 的 HTTP/2 连接在并发分片时
+                   会被对端直接掐断，表现为浏览器侧 content-length 不匹配、整集起不来。
+                   记下来源改用 HTTP/1.1，重试/后续分片不再走坏连接。 */
+                if let Some(host) = host.as_deref() {
+                    if crate::network::pool::h2_allowed(Some(host)) {
+                        crate::network::pool::mark_h2_blocked(host);
+                    }
+                }
+                Some((Err(std::io::Error::other(error)), (stream, true)))
+            }
             Ok(None) => None,
             Err(_) => Some((
                 Err(std::io::Error::new(
@@ -1109,6 +1297,7 @@ where
                 )),
                 (stream, true),
             )),
+        }
         }
     })
 }
@@ -1147,7 +1336,7 @@ async fn proxy_upstream(
             } else {
                 method.clone()
             },
-            headers,
+            headers.clone(),
             None,
             true,
             true,
@@ -1158,8 +1347,8 @@ async fn proxy_upstream(
     .await
     .map_err(|_| PluginError::timeout())??;
     let status = upstream.status();
-    let upstream_headers = upstream.headers().clone();
-    let final_url = upstream.url().clone();
+    let mut upstream_headers = upstream.headers().clone();
+    let mut final_url = upstream.url().clone();
     if buffered && !status.is_success() {
         if matches!(status.as_u16(), 429 | 503) {
             prefetch::record_host_backoff(&r.url, &upstream_headers);
@@ -1189,25 +1378,115 @@ async fn proxy_upstream(
             }
         }
         let cancel = session.cancel.clone();
-        let stream = abort_on_idle(upstream.bytes_stream());
+        let host = final_url.host_str().map(std::sync::Arc::<str>::from);
+        /* 仅对完整 200 响应、未压缩、非分片范围请求的媒体流启用断点续传。 */
+        let identity_encoding = upstream_headers
+            .get_all("content-encoding")
+            .iter()
+            .all(|value| {
+                value.to_str().ok().is_some_and(|raw| {
+                    raw.split(',').all(|token| {
+                        let token = token.trim();
+                        token.is_empty() || token.eq_ignore_ascii_case("identity")
+                    })
+                })
+            });
+        let total = upstream_headers
+            .get("content-length")
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.trim().parse::<u64>().ok())
+            .unwrap_or(0);
+        let resumable = method == Method::GET
+            && status == StatusCode::OK
+            && identity_encoding
+            && total > 0
+            && (r.kind == "segment" || r.kind == "media");
         let body = if method == Method::HEAD {
             Body::empty()
+        } else if resumable {
+            let if_range = upstream_headers
+                .get("etag")
+                .and_then(|value| value.to_str().ok())
+                .map(str::trim)
+                .filter(|value| !value.is_empty() && !value.starts_with("W/"))
+                .and_then(|value| axum::http::header::HeaderValue::from_str(value).ok())
+                .or_else(|| upstream_headers.get("last-modified").cloned());
+            let spec = ResumeSpec {
+                network: network.clone(),
+                url: final_url.clone(),
+                headers: headers.clone(),
+                cancel: cancel.clone(),
+                host,
+                total,
+                if_range,
+            };
+            Body::from_stream(resumable_stream(upstream, spec).take_until(cancel.cancelled_owned()))
         } else {
+            let stream = abort_on_idle(upstream.bytes_stream(), host);
             Body::from_stream(stream.take_until(cancel.cancelled_owned()))
         };
         return Ok(response.body(body).unwrap());
     }
     let mut upstream = upstream;
     let mut data = vec![];
+    let mut retried_h2 = false;
     loop {
-        let chunk = tokio::select! {_=session.cancel.cancelled()=>return Err(PluginError::cancelled()),v=tokio::time::timeout(Duration::from_secs(20),upstream.chunk())=>v.map_err(|_|PluginError::timeout())?.map_err(|_|PluginError::new("NETWORK","媒体读取失败"))?};
-        let Some(chunk) = chunk else {
-            break;
-        };
-        if data.len() + chunk.len() > buffer_limit {
-            return Err(PluginError::invalid("媒体资源超过缓冲预算"));
+        let mut body = vec![];
+        let mut retry = false;
+        loop {
+            let next = tokio::select! {
+                _ = session.cancel.cancelled() => return Err(PluginError::cancelled()),
+                value = tokio::time::timeout(Duration::from_secs(20), upstream.chunk()) => value,
+            };
+            match next {
+                Err(_) => return Err(PluginError::timeout()),
+                Ok(Ok(None)) => break,
+                Ok(Ok(Some(chunk))) => {
+                    if body.len() + chunk.len() > buffer_limit {
+                        return Err(PluginError::invalid("媒体资源超过缓冲预算"));
+                    }
+                    body.extend_from_slice(&chunk);
+                }
+                Ok(Err(_)) => {
+                    /* 有些 CDN 协商了 HTTP/2，却在并发读响应体时直接断连（broken pipe）。记下来源
+                       改用 HTTP/1.1，并把本次资源重取一遍；后续请求会直接跳过 HTTP/2。 */
+                    let host = final_url.host_str().unwrap_or_default().to_string();
+                    if retried_h2
+                        || host.is_empty()
+                        || !crate::network::pool::mark_h2_blocked(&host)
+                    {
+                        return Err(PluginError::new("NETWORK", "媒体读取失败"));
+                    }
+                    retried_h2 = true;
+                    retry = true;
+                    break;
+                }
+            }
         }
-        data.extend_from_slice(&chunk);
+        if !retry {
+            data = body;
+            break;
+        }
+        upstream = tokio::time::timeout(
+            Duration::from_secs(20),
+            network.request(
+                &r.url,
+                Method::GET,
+                headers.clone(),
+                None,
+                true,
+                true,
+                network::Queue::Media,
+                &session.cancel,
+            ),
+        )
+        .await
+        .map_err(|_| PluginError::timeout())??;
+        if !upstream.status().is_success() {
+            return Err(PluginError::new("NETWORK", "媒体读取失败"));
+        }
+        upstream_headers = upstream.headers().clone();
+        final_url = upstream.url().clone();
     }
     let mut content_type = upstream_headers
         .get("content-type")

@@ -17,7 +17,6 @@
 .legacy-panel-body .hpp-episodes button{min-height:40px;padding:6px 3px}
 .legacy-panel-body button.selected{background:var(--p-primary);color:var(--p-on-primary)}
 .legacy-panel-body .hpp-playlists{display:flex;flex-wrap:wrap;gap:6px}
-.legacy-panel-body select{max-width:100%;background:var(--p-s3);padding:8px;color:var(--p-on);border-radius:5px}
 .legacy-panel-body .hpp-playback-options,.legacy-panel-body .hpp-playback-options>div{display:flex;flex-direction:column;gap:12px;align-items:stretch}
 .legacy-panel-body .hpp-playback-options label{display:flex;flex-direction:column;gap:5px}
 .legacy-detail-summary{display:flex;gap:14px;margin-bottom:20px}

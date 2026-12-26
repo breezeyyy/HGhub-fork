@@ -1,3 +1,4 @@
+import Dropdown from "../components/Dropdown";
 import { useTabPanel } from "./useTabPanel";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -126,6 +127,7 @@ export default function LibraryPage({ open, manage, settings }: { open: OpenMedi
   }, [kind, favoriteSources.length]);
   /* 被「显示成人内容」隐藏的条目也不该算进分栏计数/来源计数，否则标签上写着有、点进去是空的 */
   const allowedLibrary = host.library.filter(e => host.prefs.mature || !host.plugins.find(p => p.meta.id === e.pluginId)?.meta.mature);
+  const filtered = filter.trim() || (kind === "favorite" && source);
   const visible = allowedLibrary.filter(e => kind === "history" ? !!e.lastProgress : trackingOnly ? e.tracking : e.favorite)
     .filter(e => kind !== "favorite" || !source || e.pluginId === source)
     .filter(e=>e.item.title.toLocaleLowerCase().includes(filter.trim().toLocaleLowerCase()))
@@ -477,19 +479,32 @@ export default function LibraryPage({ open, manage, settings }: { open: OpenMedi
     return () => { panel.removeEventListener("scroll", update); window.removeEventListener("resize", update); };
   }, [panelRef, kind]);
   const tabs = <nav className="hpp-library-tabs" aria-label="片库分栏">{([["favorite","收藏",IStar],["cloud","来自片源",IUser],["history","历史",IHist]] as const).map(([id,label,Icon])=><button key={id} aria-pressed={kind===id} onClick={()=>setKind(id)}><Icon size={15}/>{label}{!isMobile&&id!=="cloud"&&" ("+allowedLibrary.filter(e=>id==="history"?e.lastProgress:e.favorite).length+")"}</button>)}</nav>;
-  const pluginEntry = <button className="library-plugin-entry" onClick={()=>manage()}><span className="library-plugin-icon"><ICpu size={20}/></span><span><strong>{isMobile?"插件中心":"管理片源插件"}</strong>{isMobile&&<small>{host.sources.length} 个来源已启用 · 导入、账号与线路</small>}</span>{pendingUpdates(host.updates).length>0&&<span className="library-update-badge">{pendingUpdates(host.updates).length} 个更新</span>}<IChevR size={16}/></button>;
-  return <div className={"hpp-page hpp-library-page refined-page"+(isMobile?" refined-mobile":"")}><header className="hpp-header"><div><h1>{isMobile?"我的":"我的片库"}</h1>{!isMobile&&<p className="library-subtitle">本地收藏、跨片源续播进度与追更动态仅保存在本机</p>}</div>{!isMobile&&pluginEntry}<button aria-label="设置" onClick={settings} className="library-settings"><ISettings size={21}/></button></header>{isMobile&&tabs}<div className="hpp-scroll" ref={panelRef}><div className="hpp-content">
-    {isMobile&&pluginEntry}<div ref={controlBarRef} className={"library-control-bar"+(controlStuck?" is-stuck":"")+(isMobile&&kind==="favorite"&&favoriteSources.length>1?" has-source-filter":"")}>{!isMobile&&tabs}
-<input className="library-filter" aria-label="筛选片库作品" placeholder="筛选片库作品…" value={filter} onChange={e=>setFilter(e.target.value)} hidden={kind==="cloud"}/><span className="library-count" hidden={kind==="cloud"}>{visible.length} {kind==="history"?"条记录":"部作品"}{isMobile?" · 仅保存在本机":""}</span>{kind==="favorite"&&favoriteSources.length>1&&(isMobile
+  const pluginEntry = <button className="library-plugin-entry" onClick={()=>manage()}>
+    <span className="library-plugin-icon"><ICpu size={19}/></span>
+    <strong>{isMobile ? "插件中心" : "管理片源插件"}</strong>
+    {pendingUpdates(host.updates).length>0 && <span className="library-update-badge">{pendingUpdates(host.updates).length} 个更新</span>}
+    {!isMobile && <IChevR size={16}/>}
+  </button>;
+  return <div className={"hpp-page hpp-library-page refined-page"+(isMobile?" refined-mobile":"")}>
+    <header className="hpp-header">
+      <h1>{isMobile ? "我的" : "我的片库"}</h1>
+      {pluginEntry}
+      <button aria-label="设置" onClick={settings} className="library-settings"><ISettings size={21}/></button>
+    </header>
+    {isMobile && tabs}
+    <div className="hpp-scroll" ref={panelRef}><div className="hpp-content">
+    <div ref={controlBarRef} className={"library-control-bar"+(controlStuck?" is-stuck":"")+(isMobile&&kind==="favorite"&&favoriteSources.length>1?" has-source-filter":"")}>{!isMobile&&tabs}
+<input className="library-filter" aria-label="筛选片库作品" placeholder="筛选片库作品…" value={filter} onChange={e=>setFilter(e.target.value)} hidden={kind==="cloud"}/><span className="library-count" hidden={kind==="cloud"}>{visible.length} {kind==="history"?"条记录":"部作品"}</span>{kind==="favorite"&&favoriteSources.length>1&&(isMobile
         ? <button type="button" className={"library-source-trigger"+(source?" is-active":"")} aria-label="按视频源筛选收藏" aria-haspopup="dialog" aria-expanded={sourceSheet} onClick={()=>setSourceSheet(true)}>
             <span>视频源</span><strong>{selectedSourceName}</strong><IChevronDown size={14}/>
           </button>
-        : <label className="library-source-filter"><span>视频源</span><select aria-label="按视频源筛选收藏" value={source} onChange={e=>setSource(e.target.value)}><option value="">全部视频源</option>{favoriteSources.map(option=><option key={option.id} value={option.id}>{option.name}</option>)}</select></label>)}      <div className="hpp-library-toolbar" hidden={kind==="cloud"}>{kind==="favorite"?<><button aria-pressed={trackingOnly} onClick={()=>setTrackingOnly(v=>!v)}>只看追更</button>{(!isMobile||trackingOnly)&&<button disabled={busy} onClick={()=>void checkUpdates()}>{busy?"检查中…":"检查追更"}</button>}</>:<>{selecting?<><button disabled={busy} onClick={()=>setSelected(visible.slice(0,500).map(e=>libraryKey(e.pluginId,e.mediaId)))}>{visible.length>500?"选择前 500 条":"全选当前列表"}</button><button disabled={busy||!selectedEntries.length} onClick={()=>void removeHistory(false)}>删除所选 ({selectedEntries.length})</button><button disabled={busy} onClick={()=>{setSelecting(false);setSelected([]);}}>取消选择</button></>:<><button disabled={busy||!visible.length} onClick={()=>setSelecting(true)}>选择历史</button><button disabled={busy||!visible.length} onClick={()=>void removeHistory(true)}>清空观看历史</button></>}</>}</div></div>    <Notice error={error || host.error}/>{notice && <p role="status">{notice}</p>}
+        : <label className="library-source-filter"><span>视频源</span><Dropdown label="按视频源筛选收藏" value={source} onChange={setSource}
+          options={[{value:"",label:"全部视频源"}, ...favoriteSources.map(o => ({value:o.id, label:o.name}))]}/></label>)}      <div className="hpp-library-toolbar" hidden={kind==="cloud"}>{kind==="favorite"?<><button aria-pressed={trackingOnly} onClick={()=>setTrackingOnly(v=>!v)}>只看追更</button>{(!isMobile||trackingOnly)&&<button disabled={busy} onClick={()=>void checkUpdates()}>{busy?"检查中…":"检查追更"}</button>}</>:<>{selecting?<><button disabled={busy} onClick={()=>setSelected(visible.slice(0,500).map(e=>libraryKey(e.pluginId,e.mediaId)))}>{visible.length>500?"选择前 500 条":"全选当前列表"}</button><button disabled={busy||!selectedEntries.length} onClick={()=>void removeHistory(false)}>删除所选 ({selectedEntries.length})</button><button disabled={busy} onClick={()=>{setSelecting(false);setSelected([]);}}>取消选择</button></>:<><button disabled={busy||!visible.length} onClick={()=>setSelecting(true)}>选择历史</button><button disabled={busy||!visible.length} onClick={()=>void removeHistory(true)}>清空观看历史</button></>}</>}</div></div>    <Notice error={error || host.error}/>{notice && <p role="status">{notice}</p>}
     {kind === "cloud" ? <><p className="hpp-library-caption">登录各片源，查看它们的收藏与观看记录。</p>{accounts.map(p=><Account key={p.meta.id+p.revision} plugin={p} open={open} manage={()=>manage(p.meta.id)}/>)}{!accounts.length&&<div className="hpp-empty"><IUser size={36}/><h2>还没有可用的片源账号</h2><p>添加支持账号或云端片库的数据源后，即可在这里查看。</p><button onClick={()=>manage()}>前往插件中心</button></div>}</> : <>
 
       {kind==="favorite"&&!trackingOnly&&visible.some(e=>e.tracking)&&<section className="library-tracking"><h2>正在追更 · 最新动态</h2><div>{visible.filter(e=>e.tracking).map(entry=><LibraryCard key={libraryKey(entry.pluginId,entry.mediaId)} entry={entry} open={open} history={true} favoritePage fail={setError} compact onLongPress={()=>{suppressClickUntil.current=Date.now()+600;}} onMenu={(e,x,y,src)=>setMenu({entry:e,x,y,src})}/>)}</div></section>}
       <h2 className="library-grid-title">{kind==="history"?"观看历史":trackingOnly?"追更中的作品":"全部收藏"}</h2><section ref={gridRef} className={"hpp-local-library"+(kind==="history"?" library-history":"")+(canDragFavorites?" is-sortable":"")+(dragKey?" is-sorting":"")} onPointerDown={onGridPointerDown}>{shown.map(entry=>{const key=libraryKey(entry.pluginId,entry.mediaId);return <LibraryCard key={key} libKey={key} drag={dragKey===key?"placeholder":undefined} entry={entry} open={open} history={kind==="history"} favoritePage={kind==="favorite"} fail={setError} onLongPress={()=>{suppressClickUntil.current=Date.now()+600;}} onDragStart={isMobile&&canDragFavorites?((card,x,y)=>startMobileDrag(card,key,x,y)):undefined} onMenu={(e,x,y,src)=>setMenu({entry:e,x,y,src})} selection={kind==="history"&&selecting?{checked:selected.includes(key),disabled:busy||selected.length>=500&&!selected.includes(key),change:checked=>setSelected(old=>checked?[...old,key]:old.filter(k=>k!==key))}:undefined}/>;})}</section>
-      {!visible.length&&<div className="hpp-empty">{kind==="history"?<IHist size={38}/>:<IStar size={38}/>}<h2>{kind==="history"?"你的下一段故事，从这里继续":trackingOnly?"还没有追更作品":"把喜欢的作品，留在这里"}</h2><p>{kind==="history"?"播放过的作品与观看进度会自动保存。":"在播放器或作品详情中收藏，无需登录。"}</p></div>}
+      {!visible.length&&<div className="hpp-empty">{kind==="history"?<IHist size={38}/>:<IStar size={38}/>}<h2>{filtered ? "没有匹配的作品" : kind==="history"?"还没有观看记录":trackingOnly?"还没有追更作品":"还没有收藏"}</h2><p>{filtered ? "试试其他关键词或片源。" : kind==="history"?"播放过的作品与观看进度会自动保存。":"在播放器或作品详情中收藏，无需登录。"}</p></div>}
     </>}
   </div></div>
   <input ref={coverInput} type="file" accept="image/*" hidden onChange={e=>{ const file=e.target.files?.[0]; e.target.value=""; if (file) pickCover(file); }}/>
@@ -632,7 +647,7 @@ function LibraryCard({entry,open,history,fail,compact=false,favoritePage=false,s
     onPointerDown={pressStart} onPointerMove={pressMove} onPointerUp={pressEnd} onPointerCancel={clearPress} onPointerLeave={clearPress}
     onContextMenu={e=>{ e.preventDefault(); /* 手机长按已经由 pressStart 处理；原生 contextmenu 晚几百毫秒再用另一组坐标开一次，菜单会瞬间跳走 */ if(!isMobile) onMenu(entry,e.clientX,e.clientY,coverSrc); }}>
     {selection&&<label className="history-selection"><input type="checkbox" aria-label={"选择历史 · "+entry.item.title} checked={selection.checked} disabled={selection.disabled} onChange={e=>selection.change(e.target.checked)}/>选择</label>}
-    <button className="hpp-library-cover" aria-label={canPreview?(previewing?"预览中，再次点击播放":"点击预览片段"):(history?"继续观看":"查看作品")} disabled={!plugin?.methods.includes("media.getDetail")} onClick={activate}>
+    <button className="hpp-library-cover" aria-label={entry.item.title + " · " + (canPreview ? (previewing ? "预览中，再次点击播放" : "点击预览片段") : (history ? "继续观看" : "查看作品"))} disabled={!plugin?.methods.includes("media.getDetail")} onClick={activate}>
       <div className="hpp-poster"><span>{titleChars(entry.item.title)}</span>{coverSrc&&!imgFailed&&<img src={coverSrc} alt="" loading="eager" onError={()=>setImgFailed(true)}/>}{!compact&&badge&&<small>{badge}</small>}{progress?.durationSec&&<progress max={progress.durationSec} value={progress.positionSec}/>}<DurationBadge seconds={durationForCard(entry.item, progress?.durationSec)} cacheKey={isMultiCard(entry.item) ? undefined : cardDurationKey(entry.pluginId, entry.mediaId)}/>
         {previewing&&<CardPreview pluginId={entry.pluginId} mediaId={entry.mediaId} preview={entry.item.preview} onNotSingle={()=>{setPreviewing(false);open(entry.pluginId,entry.mediaId);}} onKind={setMulti} onFail={()=>{setPreviewing(false);setPreviewFailed(true);}}/>}
       </div>

@@ -116,6 +116,29 @@ mod side_buttons {
         }
     }
 }
+#[cfg(desktop)]
+static NETWORK_BLUR_AT: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+
+#[cfg(desktop)]
+fn note_network_blur() {
+    if let Ok(mut slot) = NETWORK_BLUR_AT.lock() {
+        *slot = Some(std::time::Instant::now());
+    }
+}
+
+/// 切回前台且离开超过 5 秒：休眠/待机或长时间挂起后旧连接多半已失效，重建连接池避免首帧缓冲卡死。
+#[cfg(desktop)]
+fn evict_network_after_blur() {
+    let away = NETWORK_BLUR_AT
+        .lock()
+        .ok()
+        .and_then(|mut slot| slot.take())
+        .map(|at| at.elapsed());
+    if away.is_some_and(|elapsed| elapsed >= std::time::Duration::from_secs(5)) {
+        hghub_hpp::evict_connections();
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default();
@@ -148,6 +171,13 @@ pub fn run() {
         .setup(|app, api| {
             let handle = api.register_android_plugin("com.hghub.player", "PluginDocumentsPlugin")?;
             app.manage(android_documents::AndroidDocuments(handle));
+            Ok(())
+        }).build());
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(tauri::plugin::Builder::<tauri::Wry, ()>::new("native-player")
+        .setup(|app, api| {
+            let handle = api.register_android_plugin("com.hghub.player", "NativePlayerPlugin")?;
+            app.manage(commands::NativePlayerPlugin(handle));
             Ok(())
         }).build());
     #[cfg(target_os = "android")]
@@ -220,7 +250,14 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             #[cfg(desktop)]
-            window_state::on_event(window, event);
+            {
+                window_state::on_event(window, event);
+                match event {
+                    tauri::WindowEvent::Focused(false) => note_network_blur(),
+                    tauri::WindowEvent::Focused(true) => evict_network_after_blur(),
+                    _ => {}
+                }
+            }
             #[cfg(mobile)]
             let _ = (window, event);
         })
@@ -243,6 +280,8 @@ pub fn run() {
             commands::set_orientation,
             commands::set_screen_brightness,
             commands::get_screen_brightness,
+            commands::evict_network_pool,
+            commands::native_player_call,
             commands::debug_log,
             commands::open_url,
             commands::open_external_media

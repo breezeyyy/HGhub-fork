@@ -239,13 +239,14 @@ export interface FavoriteCoverDoc {
   covers: { pluginId: string; mediaId: string; customCover: string }[];
 }
 
-export async function collectPluginBundle(plugins: InstalledPlugin[]): Promise<PluginBundleDoc> {
+export async function collectPluginBundle(plugins: InstalledPlugin[], onStep?: (done: number, total: number) => void): Promise<PluginBundleDoc> {
   const items: PluginBundleDoc["plugins"] = [];
-  for (const plugin of plugins) {
+  for (const [index, plugin] of plugins.entries()) {
     const code = await pluginCommand<{ code: string }>("plugin.code", { id: plugin.meta.id })
       .then((r) => r.code)
       .catch(() => "");
     if (code) items.push({ id: plugin.meta.id, name: plugin.meta.name, version: plugin.meta.version, code });
+    onStep?.(index + 1, plugins.length);
   }
   return { format: "hghub-plugins-v1", plugins: items };
 }
@@ -672,11 +673,15 @@ export async function pushToRepo(
   doc: SettingsDoc,
   plugins: InstalledPlugin[],
   library: LibraryEntry[] = [],
+  onProgress?: (label: string, percent: number) => void,
 ) {
   let mergedDoc = doc;
   let bundle: Awaited<ReturnType<typeof collectPluginBundle>> | null = null;
+  onProgress?.("正在整理设置…", 4);
   if (doc.scope.includes("plugins")) {
-    bundle = await collectPluginBundle(plugins);
+    const total = plugins.length || 1;
+    bundle = await collectPluginBundle(plugins, (done) => onProgress?.(`正在收集插件源码（${done}/${total}）`, 4 + (done / total) * 16));
+    onProgress?.("正在比对远端版本…", 22);
     try {
       const remoteText = await invoke<string | null>("settings_git_pull", { url, token, file: SYNC_FILE });
       const remoteDoc = remoteText ? parseSettingsDoc(remoteText) : null;
@@ -704,6 +709,7 @@ export async function pushToRepo(
       /* 远端读不到（首次上传/网络抖动）就按本机内容上传 */
     }
   }
+  onProgress?.("正在生成上传文件…", 28);
   const files = [{ name: SYNC_FILE, content: JSON.stringify(mergedDoc, null, 2) }];
   if (bundle) files.push({ name: PLUGINS_FILE, content: JSON.stringify(bundle, null, 1) });
   if (doc.scope.includes("favorites")) {

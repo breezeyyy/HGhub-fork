@@ -1,3 +1,4 @@
+import Dropdown from "../components/Dropdown";
 import { useEffect, useRef, useState } from "react";
 import type { Author, MediaItem, Page } from "./protocol";
 import { onPluginAuthFailure, pluginError, type InstalledPlugin } from "./client";
@@ -68,7 +69,8 @@ export default function CloudLibrary({ plugin: p, open }: { plugin: InstalledPlu
     {([["favorites", "云端收藏"], ["likes", "云端点赞"], ["history", "云端历史"]] as const).map(([id, label]) => <button key={id} disabled={busy} aria-pressed={kind === id} onClick={() => void load(id)}>{label}</button>)}
     {p.methods.includes("library.listFollowing") && <button disabled={busy} aria-pressed={kind === "following"} onClick={() => void load("following")}>云端关注</button>}
   </div>
-    {kind === "favorites" && folders.length > 0 && <label>收藏目录<select aria-label={`${p.meta.name}收藏目录`} value={folderId} disabled={busy} onChange={e => void load("favorites", undefined, e.target.value)}><option value="">全部收藏</option>{folders.map(f => <option key={f.id} value={f.id}>{f.label}{f.count === undefined ? "" : ` · ${f.count}`}</option>)}</select></label>}
+    {kind === "favorites" && folders.length > 0 && <label>收藏目录<Dropdown label={p.meta.name+"收藏目录"} value={folderId} disabled={busy} onChange={id => void load("favorites", undefined, id)}
+      options={[{value:"",label:"全部收藏"}, ...folders.map(f => ({value:f.id, label:f.label+(f.count === undefined ? "" : " · "+f.count)}))]}/></label>}
     {kind === "following" ? <>{following?.items.map(author => <FollowingAuthor key={author.id} plugin={p} author={author} removed={() => setFollowing(old => old ? { ...old, items: old.items.filter(a => a.id !== author.id) } : old)}/>)}{following?.next && <button disabled={busy} onClick={() => void load(kind, following.next || undefined)}>更多关注</button>}</>
       : <><MediaCards pluginId={p.meta.id} items={page?.items || []} open={(i, play) => open(p.meta.id, i.id, play ?? i.episodeCount === 1)}/>{page?.next && <button disabled={busy} onClick={() => void load(kind, page.next || undefined, folderId)}>更多云端条目</button>}{!!page?.items.length && <button disabled={busy} onClick={() => void importPage()}>本页导入到本地片库</button>}</>}
     {busy && <p role="status">正在读取云端片库…</p>}{notice && <p role="status">{notice}</p>}

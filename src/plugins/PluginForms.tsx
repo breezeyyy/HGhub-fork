@@ -1,3 +1,4 @@
+import Dropdown from "../components/Dropdown";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { onPluginAuthFailure, openPluginLink, pluginCommand, pluginError, releaseMedia, type InstalledPlugin } from "./client";
 import type { AuthMethod, AuthResult, Form, ImageRef, PluginFailure, UserProfile } from "./protocol";
@@ -125,7 +126,8 @@ export default function PluginForms({ plugin }: { plugin: InstalledPlugin }) {
         if (field.type === "hidden") return <input key={field.key} type="hidden" value={value} readOnly />;
         return <div className="hpp-form-field" key={field.key}><label htmlFor={id}>{field.label || field.key}{field.required && <span aria-hidden="true"> *</span>}</label>
           {image && <img className="hpp-captcha" src={image} alt={field.label ? `${field.label}题面` : "验证码题面"} />}
-          {field.type === "select" ? <select id={id} aria-label={field.label || field.key} disabled={busy} required={field.required} value={value} onChange={e => setValues(old => ({ ...old, [field.key]: e.target.value }))}><option value="">请选择</option>{field.options?.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}</select> : <input id={id} aria-label={field.label || field.key} disabled={busy} required={field.required} value={value} placeholder={field.placeholder} type={field.type === "password" || field.type === "email" || field.type === "number" ? field.type : "text"} step={field.type === "number" ? "any" : undefined} inputMode={field.type === "otp" ? "numeric" : undefined} autoComplete={field.type === "password" ? "current-password" : field.type === "otp" ? "one-time-code" : "off"} onChange={e => setValues(old => ({ ...old, [field.key]: e.target.value }))} />}
+          {field.type === "select" ? <Dropdown id={id} label={field.label || field.key} disabled={busy} required={field.required} value={value}
+            onChange={next => setValues(old => ({ ...old, [field.key]: next }))} options={[{value:"",label:"请选择"}, ...(field.options || [])]}/> : <input id={id} aria-label={field.label || field.key} disabled={busy} required={field.required} value={value} placeholder={field.placeholder} type={field.type === "password" || field.type === "email" || field.type === "number" ? field.type : "text"} step={field.type === "number" ? "any" : undefined} inputMode={field.type === "otp" ? "numeric" : undefined} autoComplete={field.type === "password" ? "current-password" : field.type === "otp" ? "one-time-code" : "off"} onChange={e => setValues(old => ({ ...old, [field.key]: e.target.value }))} />}
         </div>;
       })}
       {error && <p role="alert" className="hpp-error">{error}</p>}

@@ -1,4 +1,4 @@
-import { openRecommendations, selectCategorySource } from "./frontend-navigation.mjs";
+import { chooseDropdown, openRecommendations, selectCategorySource } from "./frontend-navigation.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -29,9 +29,9 @@ export async function testPluginExtraContent({ page, dispatch, root, base, outpu
   await page.getByRole("button", { name: "节目单", exact: true }).click();
   await page.getByText("虚构节目单", { exact: true }).waitFor();
   await page.locator(".hpp-content-settings summary").click();
-  await page.getByLabel("源播放线路", { exact: true }).selectOption("signal:backup");
+  await chooseDropdown(page.getByLabel("源播放线路", { exact: true }), "signal:backup");
   await page.waitForFunction(() => document.querySelector('[aria-label="源播放线路"]')?.value === "signal:backup" && !document.querySelector('[aria-label="源播放线路"]').disabled);
-  await page.getByLabel("源播放流", { exact: true }).selectOption("1");
+  await chooseDropdown(page.getByLabel("源播放流", { exact: true }), "1");
   await page.waitForFunction(() => document.querySelector("video")?.currentTime > 0.5);
   await page.getByRole("button", { name: "重试播放", exact: true }).click();
   await page.waitForFunction(() => document.querySelector("video")?.currentTime > 0.5);

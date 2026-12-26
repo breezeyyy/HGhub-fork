@@ -56,6 +56,48 @@ pub fn get_screen_brightness() -> Result<f32, String> {
     Err("当前平台不支持原生亮度调节".into())
 }
 
+#[cfg(target_os = "android")]
+pub struct NativePlayerPlugin(pub tauri::plugin::PluginHandle<tauri::Wry>);
+
+/// 原生播放桥：open / update / control / state / release / available 都走这里转发到安卓插件。
+/// 桌面端没有原生播放器，统一返回不支持，让前端走 WebView 播放。
+#[cfg(target_os = "android")]
+#[tauri::command]
+pub async fn native_player_call(
+    action: String,
+    args: serde_json::Value,
+    plugin: tauri::State<'_, NativePlayerPlugin>,
+) -> Result<serde_json::Value, String> {
+    if !matches!(action.as_str(), "available" | "open" | "update" | "control" | "state" | "release") {
+        return Err("未知的原生播放操作".into());
+    }
+    let result = plugin
+        .0
+        .run_mobile_plugin_async::<serde_json::Value>(&action, args)
+        .await
+        .map_err(|error| error.to_string())?;
+    if action == "available" {
+        return Ok(serde_json::Value::Bool(true));
+    }
+    Ok(result)
+}
+
+#[cfg(not(target_os = "android"))]
+#[tauri::command]
+pub async fn native_player_call(
+    action: String,
+    args: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let _ = (action, args);
+    Err("当前平台不支持原生播放器".into())
+}
+
+/// 清空共享 HTTP 连接池与固定 DNS（休眠唤醒 / 回前台 / 网络切换后由前端触发）。
+#[tauri::command]
+pub fn evict_network_pool() {
+    hghub_hpp::evict_connections();
+}
+
 /// 前端挂载成功后会调一次 app_boot。Rust 侧用它判断「页面到底起没起来」，
 /// 起不来时由启动看门狗兜底重载（见 lib.rs 的 spawn_boot_watchdog）。
 static BOOTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

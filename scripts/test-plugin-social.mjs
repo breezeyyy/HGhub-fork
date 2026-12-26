@@ -1,4 +1,4 @@
-import { openRecommendations, selectCategorySource, playerPanel, chooseEpisode } from "./frontend-navigation.mjs";
+import { chooseDropdown, openRecommendations, selectCategorySource, playerPanel, chooseEpisode } from "./frontend-navigation.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -109,7 +109,7 @@ export async function testPluginSocial({ page, dispatch, root, base, output, rep
   await page.getByRole("button", { name: "来自片源", exact: true }).click();
   const account = page.locator("section.hpp-account").filter({ has: page.getByRole("heading", { name: "虚构评论影院", exact: true }) });
   await account.getByRole("button", { name: "云端收藏", exact: true }).click();
-  await account.getByLabel("虚构评论影院收藏目录", { exact: true }).selectOption("folder:opaque");
+  await chooseDropdown(account.getByLabel("虚构评论影院收藏目录", { exact: true }), "folder:opaque");
   await account.getByRole("button", { name: /目录内作品/ }).waitFor();
   await account.getByRole("button", { name: "云端关注", exact: true }).click();
   await account.getByText("虚构作者", { exact: true }).waitFor();

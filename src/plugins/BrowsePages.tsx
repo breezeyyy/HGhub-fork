@@ -1,7 +1,7 @@
 import { useTabPanel } from "./useTabPanel";
 import { isMobile } from "../environment";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import Dropdown from "../components/Dropdown";
 import { cardMinFor, cardRatioFor, ratioCss, useHost, type PluginGroup } from "./HostContext";
 import { pluginError, type InstalledPlugin } from "./client";
 import { usePluginRequests } from "./usePluginRequests";
@@ -357,48 +357,6 @@ function CategoryPreview({plugin,category,open,all}:{plugin:InstalledPlugin;cate
  *  糖心 Vlog 的「题材标签」有几百个子分类，全铺出来就是一整屏胶囊，
  *  而这块在桌面分类页是粘性表头——直接把下面的卡片盖住。 */
 const CHIP_LIMIT = 10;
-/** 分类排序下拉：和上游站点一样点开浮层选一项，选项多也不用平铺横向滚动。
- *  挂到 body 是为了不被桌面端粘性表头的 overflow 裁掉。 */
-function SortSelect({sorts,value,onChange}:{sorts:FilterOption[];value:string;onChange:(id:string)=>void}) {
-  const [open,setOpen]=useState(false);
-  const [pos,setPos]=useState<{left:number;top:number;width:number;maxHeight:number}|null>(null);
-  const triggerRef=useRef<HTMLButtonElement>(null),menuRef=useRef<HTMLDivElement>(null);
-  const current=sorts.find(s=>s.id===value)?.label||"默认";
-  const close=()=>setOpen(false);
-  const place=()=>{
-    const r=triggerRef.current?.getBoundingClientRect();
-    if(!r)return;
-    const width=Math.max(180,Math.min(280,r.width));
-    const left=Math.max(8,Math.min(r.left,window.innerWidth-width-8));
-    setPos({left,top:r.bottom+6,width,maxHeight:Math.max(160,Math.min(360,window.innerHeight-r.bottom-12))});
-  };
-  useEffect(()=>{
-    if(!open)return;
-    const outside=(e:PointerEvent)=>{
-      const t=e.target as Node;
-      if(triggerRef.current?.contains(t)||menuRef.current?.contains(t))return;
-      close();
-    };
-    const key=(e:KeyboardEvent)=>{if(e.key==="Escape"){close();triggerRef.current?.focus();}};
-    const dismiss=(e?:Event)=>{if(e&&e.target instanceof Node&&menuRef.current?.contains(e.target))return;close();};
-    window.addEventListener("pointerdown",outside,true);
-    window.addEventListener("keydown",key);
-    window.addEventListener("resize",dismiss);
-    window.addEventListener("scroll",dismiss,true);
-    return()=>{window.removeEventListener("pointerdown",outside,true);window.removeEventListener("keydown",key);window.removeEventListener("resize",dismiss);window.removeEventListener("scroll",dismiss,true);};
-  },[open]);
-  useEffect(()=>{setOpen(false);},[sorts]);
-  const toggle=()=>{if(!open)place();setOpen(v=>!v);};
-  return <div className="hg-sort-select">
-    <button ref={triggerRef} type="button" className="hg-sort-trigger" aria-haspopup="listbox" aria-expanded={open} onClick={toggle}>
-      <span>排序: {current}</span><IChevR size={14} className={open?"is-open":""}/>
-    </button>
-    {open&&pos&&createPortal(<div ref={menuRef} className="hg-sort-menu" role="listbox" aria-label="排序方式" style={{left:pos.left,top:pos.top,width:pos.width,maxHeight:pos.maxHeight}}>
-      <button type="button" role="option" aria-selected={!value} className={!value?"is-selected":undefined} onClick={()=>{close();onChange("");}}>默认</button>
-      {sorts.map(s=><button type="button" role="option" key={s.id} aria-selected={value===s.id} className={value===s.id?"is-selected":undefined} onClick={()=>{close();onChange(s.id);}}>{s.label}</button>)}
-    </div>,document.body)}
-  </div>;
-}
 function CategorySource({plugin:p,open,initialCategory,title,hideTree}:{plugin:InstalledPlugin;open:OpenMedia;initialCategory?:string;title?:string;hideTree?:boolean}) {
   const {prefs:hostPrefs}=useHost(),app=useStore();
   const metadata=usePluginRequests(),[tree,setTree]=useState<Category[]>([]),[category,setCategoryState]=useState(""),[error,setError]=useState(""),[filters,setFilters]=useState<Filter[]>([]),[sorts,setSorts]=useState<FilterOption[]>([]),[values,setValues]=useState<Record<string,string[]>>({}),[sort,setSort]=useState("");
@@ -478,7 +436,10 @@ function CategorySource({plugin:p,open,initialCategory,title,hideTree}:{plugin:I
           </div>}
         </div>;
       })}{catNext&&<button type="button" className="category-load-more" disabled={catMore} onClick={()=>void loadMoreCats()}>{catMore?"加载中…":"加载更多分类"}</button>}</div>}
-      <FilterControls filters={filters} values={values} change={setValues}/>{!!sorts.length&&<SortSelect sorts={sorts} value={sort} onChange={setSort}/>}
+      <FilterControls filters={filters} values={values} change={setValues}/>{!!sorts.length&&<div className="hg-sort-select">
+        <Dropdown label="分类排序" prefix="排序: " value={sort} onChange={setSort}
+          options={[{value:"",label:"默认"}, ...sorts.map(s => ({value:s.id, label:s.label}))]}/>
+      </div>}
     </div>
     <Notice error={error||list.error||list.warning}/>{list.error&&<button onClick={list.retry}>重试分类</button>}
     <div ref={grid.ref} style={{...(()=>{const r=cardRatioFor(hostPrefs,p.meta.id);return{"--hg-card-ratio":ratioCss(r),"--hg-card-min":`${cardMinFor(app.cardSize,r)}px`};})()} as React.CSSProperties}>{switching
@@ -650,7 +611,7 @@ export function PluginSearch({open,manage}:{open:OpenMedia;manage:()=>void}) {
             <div className="refined-results-toolbar"><div className="text-[11.5px] text-mut mt-1 mb-2.5" aria-live="polite">「{submitted}」共 <span className="text-primary font-bold">{visibleGroups.length}</span> 条结果{loading?" · 搜索中…":""}</div><div className="refined-view-toggle" aria-label="结果显示方式"><button aria-pressed={viewMode==="grid"} onClick={()=>setViewMode("grid")}>海报网格</button><button aria-pressed={viewMode==="detail"} onClick={()=>setViewMode("detail")}>详细卡片</button></div></div>
             {choice?<div className="hpp-source-choice legacy-search-options"><div className="flex items-center justify-between mb-3"><h2 className="text-sm font-bold">选择内容来源</h2><button onClick={()=>setChoice(null)} className="text-primary text-xs">返回搜索</button></div>{choice.map(h=><button className="block w-full text-left p-3 mb-2 bg-s3 rounded-(--r-ctl) text-xs" key={h.pluginId+h.item.id} onClick={()=>open(h.pluginId,h.item.id,h.item.episodeCount===1)}>{sources.find(p=>p.meta.id===h.pluginId)?.meta.name} · {h.item.title}</button>)}</div>:
               <SearchPosters viewMode={isMobile?"mobile":viewMode} resetKey={runId} groups={visibleGroups} names={Object.fromEntries(sources.map(p=>[p.meta.id,p.meta.name]))} open={openGroup}/>}
-            {!visibleGroups.length&&!failing.length&&(loading?<div className="flex justify-center py-12"><div className="w-8 h-8 spinner" aria-label="正在搜索"/></div>:<div className="py-12 text-center text-mut"><ISearch size={26} className="mx-auto mb-3"/><p className="text-sm">没有找到相关内容</p><p className="text-xs text-dim mt-2">换个关键词或片源试试</p></div>)}
+            {!visibleGroups.length&&!failing.length&&(loading?<div className="hpp-empty" role="status"><div className="w-8 h-8 spinner"/>正在搜索…</div>:<div className="hpp-empty" role="status"><ISearch size={30}/><h2>没有找到相关内容</h2><p>换个关键词或片源试试</p></div>)}
             {activeSources.map(p=><section key={p.meta.id}><Notice error={errors[p.meta.id]||warnings[p.meta.id]||""}/>{errors[p.meta.id]&&<button className="text-primary text-xs py-3" onClick={()=>void load(p,submitted,epoch.current,failedCursors.current.get(p.meta.id))}>{effectiveTab==="all"?`重试 ${p.meta.name}`:"重试搜索"}</button>}{!!pages[p.meta.id]?.next&&<PageLoadMore next={pages[p.meta.id].next} busy={!!busy[p.meta.id]} error={errors[p.meta.id]||""} more={()=>void load(p,submitted,epoch.current,pages[p.meta.id].next||undefined)} label={`加载更多 · ${p.meta.name}`}/>}</section>)}
           </div>
         </div>

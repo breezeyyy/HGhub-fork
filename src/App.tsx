@@ -65,20 +65,21 @@ function useAppearance({themeMode, colorSource, palette, dynamicColor, customCol
     const luminance = [r,g,b].map(c => c <= .04045 ? c/12.92 : ((c+.055)/1.055)**2.4);
     const brightness = .2126*luminance[0] + .7152*luminance[1] + .0722*luminance[2];
     const keepSeed = colorSource === "custom" && (dark ? brightness >= .46 : brightness <= .13);
-    const primary = keepSeed ? lightness*100 : dark ? 78 : 33 - 7*g;
+    const primary = keepSeed ? lightness*100 : dark ? 76 : 34 - 10*g;
     [94, 81, 62, 39, 21].forEach((l,i) => put("accent-"+(i+1), tone(l, .65+i*.09)));
     put("primary", keepSeed ? seed : tone(primary));
     put("on-primary", dark ? tone(9,.45) : tone(100));
     put("pc", dark ? "var(--p-accent-5)" : "var(--p-accent-1)");
     put("on-pc", dark ? "var(--p-accent-1)" : "var(--p-accent-5)");
-    put("tint", tone(primary, 1, dark ? .16 : .12));
+    put("tint", tone(primary, 1, dark ? .14 : .09));
+    put("video-accent", dark ? "var(--p-primary)" : tone(76));
     put("glow", tone(primary, 1, dark ? .28 : .19));
-    const chroma = colorSource === "dynamic" ? .32 : .12;
-    const levels = dark ? [8,11,15,18,21,26] : [93,97,99,95,91,86];
+    const chroma = colorSource === "dynamic" ? .24 : .14;
+    const levels = dark ? [6,9,13,17,21,26] : [94,97,100,94,91,86];
     ["canvas","bg","s1","s2","s3","s4"].forEach((name,i) => put(name,tone(levels[i],chroma)));
     put("mut", tone(dark ? 78 : 33, .12));
-    put("dim", tone(dark ? 66 : 40, .1));
-    style.setProperty("--hg-glass", tone(dark ? 17 : 99, chroma, {off:1,light:.93,medium:.84,strong:.73}[glass]));
+    put("dim", tone(dark ? 69 : 37, .1));
+    style.setProperty("--hg-glass", tone(dark ? 14 : 100, chroma, {off:1,light:.96,medium:.89,strong:.81}[glass]));
     document.documentElement.dataset.glass = glass;
   }, [theme, seed, colorSource, glass]);
 }
@@ -87,7 +88,14 @@ function Application() {
   const app=useStore(),host=useHost(),[collapsed,setCollapsed]=useState(false),top=app.stack[app.stack.length-1];
   useAppearance(host.prefs);
   const backRef=useRef(()=>{}),fwdRef=useRef(()=>{});
-  backRef.current=()=>{if(runBack(10))return;if(app.fs){app.setFs(false);return;}if(document.fullscreenElement){void document.exitFullscreen();return;}if(runBack())return;if(app.stack.length)app.pop();else if(app.tab!=="home")app.setTab("home");else void invoke("plugin:app|exit",{code:0}).catch(()=>{});};
+  /* 首页被从快捷栏隐藏后，它退出的位置由当前可见的第一个页签顶上；
+     启动和返回都不再落回被隐藏的首页。 */
+  const navHidden=isMobile?host.prefs.shortcutHiddenMobile:host.prefs.shortcutHiddenDesktop;
+  const shownTabs=useRef<Tab[]>([]);
+  shownTabs.current=(["home","search","category","profile"] as Tab[]).filter(id=>!navHidden.includes(id));
+  const fallbackTab: Tab=(host.prefs.shortcutOrder.find(id=>(id==="home"||id==="search"||id==="category"||id==="profile")&&!navHidden.includes(id)) as Tab|undefined) ?? "home";
+  backRef.current=()=>{if(runBack(10))return;if(app.fs){app.setFs(false);return;}if(document.fullscreenElement){void document.exitFullscreen();return;}if(runBack())return;if(app.stack.length)app.pop();else if(app.tab!==fallbackTab)app.setTab(fallbackTab);else void invoke("plugin:app|exit",{code:0}).catch(()=>{});};
+  useEffect(()=>{if(fallbackTab!==app.tab&&navHidden.includes(app.tab as typeof navHidden[number]))app.setTab(fallbackTab);},[]);
   fwdRef.current=()=>{app.forward();};
   /* 鼠标侧键由 Rust 侧的低级鼠标钩子统一转发，前端这里不要再监听 mouseup/auxclick：
      否则同一个物理按键会被处理两次（一次返回、一次前进），页面闪一下又回到原处。 */
@@ -178,7 +186,7 @@ function Application() {
     else if(e.altKey&&(e.key==="ArrowLeft"||e.key==="ArrowRight")){e.preventDefault();if(e.key==="ArrowLeft")backRef.current();else fwdRef.current();}
     else if(e.altKey||e.ctrlKey||e.metaKey)return;
     else if(e.key==="/"){e.preventDefault();app.setTab("search");}
-    else if(!e.repeat&&["1","2","3","4"].includes(e.key))app.setTab((["home","search","category","profile"] as Tab[])[Number(e.key)-1]);
+    else if(!e.repeat&&["1","2","3","4"].includes(e.key)){const idx=Number(e.key)-1;const target=(["home","search","category","profile"] as Tab[])[idx];if(!shownTabs.current.includes(target))return;app.setTab(target);}
   };window.addEventListener("keydown",fn);return()=>window.removeEventListener("keydown",fn);},[app.pop,app.forward,app.setTab,app.fs]);
   return <CardMenuProvider><div className={`absolute inset-0 flex flex-col bg-canvas win-root plat-${app.platform}`} style={{...(isMobile?{"--sat":"max(env(safe-area-inset-top), 12px)","--sab":"max(env(safe-area-inset-bottom), 16px)"}:{}), "--hg-card-min":`${app.cardSize}px`} as React.CSSProperties}>
     {!isMobile&&!app.watching&&<DesktopTitleBar collapsed={collapsed} onToggle={()=>setCollapsed(v=>!v)}/>}
@@ -206,7 +214,7 @@ function Application() {
       {stackPages.map(page=>{
         const i=app.stack.findIndex(p=>p.key===page.key),inStack=i>=0,isTop=i===app.stack.length-1;
         return <div key={page.key} hidden={!inStack} inert={!inStack} className={`absolute inset-0 ${page.kind==="media"?"":"bg-bg"} ${isTop?"z-30":i===app.stack.length-2&&top?.kind==="media"&&!app.watching?"pointer-events-none":"invisible pointer-events-none"}`}>
-          {page.kind==="plugins"?<Plugins onBack={app.pop} focusId={page.focusId}/>:page.kind==="settings"?<ApplicationSettings onBack={app.pop}/>:page.kind==="section"?<SectionRoute {...page} open={open} onBack={app.pop}/>:page.kind==="detail"?<MediaDetailPage pluginId={page.pluginId} mediaId={page.mediaId} playlistId={page.playlistId} coverHint={page.cover} onBack={app.pop} open={(pluginId,mediaId,start)=>app.push({kind:"media",pluginId,mediaId,start})} active={isTop}/>:page.kind==="media"?<MediaPage pluginId={page.pluginId} mediaId={page.mediaId} start={page.start} autoPlay={page.autoPlay} onBack={app.pop} manage={manage} active={isTop} onSwitch={(pluginId,mediaId,start)=>app.replace({kind:"media",pluginId,mediaId,start})}/>:<ContentRoute page={page} active={isTop}/>}
+          {page.kind==="plugins"?<Plugins onBack={app.pop} focusId={page.focusId}/>:page.kind==="settings"?<ApplicationSettings onBack={app.pop}/>:page.kind==="section"?<SectionRoute {...page} open={open} onBack={app.pop}/>:page.kind==="detail"?<MediaDetailPage pluginId={page.pluginId} mediaId={page.mediaId} playlistId={page.playlistId} coverHint={page.cover} onBack={app.pop} open={(pluginId,mediaId,start)=>app.push({kind:"media",pluginId,mediaId,start})} openDetail={(pluginId,mediaId,cover)=>app.push({kind:"detail",pluginId,mediaId,cover})} active={isTop}/>:page.kind==="media"?<MediaPage pluginId={page.pluginId} mediaId={page.mediaId} start={page.start} autoPlay={page.autoPlay} onBack={app.pop} manage={manage} active={isTop} onSwitch={(pluginId,mediaId,start)=>app.replace({kind:"media",pluginId,mediaId,start})}/>:<ContentRoute page={page} active={isTop}/>}
         </div>;
       })}
       {host.authPrompt&&<div className="hpp-global-auth" role="status"><span>{host.authPrompt.message}</span><button onClick={()=>manage(host.authPrompt?.id)}>前往插件登录</button><button onClick={host.clearAuth}>关闭</button></div>}

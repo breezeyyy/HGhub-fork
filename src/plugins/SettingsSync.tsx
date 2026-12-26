@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
 import { Toggle } from "../components/ui";
 import { ICheck, IDownload, ILink, IRestore, IClose, IRefresh } from "../icons";
 import { useHost } from "./HostContext";
@@ -39,6 +40,12 @@ const LABEL: Record<SyncKey, string> = Object.fromEntries(
   SYNC_ITEMS.map((item) => [item.key, item.label]),
 ) as Record<SyncKey, string>;
 
+function sizeLabel(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(bytes < 10240 ? 1 : 0)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(2)} MB`;
+}
+
 function stamp(ms?: number | string | null) {
   if (!ms) return "从未同步";
   const d = new Date(ms);
@@ -55,6 +62,7 @@ export default function SettingsSync() {
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
   const [pending, setPending] = useState<Pending | null>(null);
+  const [progress, setProgress] = useState<{ label: string; percent: number } | null>(null);
   const [git, setGit] = useState<GitStatus | null>(null);
   const [showSkipped, setShowSkipped] = useState(false);
   const plugins = useRef(host.plugins);
@@ -108,18 +116,34 @@ export default function SettingsSync() {
     setBusy(tag);
     setError("");
     setStatus("");
+    setProgress(null);
     try {
       setStatus(await task());
     } catch (e) {
       setError(e instanceof Error ? e.message : pluginError(e));
     } finally {
       setBusy("");
+      setProgress(null);
     }
   };
+  /* 上传时后端逐个文件发回进度事件；只在手动「立即同步 / 仅上传」期间监听。 */
+  useEffect(() => {
+    if (busy !== "push" && busy !== "sync") return;
+    let alive = true, unlisten: (() => void) | undefined;
+    void listen<{ phase: string; index: number; total: number; name: string; bytes: number }>("settings-sync-progress", event => {
+      const p = event.payload, total = Math.max(1, p.total);
+      if (p.phase === "upload") setProgress({ label: `正在上传 ${p.name}（${p.index}/${total}，${sizeLabel(p.bytes)}）`, percent: 28 + ((p.index - 1) / total) * 66 });
+      else if (p.phase === "done") setProgress({ label: `已上传 ${p.name}（${p.index}/${total}）`, percent: 28 + (p.index / total) * 66 });
+      else if (p.phase === "commit") setProgress({ label: "正在确认提交…", percent: 96 });
+    }).then(fn => { if (alive) unlisten = fn; else fn(); }).catch(() => {});
+    return () => { alive = false; unlisten?.(); };
+  }, [busy]);
 
   const pushDoc = async () => {
+    setProgress({ label: "正在整理设置…", percent: 2 });
     const doc = await collectSettings(scope, plugins.current, library.current);
-    const result = await pushToRepo(repo.url.trim(), repo.token.trim(), doc, plugins.current, library.current);
+    const result = await pushToRepo(repo.url.trim(), repo.token.trim(), doc, plugins.current, library.current,
+      (label, percent) => setProgress({ label, percent }));
     setGit(result as GitStatus);
     updateRepo({ lastSyncAt: Date.now(), lastPushAt: doc.exportedAt });
     return `已上传 · ${stamp(Date.now())}`;
@@ -164,6 +188,7 @@ export default function SettingsSync() {
     run("sync", async () => {
       if (!repo.url.trim()) throw new Error("请先填写仓库 URL");
       if (!scope.length) throw new Error("请先选择至少一项要同步的内容");
+      setProgress({ label: "正在检查远端版本…", percent: 4 });
       const remote = await pullFromRepo(repo.url.trim(), repo.token.trim()).catch(() => null);
       // 远端比本机上次推上去的更新，说明另一台设备改过，先让用户确认再覆盖
       if (remote && remote.doc.exportedAt > (repo.lastPushAt || 0)) {
@@ -274,6 +299,17 @@ export default function SettingsSync() {
               {busy === "pull" ? "拉取中…" : "从仓库恢复"}
             </button>
           </div>
+          {(busy === "push" || busy === "sync") && (
+            <div className="mt-3" role="status" aria-live="polite" data-sync-progress>
+              <div className="flex items-center justify-between gap-3 text-[10.5px] text-mut">
+                <span className="min-w-0 truncate">{progress?.label || "准备上传…"}</span>
+                <span className="shrink-0 tabular-nums">{Math.round(progress?.percent ?? 0)}%</span>
+              </div>
+              <div className="mt-1.5 h-1.5 rounded-full bg-s3 overflow-hidden">
+                <div className="h-full rounded-full transition-all duration-200" style={{ width: `${Math.max(2, Math.min(100, progress?.percent ?? 0))}%`, background: "var(--p-primary)" }} />
+              </div>
+            </div>
+          )}
         </div>
 
         <div className="px-3.5 py-3">

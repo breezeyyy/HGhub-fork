@@ -279,11 +279,13 @@ async fn latest_commit(
 /// 把设置文档推到仓库。
 #[tauri::command]
 pub async fn settings_git_push(
+    app: tauri::AppHandle,
     url: String,
     token: String,
     files: Vec<SyncFile>,
     message: String,
 ) -> Result<GitStatus, String> {
+    use tauri::Emitter;
     let (provider, owner, repo) = parse_repo(&url)?;
     if token.trim().is_empty() {
         return Err("请先填写访问令牌（PAT）".into());
@@ -291,6 +293,21 @@ pub async fn settings_git_push(
     if files.is_empty() {
         return Err("没有要上传的文件".into());
     }
+    let total = files.len();
+    let emit = |phase: &str, index: usize| {
+        let file = &files[index];
+        let _ = app.emit(
+            "settings-sync-progress",
+            serde_json::json!({
+                "phase": phase,
+                "index": index + 1,
+                "total": total,
+                "name": file.name,
+                "bytes": file.content.len(),
+            }),
+        );
+    };
+    emit("upload", 0);
     let branch = write_file(
         provider,
         &owner,
@@ -301,9 +318,11 @@ pub async fn settings_git_push(
         token.trim(),
     )
     .await?;
+    emit("done", 0);
     /* 插件源码和封面分片都是附加文件。主文档已经上传成功时不再回滚，
        但任一附加文件失败都必须报出来，不能让调用方把不完整的上传记成成功。 */
-    for extra in &files[1..] {
+    for (index, extra) in files.iter().enumerate().skip(1) {
+        emit("upload", index);
         write_file(
             provider,
             &owner,
@@ -314,7 +333,18 @@ pub async fn settings_git_push(
             token.trim(),
         )
         .await?;
+        emit("done", index);
     }
+    let _ = app.emit(
+        "settings-sync-progress",
+        serde_json::json!({
+            "phase": "commit",
+            "index": total,
+            "total": total,
+            "name": "",
+            "bytes": 0,
+        }),
+    );
     let (commit, commit_at) = latest_commit(provider, &owner, &repo, token.trim()).await;
     Ok(GitStatus { cloned: true, branch: Some(branch), commit, commit_at })
 }

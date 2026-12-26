@@ -1,4 +1,4 @@
-import { openRecommendations, selectCategorySource, playerPanel, chooseEpisode } from "./frontend-navigation.mjs";
+import { chooseDropdown, openRecommendations, selectCategorySource, playerPanel, chooseEpisode } from "./frontend-navigation.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -53,7 +53,7 @@ export async function testPluginSourceSwitch({ page, dispatch, root, base, outpu
     await dialog.getByLabel("新来源分集", { exact: true }).waitFor();
   };
   await choose("same");
-  assert.equal(await dialog.getByLabel("新来源分集", { exact: true }).inputValue(), JSON.stringify(["b:list", "b:actual"]));
+  assert.equal(await dialog.getByLabel("新来源分集", { exact: true }).getAttribute("value"), JSON.stringify(["b:list", "b:actual"]));
   const carry = dialog.getByRole("checkbox", { name: /沿用原来源播放位置/ });
   await carry.waitFor(); assert.equal(await carry.isChecked(), false);
   await dialog.getByRole("button", { name: "确认换源并播放", exact: true }).click();
@@ -73,8 +73,8 @@ export async function testPluginSourceSwitch({ page, dispatch, root, base, outpu
   await pauseAt(2.5);
   // No old-position inference from an ambiguous season/episode match.
   await choose("ambiguous");
-  assert.equal(await dialog.getByLabel("新来源分集", { exact: true }).inputValue(), "");
-  await dialog.getByLabel("新来源分集", { exact: true }).selectOption(JSON.stringify(["b:list", "b:ambiguous:two"]));
+  assert.equal(await dialog.getByLabel("新来源分集", { exact: true }).getAttribute("value"), "");
+  await chooseDropdown(dialog.getByLabel("新来源分集", { exact: true }), JSON.stringify(["b:list", "b:ambiguous:two"]));
   await dialog.getByRole("checkbox", { name: /沿用原来源播放位置/ }).check();
   await page.screenshot({ path: join(output, "source-switch-confirmation.png") });
   const oldSource = await page.locator("video").evaluate(v => v.currentSrc);
@@ -93,10 +93,9 @@ export async function testPluginSourceSwitch({ page, dispatch, root, base, outpu
   await page.waitForFunction(() => document.querySelector("video")?.currentTime >= 2.5);
   await page.evaluate(() => document.querySelector("video").pause());
   await choose("paged");
-  assert.equal(await dialog.getByLabel("新来源分集", { exact: true }).inputValue(), "");
+  assert.equal(await dialog.getByLabel("新来源分集", { exact: true }).getAttribute("value"), "");
   await dialog.getByRole("button", { name: "加载候选分集 · 候选正片", exact: true }).click();
-  await dialog.getByRole("option", { name: /b:paged:actual/ }).waitFor({ state: "attached" });
-  await dialog.getByLabel("新来源分集", { exact: true }).selectOption(JSON.stringify(["b:list", "b:paged:actual"]));
+  await chooseDropdown(dialog.getByLabel("新来源分集", { exact: true }), JSON.stringify(["b:list", "b:paged:actual"]));
   await dialog.getByRole("checkbox", { name: /沿用原来源播放位置/ }).waitFor();
   const oldPagedSource = await page.locator("video").evaluate(v => v.currentSrc);
   await dialog.getByRole("button", { name: "确认换源并播放", exact: true }).click();

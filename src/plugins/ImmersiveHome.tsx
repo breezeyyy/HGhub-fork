@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { IChevronDown, IChevronUp, IClose, IGrid, IRefresh, Logo } from "../icons";
+import { IChevronDown, IChevronUp, IClose, IGrid, IRefresh, IPlayF, Logo } from "../icons";
 import { useHost } from "./HostContext";
 import { pluginError, reportTiming, type InstalledPlugin } from "./client";
 import type { Category, MediaItem, Page, Section } from "./protocol";
@@ -37,8 +37,26 @@ export default function ImmersiveHome(props: { open: OpenMedia; manage: () => vo
   const available = playbackSources(sources);
   const hasSelection = prefs.homeMode === "all" ? available.length > 0 : available.some(p => prefs.homeIds.includes(p.meta.id));
   if (!active && !visited) return null;
-  if (!prefs.homeAutoPlay && !started) return <div className="legacy-home bg-black flex flex-col items-center justify-center gap-4 text-white/60 text-xs"><Logo size={42}/>{!ready ? <p>正在加载…</p> : <>{hasSelection && <button className="rounded-full px-5 py-2 bg-white/10" onClick={() => setStarted(true)}>开始首页播放</button>}<button onClick={available.length ? props.settings : props.manage}>{available.length ? "选择片源" : "添加片源"}</button></>}</div>;
+  if (!prefs.homeAutoPlay && !started) return <div className="legacy-home">
+    <HomeStart loading={!ready} hasSources={!!available.length} choose={available.length ? props.settings : props.manage}
+      start={hasSelection ? () => setStarted(true) : undefined} />
+  </div>;
   return <HomePlayback {...props}/>;
+}
+
+function HomeStart({ loading, hasSources, choose, start }: {
+  loading: boolean; hasSources: boolean; choose: () => void; start?: () => void;
+}) {
+  return <section className="hg-home-start">
+    <div className="hg-home-mark" aria-hidden="true"><Logo size={60}/></div>
+    <h1>{loading || start ? "HGhub" : hasSources ? "暂无可播放内容" : "添加片源后开始观看"}</h1>
+    {loading ? <p role="status">正在加载片源…</p> : <div className="hg-home-actions">
+      {start && <button className="primary" onClick={start}><IPlayF size={19}/>开始首页播放</button>}
+      <button className={start ? undefined : "primary"} onClick={choose}>
+        <IGrid size={18}/>{hasSources ? "选择片源" : "添加片源"}
+      </button>
+    </div>}
+  </section>;
 }
 
 function HomePlayback({ open, manage, settings, active = true }: { open: OpenMedia; manage: () => void; settings: () => void; active?: boolean }) {
@@ -139,7 +157,7 @@ function HomePlayback({ open, manage, settings, active = true }: { open: OpenMed
   }, [active, after?.plugin.meta.id, after?.plugin.revision, after?.item.id]);
   return <div className="legacy-home">
     {current ? <PluginMediaDetail key={JSON.stringify([current.plugin.meta.id,current.plugin.revision,current.item.id])} active={active} plugin={current.plugin} mediaId={current.item.id} entryEpisodeId={current.item.entryEpisodeId} entryItem={current.item} manage={manage} onSwitch={(pluginId,mediaId,start)=>app.push({kind:"media",pluginId,mediaId,start})} presentation={{mode:"preview",title:current.item.title,queueIndex:index,total:queue.length,onNext:index+1<queue.length||more?next:undefined,onPrevious:index?previous:undefined,nextPreview:after?{title:after.item.title,poster:afterPoster}:undefined,previousPreview:before?{title:before.item.title,poster:beforePoster}:undefined}}/>
-      : <div className="absolute inset-0 bg-black flex flex-col items-center justify-center gap-4 text-white/60 text-xs"><Logo size={42}/><p>{busy?"正在加载…":available.length?"暂无可播放内容":"添加片源后开始观看"}</p>{!busy&&<button className="rounded-full px-5 py-2 bg-white/10" onClick={available.length?settings:manage}>{available.length?"选择片源":"添加片源"}</button>}</div>}
+      : <HomeStart loading={!host.ready || busy} hasSources={!!available.length} choose={available.length ? settings : manage}/>}
     {!!Object.keys(errors).length&&<details className="hpp-home-errors"><summary>{Object.keys(errors).length} 个片源暂不可用</summary>{Object.values(errors).map(e=><Notice key={e} error={e}/>)}<button onClick={()=>void load()}>重试片源</button></details>}
   </div>;
 }

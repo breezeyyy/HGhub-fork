@@ -116,6 +116,7 @@ interface Episode {
   thumbnail?: ImageRef;
   locked?: boolean;                  // 当前不可播放
   lockReason?: string;               // 置灰时展示的原因
+  detailId?: string;                 // 该「分集」本身是另一个作品的详情入口（嵌套合集/榜单）
 }
 ```
 
@@ -124,6 +125,9 @@ interface Episode {
   但不得把不同剪辑、正片与花絮、拆集版视为确定匹配。存在歧义时让用户选集。
 - 分集数量很大（如数千集的直播回看）时，插件可以在 `playlists[].episodes` 里只给第一页，
   并用 `next` 配合 `media.listEpisodes` 能力分页（见 [06](06-capabilities.md)）。
+- `detailId` 用于嵌套合集（如榜单文章里再套一篇分集文章）：给出时，宿主在卡片点击时先用
+  `media.getDetail({ id: detailId })` 查询目标；目标为多集时直接压入下一级详情页、不做片段预览，
+  可逐层嵌套；目标为单集或查询失败时仍按原分集预览/播放处理。未给出时行为不变。
 
 ## 6. 分页
 

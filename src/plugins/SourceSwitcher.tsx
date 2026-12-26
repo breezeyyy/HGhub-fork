@@ -1,3 +1,4 @@
+import Dropdown from "../components/Dropdown";
 import { useEffect, useRef, useState } from "react";
 import { useHost, type LibraryEntry, type LocalProgress } from "./HostContext";
 import { pluginError, type InstalledPlugin } from "./client";
@@ -47,7 +48,7 @@ export default function SourceSwitcher({ plugin, detail, previousEpisode, getPos
     const previous = document.activeElement as HTMLElement | null;
     dialog.current?.focus();
     const key = (e: KeyboardEvent) => {
-      if (e.key === "Escape") { e.stopImmediatePropagation(); if (!commitLock.current) onClose(); }
+      if (e.key === "Escape" && !(e.target as Element).closest('[role="combobox"][aria-expanded="true"]')) { e.stopImmediatePropagation(); if (!commitLock.current) onClose(); }
       if (e.key === "Tab") {
         const nodes = [...dialog.current!.querySelectorAll<HTMLElement>("button:not(:disabled),input:not(:disabled),select:not(:disabled),[tabindex='0']")];
         const first = nodes[0], last = nodes[nodes.length - 1];
@@ -121,7 +122,13 @@ export default function SourceSwitcher({ plugin, detail, previousEpisode, getPos
           {busy && !target && <p>正在读取候选详情…</p>}
           {!target && !busy && <button onClick={() => void choose(chosen)}>重试候选详情</button>}
           {target && <><p className="hpp-muted">{matchedSourceEpisode(previousEpisode, target) ? "已按明确季集编号定位候选，请确认。" : "无法唯一对齐季集编号，请选择分集；也可先打开新来源详情。"}</p>
-            <label className="hpp-source-episode">新来源分集<select aria-label="新来源分集" disabled={busy} value={episodeKey} onChange={e => setEpisodeKey(e.target.value)}><option value="">先打开详情，不自动播放</option>{sourceEpisodes(target).map(({ playlistId, episode }) => <option key={JSON.stringify([playlistId, episode.id])} value={JSON.stringify([playlistId, episode.id])} disabled={episode.locked}>{target.playlists.find(p => p.id === playlistId)?.label || playlistId} · {episode.season === undefined ? "" : `第 ${episode.season} 季 · `}{episode.label || episode.title || `第 ${episode.index} 集`}{episode.locked ? " · 不可播放" : ""}</option>)}</select></label>
+            <label className="hpp-source-episode">新来源分集<Dropdown label="新来源分集" disabled={busy} value={episodeKey} onChange={setEpisodeKey}
+              options={[{value:"",label:"先打开详情，不自动播放"}, ...sourceEpisodes(target).map(({ playlistId, episode }) => ({
+                value: JSON.stringify([playlistId, episode.id]), disabled: episode.locked,
+                label: [target.playlists.find(p => p.id === playlistId)?.label || playlistId,
+                  episode.season === undefined ? "" : "第 "+episode.season+" 季", episode.label || episode.title || "第 "+episode.index+" 集",
+                  episode.locked ? "不可播放" : ""].filter(Boolean).join(" · ")
+              }))]}/></label>
             {available.find(p => p.meta.id === chosen.pluginId)?.methods.includes("media.listEpisodes") && target.playlists.filter(p => p.next).map(p => <button key={p.id} disabled={busy} onClick={() => void more(p.id, p.next!)}>加载候选分集 · {p.label || p.id}</button>)}
             {selected && (saved ? <p role="status">优先使用新来源进度 · {Math.floor(saved.positionSec)} 秒</p> : progressReady && <label className="hpp-check"><input type="checkbox" checked={usePosition} onChange={e => setUsePosition(e.target.checked)}/>沿用原来源播放位置（当前约 {Math.floor(getPosition())} 秒，不同剪辑可能不一致）</label>)}
             <button className="primary" disabled={busy || (!!selected && !progressReady)} onClick={() => void confirm()}>确认换源{selected ? "并播放" : "并打开详情"}</button>

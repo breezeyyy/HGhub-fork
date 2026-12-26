@@ -12,6 +12,7 @@ type Props = {
   time: number;
   duration: number;
   buffered?: number;
+  bufferedRanges?: [number, number][];
   rate: number;
   muted: boolean;
   volume: number;
@@ -46,7 +47,7 @@ type Props = {
 const clock = (s: number) => fmtTime(Math.max(0, s || 0)).padStart(5, "0");
 
 export default function PlayerControls({
-  favorite=false, onFavorite, mobile=false, onEpisodes, onMore, paused, time, duration, buffered = 0, rate, muted, volume, theater = false, fullscreen = false,
+  favorite=false, onFavorite, mobile=false, onEpisodes, onMore, paused, time, duration, bufferedRanges = [], rate, muted, volume, theater = false, fullscreen = false,
   visible = true, seekEnabled = true, seekKey, nextDisabled = false, nextTitle = "下一个", onToggle, onSeek, onSeekInteraction, onRate, onMute, onVolume, onPip, onLock, rotation = 0, onRotate, onTheater, onFullscreen, onNext, onPrevious, preview = null,
   qualityLabel, qualityChoices, qualitySelected, onQualitySelect, lineChoices, lineSelected, onLineSelect, qualityNote,
 }: Props) {
@@ -85,7 +86,12 @@ export default function PlayerControls({
         }}
         onPointerLeave={() => thumb.leave()}>
         <div className="desktop-seek-track">
-          <span className="desktop-seek-buffer" style={{ width: `${Math.min(1, buffered) * 100}%` }} />
+          {duration > 0 && bufferedRanges.map(([start, end], i) => end > start && (
+            <span key={i} className="desktop-seek-buffered" style={{
+              left: `${Math.max(0, Math.min(1, start / duration)) * 100}%`,
+              width: `${Math.max(0, Math.min(1, (end - start) / duration)) * 100}%`,
+            }} />
+          ))}
           <span className="desktop-seek-played" style={{ width: `${pct}%` }} />
         </div>
         <input aria-label="播放进度" type="range" {...seek.inputProps} />

@@ -8,7 +8,7 @@ import { captureCoverForItem, coverNeedsRebuild } from "./coverImage";
 import { readMetadata } from "./metadataCache";
 import type { MediaDetail } from "./protocol";
 
-export interface LocalProgress { pluginId: string; mediaId: string; playlistId?: string; episodeId: string; positionSec: number; durationSec?: number; at: number }
+export interface LocalProgress { pluginId: string; mediaId: string; playlistId?: string; episodeId: string; positionSec: number; durationSec?: number; completed?: boolean; at: number }
 export interface LibraryEntry {
   pluginId: string; mediaId: string; item: MediaItem;
   /** 入库时留下的封面快照（顶层单独存一份，不会被后续 item 覆盖）。 */

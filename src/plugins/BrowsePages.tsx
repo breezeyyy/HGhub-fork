@@ -488,7 +488,15 @@ export function PluginSearch({open,manage}:{open:OpenMedia;manage:()=>void}) {
   const [viewMode,setViewMode]=useState<"grid"|"detail">("grid");
   const [showScope,setShowScope]=useState(false),[runId,setRunId]=useState(0),inputRef=useRef<HTMLInputElement>(null),scrollRef=useRef<HTMLDivElement>(null);
   const [history,setHistory]=useState<string[]>(()=>{try{const saved=JSON.parse(localStorage.getItem("hpp.searchHistory")||"[]");return Array.isArray(saved)?[...new Set<string>(saved.filter((v:unknown):v is string=>typeof v==="string"&&!!v.trim()))].slice(0,20):[];}catch{return [];}});
-  useEffect(()=>{try{localStorage.setItem("hpp.searchHistory",JSON.stringify(history));}catch{/* Search remains usable if storage is unavailable. */}},[history]);
+  useEffect(() => {
+    try {
+      const value = JSON.stringify(history);
+      if (value !== (localStorage.getItem("hpp.searchHistory") || "[]")) {
+        localStorage.setItem("hpp.searchHistory", value);
+        window.dispatchEvent(new CustomEvent("hpp.sync.changed", { detail: "search" }));
+      }
+    } catch { /* Search remains usable if storage is unavailable. */ }
+  }, [history]);
   useEffect(()=>{if(!/Android|iPhone|iPad/i.test(navigator.userAgent))inputRef.current?.focus();},[]);
 
   const available=sources.filter(p=>p.methods.includes("search.search")),scopeGroups=prefs.groups;

@@ -81,6 +81,8 @@ export interface Preferences {
   customColor: string;
   glass: "off" | "light" | "medium" | "strong";
   autoHideTabBar: boolean;
+  /** 移动端“我的”页是否显示片源账号的云端片库入口。 */
+  showCloudLibrary: boolean;
   /** 电脑端收藏页手动拖动后的卡片顺序（libraryKey 列表），空表示按收藏时间倒序。 */
   favoriteOrder: string[];
   /** 快捷按钮顺序（手机底栏与电脑侧栏共用）；隐藏项按平台分开存，避免设置同步后把另一端的按钮隐藏掉。 */
@@ -90,7 +92,7 @@ export interface Preferences {
   homeMode: "all" | "single" | "multiple"; homeIds: string[]; order: string[]; hiddenHomeIds: string[]; hiddenSections: string[]; sectionOrder: Record<string, string[]>; searchMode: "all" | "single" | "multiple"; searchIds: string[]; searchGroupId: string; mature: boolean; playbackFallback: boolean; autoNext: boolean; homeAutoPlay: boolean; groups: PluginGroup[]; chipOrder: string[]; sourceOrder: string[]; blacklist: string[]; cardRatio: CardRatio; cardRatioBySource: Record<string, CardRatio | "auto"> }
 const defaults: Preferences = {
   themeMode: "dark", colorSource: "preset", palette: "蓝", dynamicColor: palettes.蓝,
-  customColor: palettes.蓝, glass: "medium", autoHideTabBar: true, favoriteOrder: [],
+  customColor: palettes.蓝, glass: "medium", autoHideTabBar: true, showCloudLibrary: true, favoriteOrder: [],
   shortcutOrder: DEFAULT_SHORTCUT_ORDER, shortcutHiddenMobile: DEFAULT_HIDDEN_MOBILE, shortcutHiddenDesktop: DEFAULT_HIDDEN_DESKTOP,
   homeMode: "all", homeIds: [], order: [], hiddenHomeIds: [], hiddenSections: [], sectionOrder: {}, searchMode: "all", searchIds: [], searchGroupId: "", mature: false, playbackFallback: true, autoNext: true, homeAutoPlay: true, groups: [], chipOrder: [], sourceOrder: [], blacklist: [], cardRatio: "16:9", cardRatioBySource: {} };
 function readPreferences(): Preferences {
@@ -104,6 +106,7 @@ function readPreferences(): Preferences {
       if (typeof raw[key] === "string" && /^#[0-9a-f]{6}$/i.test(raw[key])) p[key] = raw[key];
     if (["off", "light", "medium", "strong"].includes(raw.glass)) p.glass = raw.glass;
     p.autoHideTabBar = raw.autoHideTabBar !== false;
+    p.showCloudLibrary = raw.showCloudLibrary !== false;
     if (Array.isArray(raw.favoriteOrder)) p.favoriteOrder = remapFavoriteOrder([...new Set<string>(raw.favoriteOrder.filter((v: unknown) => typeof v === "string"))]);
     const navIds = new Set<string>(NAV_SHORTCUT_IDS);
     if (Array.isArray(raw.shortcutOrder)) {
@@ -141,6 +144,7 @@ const Ctx = createContext<{
   observeWatchMetadata: (items: { pluginId: string; item: MediaItem; catalogue?: WatchCatalogue }[]) => void;
   plugins: InstalledPlugin[]; sources: InstalledPlugin[]; library: LibraryEntry[]; error: string; ready: boolean;
   reload: () => Promise<void>; refreshLibrary: () => Promise<void>; prefs: Preferences; setPrefs: (p: Partial<Preferences>) => void;
+  removeHistory: (entries: LibraryEntry[]) => Promise<void>;
   put: (pluginId: string, item: MediaItem, changes?: { favorite?: boolean; tracking?: boolean; latestLabel?: string; customCover?: string; customCoverIfAbsent?: boolean }) => Promise<void>;
   authPrompt: { id: string; message: string } | null; clearAuth: () => void;
   updates: UpdateState; refreshUpdates: () => Promise<void>;
@@ -201,7 +205,7 @@ const remapLibraryEntry = (entry: LibraryEntry): LibraryEntry => {
 };
 export function HostProvider({ children }: { children: React.ReactNode }) {
   const [cached] = useState(readCachedPlugins);
-  const [plugins, setPlugins] = useState<InstalledPlugin[]>(cached), [library, setLibrary] = useState<LibraryEntry[]>([]), [error, setError] = useState("");
+  const [plugins, setPlugins] = useState<InstalledPlugin[]>(cached), [libraryRows, setLibraryRows] = useState<LibraryEntry[]>([]), [error, setError] = useState("");
   const coverRebuild = useRef(false);
   const titleRepair = useRef(false);
   const aliasCleanup = useRef(false);
@@ -209,6 +213,7 @@ export function HostProvider({ children }: { children: React.ReactNode }) {
   const [ready, setReady] = useState(false);
   const [authPrompt, setAuthPrompt] = useState<{ id: string; message: string } | null>(null);
   const [updates, setUpdates] = useState(emptyUpdateState), startup = useRef<Promise<UpdateState> | null>(null), updateBusy = useRef(false);
+  const [libraryLoaded, setLibraryLoaded] = useState(false);
   const [coversReady, setCoversReady] = useState(false);
   const refreshUpdates = useCallback(async () => { setUpdates(await pluginCommand<UpdateState>("updates.state")); }, []);
   useEffect(() => {
@@ -246,8 +251,35 @@ export function HostProvider({ children }: { children: React.ReactNode }) {
     const rows = await pluginCommand<LibraryEntry[]>("library.list");
     const updated = rows.map(remapLibraryEntry);
     // 片库刷新可能并发（播放中 5 秒一次保存 + 收藏操作），只用最后一次的结果。
-    if (revision === libraryRevision.current) setLibrary(updated);
+    if (revision === libraryRevision.current) { setLibraryRows(updated); setLibraryLoaded(true); }
   }, []);
+  /* 旧片源和保留源可能各有进度。界面按映射后的作品键合并，迁移和删除仍用原始记录。 */
+  const library = useMemo(() => {
+    const entries = new Map<string, LibraryEntry>();
+    for (const row of libraryRows) {
+      const key = libraryKey(row.pluginId, row.mediaId);
+      const previous = entries.get(key);
+      if (!previous) {
+        entries.set(key, row);
+        continue;
+      }
+      const [current, legacy] = row.legacyPluginId ? [previous, row] : [row, previous];
+      entries.set(key, {
+        ...(!current.favorite && legacy.favorite ? legacy : current),
+        tracking: current.tracking || legacy.tracking,
+        lastProgress: (legacy.lastProgress?.at ?? 0) > (current.lastProgress?.at ?? 0) ? legacy.lastProgress : current.lastProgress,
+        episodeProgress: [...(current.episodeProgress ?? []), ...(legacy.episodeProgress ?? [])],
+      });
+    }
+    return [...entries.values()];
+  }, [libraryRows]);
+  const removeHistory = async (entries: LibraryEntry[]) => {
+    const keys = new Set(entries.map(e => libraryKey(e.pluginId, e.mediaId)));
+    const items = libraryRows.filter(e => e.lastProgress && keys.has(libraryKey(e.pluginId, e.mediaId)))
+      .map(e => ({ pluginId: e.legacyPluginId ?? e.pluginId, mediaId: e.mediaId }));
+    if (items.length > 500) throw new Error("所选作品包含旧片源记录，超过一次可删除的 500 条，请减少选择后重试。");
+    await pluginCommand("library.history.remove", { items });
+  };
   const [watchMetadata, setWatchMetadata] = useState<Record<string, WatchMetadata>>(() => {
     try { return JSON.parse(localStorage.getItem("hpp.watchMetadata.v1") || "{}") || {}; }
     catch { return {}; }
@@ -311,7 +343,7 @@ export function HostProvider({ children }: { children: React.ReactNode }) {
   /* 已删除的重复源可能通过设置同步再次回到本机。把旧键里的收藏状态迁移到保留源，
      再取消旧键的收藏，避免同一部作品出现两张收藏卡。 */
   useEffect(() => {
-    const stale = library.filter(entry => entry.legacyPluginId && entry.favorite);
+    const stale = libraryRows.filter(entry => entry.legacyPluginId && entry.favorite);
     if (!stale.length || aliasCleanup.current) return;
     aliasCleanup.current = true;
     void (async () => {
@@ -331,11 +363,15 @@ export function HostProvider({ children }: { children: React.ReactNode }) {
       await refreshLibrary().catch(() => {});
       aliasCleanup.current = false;
     })();
-  }, [library, refreshLibrary]);
+  }, [libraryRows, refreshLibrary]);
   /* 旧版自动封面只存列表缩略图，放到全局启动流程里逐条重建：
      优先取详情页原图，失败再退回现有封面。串行处理，避免同时拉起大量图片代理会话。 */
   useEffect(() => {
-    if (!library.length || !plugins.length || coverRebuild.current) return;
+    if (!libraryLoaded || !ready || coverRebuild.current) return;
+    if (!library.length || !plugins.length) {
+      setCoversReady(true);
+      return;
+    }
     coverRebuild.current = true;
     /* 这里不能跟着 effect 清理取消：每写回一张封面都会 refreshLibrary，
        若清理把循环标记为失效，第一条写完后就会停住。组件卸载只发生在应用退出。 */
@@ -390,7 +426,7 @@ export function HostProvider({ children }: { children: React.ReactNode }) {
       if (fixed) await refreshLibrary().catch(() => {});
     })().finally(() => { coverRebuild.current = false; setCoversReady(true); });
     return () => { stopped = true; };
-  }, [library, plugins, refreshLibrary]);
+  }, [library, libraryLoaded, plugins, ready, refreshLibrary]);
   /* 修复旧版搜索解析留下的错误标题：只在详情页能给出真实标题时覆盖，
      改完之后记住条目指纹，不因为同步回旧文档而在每次启动重复请求。 */
   useEffect(() => {
@@ -431,9 +467,9 @@ export function HostProvider({ children }: { children: React.ReactNode }) {
     /* library.put 已经返回写入后的条目。只合并这一条，避免为了收藏一张卡把
        整库（包含所有 data URI 封面）重新读一遍；同时让仍在途的 list 结果失效。 */
     libraryRevision.current += 1;
-    setLibrary(old => {
-      const key = libraryKey(saved.pluginId, saved.mediaId);
-      const index = old.findIndex(entry => libraryKey(entry.pluginId, entry.mediaId) === key);
+    setLibraryRows(old => {
+      const index = old.findIndex(entry => entry.pluginId === saved.pluginId
+        && entry.mediaId === saved.mediaId && entry.legacyPluginId === saved.legacyPluginId);
       if (index < 0) return [...old, saved];
       const previous = old[index];
       const merged = { ...saved };
@@ -443,5 +479,5 @@ export function HostProvider({ children }: { children: React.ReactNode }) {
       return next;
     });
   }, []);
-  return <Ctx.Provider value={{ watchMetadata, observeWatchMetadata, plugins, sources, library, error, ready, reload, refreshLibrary, prefs, setPrefs, put, authPrompt, clearAuth: () => setAuthPrompt(null), updates, refreshUpdates, coversReady }}>{children}</Ctx.Provider>;
+  return <Ctx.Provider value={{ watchMetadata, observeWatchMetadata, plugins, sources, library, error, ready, reload, refreshLibrary, removeHistory, prefs, setPrefs, put, authPrompt, clearAuth: () => setAuthPrompt(null), updates, refreshUpdates, coversReady }}>{children}</Ctx.Provider>;
 }

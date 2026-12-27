@@ -32,7 +32,7 @@ import { addPluginListener, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { stopAllPreviews } from "./plugins/previewBus";
 import { CardMenuProvider } from "./plugins/CardMenu";
-export default function App() { return <HostProvider><SettingsAutoSync/><Application/></HostProvider>; }
+export default function App() { return <HostProvider><SettingsAutoSync><Application/></SettingsAutoSync></HostProvider>; }
 function useAppearance({themeMode, colorSource, palette, dynamicColor, customColor, glass}: Preferences) {
   const {theme, setTheme} = useStore();
   useLayoutEffect(() => {

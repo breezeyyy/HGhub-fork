@@ -10,17 +10,17 @@
 .hg-preview-heading>div{display:flex;align-items:center;gap:20px;min-width:0}
 .hg-preview-selected{position:relative;font-size:18px;font-weight:750;white-space:nowrap}
 .hg-preview-selected::after{content:"";position:absolute;bottom:-8px;left:0;width:24px;height:3px;background:var(--p-video-accent);border-radius:3px}
-.hg-preview-source{font-size:12px;color:#ffffff98;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hg-preview-source{font-size:12px;color:#ffffffc7;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .hg-preview-heading>button{width:40px;height:40px;display:grid;place-items:center}
-.hg-preview-actions{position:absolute;right:24px;bottom:130px;z-index:20;display:flex;flex-direction:column;gap:20px;color:#fff}
+.hg-preview-actions{position:absolute;right:24px;bottom:130px;z-index:20;display:flex;flex-direction:column;gap:var(--hg-space-md);color:#fff}
 .hg-preview-actions button{display:flex;flex-direction:column;align-items:center;gap:5px}
 .hg-preview-actions button>span{display:grid;place-items:center;width:44px;height:44px;background:#090c12d4;border-radius:50%}
 .hg-preview-actions button[aria-pressed=true]{color:var(--p-video-accent)}
 .hg-preview-actions small{font-size:12px;color:#fffd}
 .mode-preview .hg-preview-heading>button {width:44px;height:44px;border-radius:50%;background:#090c1270}
 .hg-preview-copy{position:absolute;left:28px;right:100px;bottom:124px;z-index:20;text-shadow:0 2px 12px #0009;color:#fff}
-.hg-preview-copy h1{font-size:24px;line-height:1.35;font-weight:750;margin:0 0 10px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.hg-preview-meta{display:flex;align-items:center;gap:12px;font-size:12px;color:#ffffffdc;margin-bottom:10px}
+.hg-preview-copy h1{font-size:clamp(22px,2.1vw,34px);line-height:var(--hg-leading-tight);font-weight:750;margin:0 0 10px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.hg-preview-meta{display:flex;flex-wrap:wrap;overflow-wrap:anywhere;align-items:center;gap:12px;font-size:12px;color:#ffffffdc;margin-bottom:10px}
 .hg-preview-meta strong{font-weight:600;color:#f2d48b;background:#b3903d25;border-radius:4px;padding:3px 7px}
 .hg-preview-synopsis{display:flex;align-items:baseline;gap:14px;width:100%;font-size:13px;line-height:1.7;text-align:left;color:#ffffffe0}
 .hg-preview-synopsis>span{flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
@@ -212,7 +212,7 @@
 
 /* ── 移动端播放页：只要进度条，不要一排按钮 ───────────────────────── */
 .hg-mobile-seek { position:absolute; left:0; right:0; z-index:30; padding:0 16px; pointer-events:none }
-.hg-mobile-seek-track { position:relative; height:36px; display:flex; align-items:center; pointer-events:auto; touch-action:none; cursor:pointer }
+.hg-mobile-seek-track { position:relative; height:44px; display:flex; align-items:center; pointer-events:auto; touch-action:none; cursor:pointer }
 .hg-mobile-seek-track::before {
   content:""; position:absolute; left:0; right:0; height:3px; border-radius:999px;
   background:rgba(255,255,255,.16); transition:height .15s ease;
@@ -224,13 +224,13 @@
 .hg-mobile-seek-fill { position:absolute; left:0; height:3px; border-radius:999px; background:var(--p-video-accent); transition:height .15s ease }
 .hg-mobile-seek.is-dragging .hg-mobile-seek-fill { height:5px }
 .hg-mobile-seek-knob {
-  position:absolute; width:11px; height:11px; margin-left:-5.5px; border-radius:50%;
+  position:absolute; width:12px; height:12px; margin-left:-6px; border-radius:50%;
   background:#fff; box-shadow:0 1px 5px rgba(0,0,0,.45); transition:transform .15s ease;
 }
 .hg-mobile-seek.is-dragging .hg-mobile-seek-knob { transform:scale(1.45) }
 .hg-mobile-seek-bubble {
   position:absolute; bottom:30px; transform:translateX(-50%);
-  padding:4px 10px; border-radius:8px; background:rgba(0,0,0,.72); backdrop-filter:blur(10px);
+  padding:4px 10px; border-radius:8px; background:#090c12ed;
   color:#fff; font-size:11.5px; font-weight:700; font-variant-numeric:tabular-nums; white-space:nowrap;
   box-shadow:0 4px 14px rgba(0,0,0,.4);
 }
@@ -240,7 +240,7 @@
 }
 .hg-mobile-seek-time {
   display:flex; justify-content:space-between; align-items:center; margin-top:-1px;
-  font-size:12px; font-weight:600; color:rgba(255,255,255,.9); font-variant-numeric:tabular-nums;
+  font-size:13px; font-weight:600; color:#fff; font-variant-numeric:tabular-nums;
   text-shadow:0 1px 3px rgba(0,0,0,.6);
 }
 .hg-mobile-seek-right { display:flex; align-items:center; gap:10px }
@@ -282,9 +282,10 @@
   pointer-events: none;
 }
 .hg-video-wait .spinner { border-top-color: var(--p-video-accent); }
-.hg-video-wait span, .hg-up-next {
-  background: #090c12dc;
-  padding: 8px 16px;
+.hg-video-wait span, .hg-up-next, .hg-level-hud {
+  background: #090c12e6;
+  box-shadow: var(--hg-floating-edge);
+  padding: var(--hg-space-sm) var(--hg-space-md);
   color: white;
   border-radius: var(--r-md);
 }
@@ -316,7 +317,7 @@
   border-left: 3px solid var(--p-video-accent);
 }
 .hg-video::cue { background: #000b; color: #fff; text-shadow: 0 1px 3px #000; }
-.hg-level-hud { background: #090c12dc; padding: 12px 14px; border-radius: var(--r-lg); }
+.hg-level-hud { padding: 12px 16px; font-variant-numeric: tabular-nums; }
 .hg-level-hud > div > div, .hg-fs-seek .bg-white:not(i) { background: var(--p-video-accent); }
 .hg-fit-controls { white-space: nowrap; }
 .hg-fit-controls button { height: 40px; font-size: 13px; background: #090c12ce; backdrop-filter: none; }
@@ -339,7 +340,11 @@
 .hg-fs-controls button:last-of-type { width: auto; min-width: 60px; }
 .hg-fs-seek { bottom: max(52px, calc(env(safe-area-inset-bottom) + 44px)); height: 34px; }
 .hg-sheet-side .hg-player-sheet { padding-right: env(safe-area-inset-right); padding-bottom: env(safe-area-inset-bottom); }
-.hg-player-sheet .hg-fit-options button { min-height: 40px; }
 .hg-player-sheet .hg-episode-ranges button { min-height: 44px; }
-.hg-watch-heading > button:hover { background: #ffffff1f; }
+.hg-watch-heading > button:hover, .hg-preview-pager button:enabled:hover { background: #ffffff24; }
+.hg-fs-actions button:active, .hg-fs-controls button:active, .hg-watch-heading > button:active,
+.hg-preview-actions button:active > span { background: var(--p-video-accent); color: #11151b; }
+.hg-player-sheet .legacy-panel-heading { box-shadow: 0 1px var(--p-line); }
+.hg-player-sheet .hg-fit-options button { min-height: 44px; }
+.hg-player-sheet .hg-episode-picker .hpp-episodes button { min-height: 44px; }
 .win-root .hg-player-ui :is(.desktop-controls,.hg-watch-heading) button:focus-visible { outline-color: var(--p-video-accent); }

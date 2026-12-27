@@ -26,7 +26,13 @@ export function rememberPlaybackSelection(media: PreparedMedia, selection: Playb
   };
   remember("source", source.pluginId, source.serverId);
   if (resolver) remember("resolver", resolver.pluginId, resolver.serverId);
-  try { localStorage.setItem("hpp.playback.servers", JSON.stringify(saved)); } catch { /* Playback remains usable without persistence. */ }
+  try {
+    const value = JSON.stringify(saved);
+    if (value !== (localStorage.getItem("hpp.playback.servers") || "{}")) {
+      localStorage.setItem("hpp.playback.servers", value);
+      window.dispatchEvent(new CustomEvent("hpp.sync.changed", { detail: "search" }));
+    }
+  } catch { /* Playback remains usable without persistence. */ }
   return { ...selection, streamIndex: source.streamIndex, serverId: source.serverId || undefined,
     resolverId: media.choices.resolverRoute?.forced ? undefined : resolver?.pluginId,
     resolverHost: media.choices.resolverRoute?.host,

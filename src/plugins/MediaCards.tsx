@@ -271,7 +271,7 @@ export function RowCard({ v, pluginId, onOpen, cover, ratio = "16 / 9", status }
       setPreviewing(true);
     });
   };
-  const badgeLabel = v.badge || (v.status === "finished" ? "完结" : v.episodeCount ? `${v.episodeCount}集` : v.type || "");
+  const badgeLabel = v.badge || (v.status === "finished" ? "完结" : v.episodeCount ? `${v.episodeCount}集` : typeLabel(v.type));
   return (
     <button onClick={click} {...press.bind({pluginId,item:v,coverSrc:cover||"",play:()=>onOpen(true)})} className="legacy-row-card text-left pressable group" title={v.title} aria-label={previewing?`${v.title} · 预览中，再次点击播放`:`${v.title} · 点击预览，再点播放`}>
       <div className="hg-cover-box relative w-full rounded-(--r-sm) overflow-hidden bg-s1 elev-1" style={{ aspectRatio: ratio }} data-fit={fit}>
@@ -279,14 +279,14 @@ export function RowCard({ v, pluginId, onOpen, cover, ratio = "16 / 9", status }
         <div className="absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-t from-black/75 to-transparent" />
         <div className="absolute top-1.5 left-1.5 flex items-center gap-1">
           {v.stats?.plays !== undefined && <span className="flex items-center gap-0.5 rounded-md bg-black/55 px-1.5 py-0.5 text-[9px] font-semibold text-white/90 backdrop-blur-sm tsh"><IPlayF size={9} />{v.stats.plays}</span>}
-          {badgeLabel&&<span className="rounded-md px-1.5 py-0.5 text-[8.5px] font-bold brand-grad">{badgeLabel}</span>}
+          {badgeLabel&&<span className="rounded-md px-1.5 py-0.5 text-[11px] font-semibold brand-grad">{badgeLabel}</span>}
         </div>
         <WatchBadge status={status}/>
         <DurationBadge seconds={durationForCard(v)} cacheKey={isMultiCard(v) ? undefined : cardDurationKey(pluginId, v.id)}/>
         {previewing&&<CardPreview pluginId={pluginId} mediaId={v.id} preview={v.preview} onNotSingle={()=>{setPreviewing(false);onOpen();}} onKind={setMulti} onFail={()=>{setPreviewing(false);setPreviewFailed(true);}}/>}
       </div>
       <div className="mt-1.5 font-medium text-on row-card-title"><FavoriteMark pluginId={pluginId} mediaId={v.id}/>{v.title}</div>
-      <div className="text-[10px] text-mut clamp-1 mt-0.5 row-card-meta">{v.tags?.slice(0, 2).join(" · ")}</div>
+      <div className="text-[10px] text-mut clamp-1 mt-0.5 row-card-meta">{v.tags && [...new Set(v.tags)].slice(0, 2).join(" · ")}</div>
     </button>
   );
 }

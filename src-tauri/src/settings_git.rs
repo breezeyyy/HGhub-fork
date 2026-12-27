@@ -123,11 +123,13 @@ fn parse_repo(url: &str) -> Result<(Provider, String, String), String> {
 }
 
 fn client() -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
-        /* 插件源码包（全部插件约 3MB，base64 后约 4MB）在手机网络下可能超过 25 秒 */
-        .timeout(std::time::Duration::from_secs(60))
-        .build()
-        .map_err(|e| format!("无法创建网络客户端：{e}"))
+    static HTTP: std::sync::OnceLock<Result<reqwest::Client, String>> = std::sync::OnceLock::new();
+    HTTP.get_or_init(|| {
+        reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(60))
+            .build()
+            .map_err(|e| format!("无法创建网络客户端：{e}"))
+    }).clone()
 }
 
 fn error_for(status: reqwest::StatusCode, body: &str, action: &str) -> String {
@@ -179,7 +181,7 @@ async fn read_file(
             .apply_auth(request, token)
             .send()
             .await
-            .map_err(|e| format!("读取仓库失败：{e}"))?;
+            .map_err(|e| format!("读取仓库失败：{}", e.without_url()))?;
         if response.status() == reqwest::StatusCode::NOT_FOUND {
             continue;
         }
@@ -189,7 +191,7 @@ async fn read_file(
             .await
             .map_err(|e| format!("解析仓库响应失败：{e}"))?;
         // contents API 返回 base64，部分平台会带换行；sha 有的在顶层、有的在 content 里
-        let encoded = value["content"].as_str().unwrap_or("").replace('\n', "");
+        let encoded = value["content"].as_str().ok_or("仓库响应缺少文件内容")?.replace('\n', "");
         let content = base64::engine::general_purpose::STANDARD
             .decode(&encoded)
             .map_err(|_| "仓库文件内容不是有效的 base64".to_string())?;
@@ -205,48 +207,52 @@ async fn read_file(
     Ok(None)
 }
 
-/// 写入一个文件。已存在时带上 sha，API 会生成一次提交。
-///
-/// GitHub / Gitee 新建与更新都用 PUT；GitCode 新建要 POST、更新用 PUT，
-/// 所以 PUT 没成功时再补一次 POST（两者都失败时按 POST 的报错提示）。
+#[derive(Deserialize)]
+pub struct BaseFile {
+    sha: String,
+    branch: String,
+}
+
+// 新附件按内容寻址，不预读整个文件。上次中途退出时，只复用内容一致的附件。
 async fn write_file(
     provider: Provider,
     owner: &str,
     repo: &str,
-    name: &str,
-    content: &str,
+    file: &SyncFile,
     message: &str,
     token: &str,
-) -> Result<String, String> {
+    branch: &str,
+    sha: Option<&str>,
+) -> Result<(), String> {
     let http = client()?;
-    let existing = read_file(provider, owner, repo, name, token).await?;
-    let branch = existing
-        .as_ref()
-        .map(|(_, _, b)| b.clone())
-        .unwrap_or_else(|| "main".to_string());
     let mut body = serde_json::json!({
         "message": message,
-        "content": base64::engine::general_purpose::STANDARD.encode(content.as_bytes()),
+        "content": base64::engine::general_purpose::STANDARD.encode(file.content.as_bytes()),
         "branch": branch,
     });
-    if let Some((_, sha, _)) = existing {
-        body["sha"] = serde_json::Value::String(sha);
+    if let Some(sha) = sha {
+        body["sha"] = serde_json::Value::String(sha.to_owned());
     }
-    let url = format!("{}/repos/{owner}/{repo}/contents/{name}", provider.api_base());
-    let mut response = provider
-        .apply_auth(http.put(&url).json(&body), token)
+    let url = format!("{}/repos/{owner}/{repo}/contents/{}", provider.api_base(), file.name);
+    let request = if sha.is_none() && matches!(provider, Provider::GitCode | Provider::Gitee) {
+        http.post(url)
+    } else {
+        http.put(url)
+    };
+    let response = provider.apply_auth(request.json(&body), token)
         .send()
         .await
-        .map_err(|e| format!("上传设置失败：{e}"))?;
-    if matches!(response.status().as_u16(), 400 | 404 | 405 | 422) {
-        response = provider
-            .apply_auth(http.post(&url).json(&body), token)
-            .send()
-            .await
-            .map_err(|e| format!("上传设置失败：{e}"))?;
+        .map_err(|e| format!("上传设置失败：{}", e.without_url()))?;
+    if sha.is_none() && matches!(response.status().as_u16(), 400 | 409 | 422) {
+        if let Some((previous, _, _)) = read_file(provider, owner, repo, &file.name, token).await? {
+            if previous == file.content {
+                return Ok(());
+            }
+            return Err("仓库内容已改变，请重新同步".into());
+        }
     }
     check(response, "上传设置").await?;
-    Ok(branch)
+    Ok(())
 }
 
 /// 查询最近一次提交，用于界面显示「最近一次提交」。
@@ -283,6 +289,7 @@ pub async fn settings_git_push(
     url: String,
     token: String,
     files: Vec<SyncFile>,
+    base: Option<BaseFile>,
     message: String,
 ) -> Result<GitStatus, String> {
     use tauri::Emitter;
@@ -290,8 +297,18 @@ pub async fn settings_git_push(
     if token.trim().is_empty() {
         return Err("请先填写访问令牌（PAT）".into());
     }
-    if files.is_empty() {
+    let Some((manifest, assets)) = files.split_last() else {
         return Err("没有要上传的文件".into());
+    };
+    if manifest.name != "hghub-settings.json" || assets.iter().any(|file| {
+        !file.name.strip_prefix("hghub-assets-").and_then(|s| s.strip_suffix(".json"))
+            .is_some_and(|hash| hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
+    }) {
+        return Err("设置同步文件名无效".into());
+    }
+    let branch = base.as_ref().map_or("main", |item| item.branch.as_str());
+    if base.as_ref().is_some_and(|item| item.sha.is_empty()) {
+        return Err("无法确认远端设置版本，请重新同步".into());
     }
     let total = files.len();
     let emit = |phase: &str, index: usize| {
@@ -307,46 +324,18 @@ pub async fn settings_git_push(
             }),
         );
     };
-    emit("upload", 0);
-    let branch = write_file(
-        provider,
-        &owner,
-        &repo,
-        &files[0].name,
-        &files[0].content,
-        &message,
-        token.trim(),
-    )
-    .await?;
-    emit("done", 0);
-    /* 插件源码和封面分片都是附加文件。主文档已经上传成功时不再回滚，
-       但任一附加文件失败都必须报出来，不能让调用方把不完整的上传记成成功。 */
-    for (index, extra) in files.iter().enumerate().skip(1) {
+    // 最后用读取时的 SHA 更新主文档，避免发布半套附件或覆盖并发修改。
+    for (index, file) in files.iter().enumerate() {
         emit("upload", index);
-        write_file(
-            provider,
-            &owner,
-            &repo,
-            &extra.name,
-            &extra.content,
-            &message,
-            token.trim(),
-        )
-        .await?;
+        let sha = if index == assets.len() {
+            base.as_ref().map(|item| item.sha.as_str())
+        } else {
+            None
+        };
+        write_file(provider, &owner, &repo, file, &message, token.trim(), branch, sha).await?;
         emit("done", index);
     }
-    let _ = app.emit(
-        "settings-sync-progress",
-        serde_json::json!({
-            "phase": "commit",
-            "index": total,
-            "total": total,
-            "name": "",
-            "bytes": 0,
-        }),
-    );
-    let (commit, commit_at) = latest_commit(provider, &owner, &repo, token.trim()).await;
-    Ok(GitStatus { cloned: true, branch: Some(branch), commit, commit_at })
+    Ok(GitStatus { cloned: true, branch: Some(branch.to_owned()), commit: None, commit_at: None })
 }
 
 /// 从仓库拉取指定文件。
@@ -355,7 +344,7 @@ pub async fn settings_git_pull(
     url: String,
     token: String,
     file: String,
-) -> Result<Option<String>, String> {
+) -> Result<Option<(String, String, String)>, String> {
     let (provider, owner, repo) = parse_repo(&url)?;
     if token.trim().is_empty() {
         return Err("请先填写访问令牌（PAT）".into());
@@ -363,9 +352,7 @@ pub async fn settings_git_pull(
     if file.is_empty() || file.contains('/') || file.contains('\\') || file.contains("..") {
         return Err("文件名非法".into());
     }
-    Ok(read_file(provider, &owner, &repo, &file, token.trim())
-        .await?
-        .map(|(content, _, _)| content))
+    read_file(provider, &owner, &repo, &file, token.trim()).await
 }
 
 /// 只读查询仓库状态，用于界面显示。

@@ -1,4 +1,5 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { isTauri } from "@tauri-apps/api/core";
 
 const MAP: [string, string][] = [
   ["n", "North"], ["s", "South"], ["e", "East"], ["w", "West"],
@@ -7,6 +8,7 @@ const MAP: [string, string][] = [
 
 /** 无边框窗口的边缘拖拽缩放（Windows）。 */
 export default function ResizeHandles() {
+  if (!isTauri()) return null;
   const win = getCurrentWindow();
   return (
     <div className="pointer-events-none absolute inset-0 z-[70]">

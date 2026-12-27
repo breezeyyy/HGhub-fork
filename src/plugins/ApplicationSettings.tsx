@@ -98,7 +98,7 @@ export default function ApplicationSettings({ onBack }: { onBack: () => void }) 
       </Setting>
     </Section>
     <Section title="布局">
-      {isMobile&&<Setting icon={<IGrid size={16}/>} title="滚动时自动隐藏底栏"><Toggle label="滚动时自动隐藏底栏" on={prefs.autoHideTabBar} onChange={autoHideTabBar=>setPrefs({autoHideTabBar})}/></Setting>}
+      {isMobile&&<Setting icon={<IGrid size={16}/>} title="滚动时自动隐藏导航"><Toggle label="滚动时自动隐藏导航" on={prefs.autoHideTabBar} onChange={autoHideTabBar=>setPrefs({autoHideTabBar})}/></Setting>}
       <Setting icon={<IGrid size={16}/>} title="卡片大小" description={`${CARD_SIZE_LABEL[app.cardSize]} · 每行张数按窗口宽度自动排列`}><Dropdown label="卡片大小" value={app.cardSize} onChange={app.setCardSize} options={CARD_SIZES.map(value => ({value, label:CARD_SIZE_LABEL[value]}))}/></Setting>
       <Setting icon={<IGrid size={16}/>} title="卡片比例" description="默认横版 16:9；竖版会完整显示海报不裁切，专门做竖版封面的源可以在插件设置里单独改">
         <Dropdown label="卡片比例" value={prefs.cardRatio} onChange={cardRatio => setPrefs({ cardRatio })}
@@ -118,7 +118,10 @@ export default function ApplicationSettings({ onBack }: { onBack: () => void }) 
   </Section>;
 
   const library = <>
-    <Section title="本地数据"><Setting icon={<IHeart size={16}/>} title="我的片库" description={`${host.library.filter(e=>e.favorite).length} 部收藏 · ${host.library.filter(e=>e.lastProgress).length} 条观看记录`}/></Section>
+    <Section title="本地数据">
+      <Setting icon={<IHeart size={16}/>} title="我的片库" description={`${host.library.filter(e=>e.favorite).length} 部收藏 · ${host.library.filter(e=>e.lastProgress).length} 条观看记录`}/>
+      <Setting icon={<IUser size={16}/>} title="显示来自片源" description="在“我的”页面显示片源账号的云端收藏与观看记录"><Toggle label="显示来自片源" on={prefs.showCloudLibrary} onChange={showCloudLibrary=>setPrefs({showCloudLibrary})}/></Setting>
+    </Section>
     <SettingsSync/>
   </>;
 

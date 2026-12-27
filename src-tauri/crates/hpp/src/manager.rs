@@ -79,6 +79,7 @@ pub struct PluginInfo {
     pub error: Option<PluginError>,
     pub endpoint: Value,
     pub revision: String,
+    pub code_sha256: Option<String>,
 }
 pub struct PluginManager {
     media_capabilities: Mutex<crate::capabilities::MediaCapabilities>,
@@ -622,6 +623,7 @@ impl PluginManager {
             error,
             endpoint: p.entry.endpoint.clone(),
             revision: p.revision.clone(),
+            code_sha256: p.entry.code_sha256.clone(),
         }
     }
     pub async fn list(&self) -> Vec<PluginInfo> {

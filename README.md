@@ -15,7 +15,7 @@
   <a href="docs/DEVELOPMENT.md">开发文档</a>
 </p>
 
-> **二改声明**：本项目是基于 [Minireel/HGhub](https://github.com/Minireel/HGhub) 的个人二次开发版本，**仅用于个人学习与自用留存**，非商业用途，与原项目作者及贡献者没有隶属、合作或背书关系。原项目版权归 HGhub contributors 所有，本项目继续遵循原项目的 **PolyForm Noncommercial 1.0.0** 许可证（见 [LICENSE](LICENSE)）。
+> 本项目是基于 [Minireel/HGhub](https://github.com/Minireel/HGhub) 的个人二次开发版本，**仅用于个人学习与自用留存**，非商业用途，与原项目作者及贡献者没有隶属、合作或背书关系。原项目版权归 HGhub contributors 所有，本项目继续遵循原项目的 [PolyForm Noncommercial 许可证](LICENSE)。
 
 ## 项目简介
 
@@ -23,11 +23,9 @@ HGhub 将浏览、搜索、播放和个人片库放在同一个应用里。通�
 
 **应用不内置任何内容源，不分发第三方插件，也不提供源列表。** 首次使用需要自行导入插件；来源要求登录时，由对应插件提供登录入口。
 
-当前版本：`0.1.101`（Windows 便携版 / Android arm64 为主要维护目标）。
+主要维护 Windows 便携版和 Android arm64 版。**当前源码版本**见 [package.json 的 `version` 字段](package.json)。已安装的版本可在「设置 → 关于」查看。
 
 ## 功能特性
-
-以下是本二改版当前（0.1.101）实际保留并验证过的能力：
 
 - **插件中心**：从代码、文件、网址或分享包导入插件；订阅列表与更新检查、失败可恢复上一版本；插件分组、长按/键盘排序、单独设置卡片封面比例；健康检查、账号与线路入口、导出分享。
 - **浏览与搜索**：首页推荐分区；分类目录（支持分页分类的触底加载/「加载更多分类」）；聚合搜索（综合 / 单个来源 / 多个来源、按分组筛选插件、按来源分栏查看结果）；来源提供的筛选与排序条件（如分类排序、搜索排序）；直播、图文、信息流等入口。
@@ -44,17 +42,17 @@ HGhub 将浏览、搜索、播放和个人片库放在同一个应用里。通�
 ## 与上游的关系
 
 - **上游项目**：[Minireel/HGhub](https://github.com/Minireel/HGhub)（`Plug-in media player`）。
-- **基线**：本仓库代码于 2026-12-06 从上游 `v0.0.7` 附近拉取（本地首个提交为 `0.1.31`），此后在本地持续迭代到 `0.1.101`，提交记录完整保留在本仓库的 git 历史中。
+- 本仓库基于上游代码独立维护。各次改动和对应提交可通过 `git log --oneline` 查看。
 - **主要改动**：在保留上游 HPP 插件协议、插件宿主与基础播放/浏览/片库能力的基础上，重做了主题与玻璃外观、手机端布局与底栏、桌面插件中心、多集详情页、片库排序/拖动、卡片预览/时长/角标、设置同步实现，并补充了若干体验修复与插件适配。
 - **上游文档**：`docs/` 目录与 `LICENSE` 来自上游，继续作为插件开发与协议参考保留；其中指向 `Minireel/HGhub` 的链接仅指上游项目。
-- **许可证**：PolyForm Noncommercial 1.0.0（`LICENSE` 原样保留）。该许可证属于「源码公开、禁止商业用途」，并非 OSI 认证的开源许可证；本项目不提供商业授权，也不接受任何商业合作。
+- 原始 [LICENSE](LICENSE) 保持不变。该许可证允许公开源码，禁止商业用途，未获 OSI 开源认证。
 
 ## 构建与运行
 
-需要 Node.js（建议 20+）、pnpm、Rust（stable）与 Tauri 2 对应的系统依赖；Android 构建另需 JDK 17、Android SDK/NDK。详细环境说明见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)。
+请先按[客户端开发指南](docs/DEVELOPMENT.md)配置 Node.js、pnpm、Rust 和 Tauri 所需的系统依赖。参与仓库维护前请阅读 [AGENTS.md](AGENTS.md)。
 
 ```bash
-pnpm install
+pnpm install --frozen-lockfile
 
 # 桌面开发运行
 pnpm tauri dev
@@ -67,7 +65,7 @@ npx tsc --noEmit
 pnpm test:unit
 ```
 
-Android 构建可参考 `src-tauri/gen/android` 下的 Tauri 工程与 `scripts/` 中的同步脚本；本机验证记录与脚本不在仓库内。
+Android 另需 JDK、Android SDK/NDK 和 libclang。仓库跟踪的原生文件见 [src-tauri/android](src-tauri/android)，[同步脚本](scripts/sync-android-network.mjs)只恢复其中的部分配置和源码。Media3 播放、屏幕亮度和定制的主 Activity 仍依赖本机生成工程，单独克隆仓库无法完整复现 Android 交付版。
 
 ## 目录结构
 
@@ -75,7 +73,7 @@ Android 构建可参考 `src-tauri/gen/android` 下的 Tauri 工程与 `scripts/
 | --- | --- |
 | `src/` | React 前端：页面、组件、插件宿主桥接与样式 |
 | `src/plugins/` | 插件相关界面与逻辑（分类/搜索/详情/播放/片库/设置/插件中心等） |
-| `src-tauri/` | Tauri 2 壳与 Rust 插件宿主（`crates/hpp`：HPP 协议、QuickJS 运行时、网络、片库等） |
+| `src-tauri/` | Tauri 应用与 Rust 插件宿主，包含 HPP 协议、QuickJS 运行时、网络和片库等 |
 | `docs/` | 上游文档：插件开发教程、HPP 协议、实现说明与支持状态 |
 | `scripts/` | 文档构建、插件联调与辅助脚本 |
 | `tests/` | 前端单测 |
@@ -84,14 +82,14 @@ Android 构建可参考 `src-tauri/gen/android` 下的 Tauri 工程与 `scripts/
 
 1. 打开 **插件中心 → 导入与订阅**（手机端从「我的」进入插件中心）。
 2. 选择插件文件、粘贴代码，或输入插件/列表网址；确认安装并启用。
-3. 在首页、搜索或分类页找到内容，点击卡片预览，再次点击进入详情或播放。
-4. 收藏、历史与续播进度仅保存在本机；设置同步需要自行配置仓库地址与访问令牌。
+3. 在搜索或分类页选择作品。单集卡片首次点击预览，再次点击播放。多集作品直接打开详情页，选集后可预览和播放。
+4. 收藏、历史与续播进度默认保存在本机。使用设置同步时，需要自行配置仓库地址与访问令牌。
 
 HGhub 只维护播放器与插件接口，不提供、不托管任何第三方内容；第三方内容的可用性由相应来源与插件决定。请遵守所在地法律法规与内容来源的使用条款。
 
 ## 许可证与非商业声明
 
-本项目源码公开，采用 [PolyForm Noncommercial 1.0.0](LICENSE)。**禁止任何商业用途**，包括销售、广告变现、卡密、VIP、付费解锁，以及作为收费产品或服务的一部分使用；具体以许可证全文为准。
+本项目源码公开，采用 [PolyForm Noncommercial 许可证](LICENSE)。**禁止任何商业用途**，包括销售、广告变现、卡密、VIP、付费解锁，以及作为收费产品或服务的一部分使用。具体以许可证全文为准。
 
 本项目为个人自用二改版，不提供商业授权，不接受广告、推广或商务合作，也未授权任何人以本项目名义收费。项目不运营内容托管服务，与外部内容提供者无官方隶属或背书关系。完整责任边界见 [docs/PROJECT_POLICY.md](docs/PROJECT_POLICY.md)。
 

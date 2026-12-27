@@ -174,7 +174,9 @@ export async function testFrontend({ page, browser, dispatch, base, ui, root, ou
   const context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,userAgent:"Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/130.0.0.0 Mobile Safari/537.36"});
   const mobile=await context.newPage(),mobileErrors=[];mobile.on("pageerror",e=>mobileErrors.push(e.message));
   await mobile.route("**/__hpp_test_ipc",async route=>route.fulfill({contentType:"application/json",body:JSON.stringify(await dispatch(JSON.parse(route.request().postData())))}));
-  await mobile.addInitScript(()=>localStorage.setItem("hpp.preferences",JSON.stringify({autoNext:false})));
+  await mobile.addInitScript(()=>{
+    if (!localStorage.getItem("hpp.preferences")) localStorage.setItem("hpp.preferences",JSON.stringify({autoNext:false}));
+  });
   await mobile.goto(ui+"tests/plugins.html");
   await mobile.waitForFunction(()=>document.querySelector("video:not([inert] *)")?.currentTime>.2);
   const nav=mobile.locator(".hg-tabbar");
@@ -239,6 +241,47 @@ export async function testFrontend({ page, browser, dispatch, base, ui, root, ou
   await mobile.screenshot({animations:"disabled",path:join(output,"mobile-dropdown.png")});
   await mobile.getByRole("option",{name:"分类",exact:true}).tap();
   assert.equal(await startPage.getAttribute("value"),"category");
+
+  // Both IDs can still own history after the old source's favorites have migrated.
+  const [legacy, current] = await mobile.evaluate(async () => {
+    const { PLUGIN_ALIASES } = await import("/src/plugins/HostContext.tsx");
+    const pair = Object.entries(PLUGIN_ALIASES)[0];
+    localStorage.setItem("hpp.preferences",JSON.stringify({
+      shortcutHiddenMobile:["home","plugins","settings"], homeMode:"single", homeIds:[pair[1]], homeAutoPlay:true,
+    }));
+    return pair;
+  });
+  const mediaId = "library-tab-switch";
+  for (const pluginId of [legacy, current, "fixture.independent"]) {
+    const favorite = pluginId === "fixture.independent";
+    const item = { id:mediaId, title:favorite ? "独立来源的收藏" : "仅在历史中的作品" };
+    assert((await dispatch({action:"library.put",params:{pluginId,item,favorite}})).ok);
+    assert((await dispatch({action:"library.progress.set",params:{pluginId,mediaId,episodeId:"first",positionSec:pluginId===legacy?12:34,durationSec:60}})).ok);
+  }
+  await mobile.reload();
+  await nav.getByRole("button",{name:"我的",exact:true}).tap();
+  const gridCards = mobile.locator(".hpp-local-library > [data-lib-key]");
+  const historyOnly = gridCards.filter({hasText:"仅在历史中的作品"});
+  await gridCards.filter({hasText:"独立来源的收藏"}).waitFor();
+  const favorites = await gridCards.locator("h3").allTextContents();
+  for (let round=0; round<3; round++) {
+    await mobile.getByRole("button",{name:"历史",exact:true}).tap();
+    assert.equal(await historyOnly.locator("progress").getAttribute("value"),"34");
+    assert.equal(await gridCards.filter({hasText:"独立来源的收藏"}).count(),1);
+    await mobile.getByRole("button",{name:"收藏",exact:true}).tap();
+    assert.deepEqual(await gridCards.locator("h3").allTextContents(), favorites);
+    assert.equal(await historyOnly.count(),0);
+  }
+  await mobile.getByRole("button",{name:"历史",exact:true}).tap();
+  await mobile.getByRole("button",{name:"选择历史",exact:true}).tap();
+  await historyOnly.getByRole("checkbox").check();
+  mobile.once("dialog",dialog=>dialog.accept());
+  await mobile.getByRole("button",{name:"删除所选 (1)",exact:true}).tap();
+  await historyOnly.waitFor({state:"detached"});
+  const remaining = (await dispatch({action:"library.list",params:{}})).value.filter(row=>row.mediaId===mediaId);
+  assert.deepEqual(remaining.filter(row=>row.lastProgress).map(row=>row.pluginId),["fixture.independent"]);
+  assert.deepEqual(remaining.filter(row=>row.favorite).map(row=>row.pluginId),["fixture.independent"]);
+  report.passed.push("Mobile library tab switches and history deletion keep aliased records together and independent sources separate");
   assert.deepEqual(mobileErrors,[]);await context.close();
   report.passed.push("Shared dropdown keyboard dismissal in fullscreen, theme selection and 320px mobile touch selection");
   report.passed.push("Mobile floating navigation, clean-screen tap, hold 2x/release, vertical swipe, episode detail, grouped settings and 320px overflow verified");

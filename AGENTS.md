@@ -1,5 +1,7 @@
 # 智能体协作与执行约定
 
+本文件是 HGhub 唯一的协作入口。每轮先读本文件，再按任务查阅源码和第 7 节指定的资料。第 8 节列出播放器维护要点，第 9 节规定验证与交付范围。历史改动查 Git，单次验收记录查本地工作日志。
+
 **目标：**以明确的判断、最小且正确的实现和可核实的结果，完成用户已授权的任务。遇到不确定性时主动调查并推进；不因假想风险添加免责声明或推测性的防御代码。
 
 **指令优先级：**遵守更高优先级的指令、实际访问控制和既有安全要求。本约定不授予额外权限，也不支持缺乏依据的结论。
@@ -145,7 +147,66 @@ HGhub 同时维护 **HPP 插件协议文档及其宿主实现**，以及 **播�
 - 纯播放器样式/交互修正且公开支持范围与资料均未变化，或仅修改本文件等未纳入站点的协作资料，**无需为此修改协议或发布 Pages**。交付时简要说明无公开文档影响即可。
 - Pages 发布与应用发布独立。不要为文档创建应用版本标签、触发应用 Release，或改成 push 自动部署；除非用户另有明确要求，保留现有手动文档工作流和 tag 触发应用发布方式。
 
-### 7.6 交接文档与每轮交付
+## 8. 播放器维护要点
 
-- 每轮开始先阅读 `D:\Apps\WorkBuddy AI\2026-12-04-19-43-26\HGhub-交接文档.md`。其中构建、测试、签名、插件限制、交付物与当前状态同样具有约束力；与本文件冲突时，以用户本轮指令和更高优先级约定为准。
-- 每次改动按交接文档完成构建与交付：类型/Rust 检查、版本号同步、Windows 便携版、Android APK、追加 `.workbuddy-ai/memory/YYYY-MM-DD.md`，然后提交并推送 `main`。用户明确限定只提交、不推送或不构建时，按用户当轮范围执行。
+### 8.1 导航、主题与弹层
+
+- [App.tsx](src/App.tsx) 管理路由栈和常驻页签，[store.tsx](src/store.tsx) 管理全局状态。保留隐藏页的滚动和筛选状态，用 `hidden`、`inert` 隔离交互。切页时停掉预览，播放、直播和信息流出栈时释放资源。首页播放队列见 [ImmersiveHome.tsx](src/plugins/ImmersiveHome.tsx)。
+- 平台与移动端判定统一走 [environment.ts](src/environment.ts)。保留 [DesktopChrome.tsx](src/components/DesktopChrome.tsx) 的窗口拖动区、折叠侧栏和 macOS 原生按钮留白。改标题栏高度时同步检查 [macos_titlebar.rs](src-tauri/src/macos_titlebar.rs)。
+- [HostContext.tsx](src/plugins/HostContext.tsx) 定义 `hpp.preferences` 的字段和默认值。保留快捷按钮排序、分端显隐与启动页选择。手机底栏按安全区留白，滚动自动隐藏需尊重用户偏好，首页除外。设置页在桌面用主从布局，在手机用两级返回。
+- 外观由 `App.tsx` 的 `useAppearance` 写入根节点。复用 [index.css](src/index.css) 的 `--p-*`、`--r-*`、`--hg-*`，检查 `src/plugins/` 内 `shell.css`、`watch-experience.css`、`refined-pages.css` 的层叠顺序。保留键盘焦点、触控反馈和减少动效偏好。
+- 右键菜单、手机长按菜单和片库来源弹层挂到 `document.body`，切页或进出栈时主动关闭。长按定位取按下时的 `currentTarget`，避免原生 `contextmenu` 二次打开。通用下拉复用 [Dropdown.tsx](src/components/Dropdown.tsx)，全屏时挂到 `document.fullscreenElement`，保留键盘选择和 Escape 关闭。
+
+### 8.2 卡片、片库与详情
+
+- [cardRoute.ts](src/plugins/cardRoute.ts) 区分单集原位预览和多集详情。有多集或后续游标时直接进详情。保留桌面标题拖选、点击守卫和点击空白清除选区的行为。
+- [MediaCards.tsx](src/plugins/MediaCards.tsx) 与详情封面遵循片源比例。手机竖版两列、横版单列，骨架与实卡共用列数、间距和比例。复用 `DurationBadge`、`cardDurations.ts` 和 `fmtTime`，右下角时长位于预览层之上，多集主卡不显示单集时长。
+- [LibraryPage.tsx](src/plugins/LibraryPage.tsx) 按 `favoriteOrder` 排列已排序项，新收藏按收藏时间倒序置顶。筛选时拖动只替换可见槽位并保存完整顺序。FLIP 交换以布局坐标判定目标，拖动副本与占位卡同帧交接，取消时恢复。自动保存收藏封面不得覆盖用户指定封面。手机来源筛选保留吸顶、窄屏换行和底部弹层。
+- [MediaDetailPage.tsx](src/plugins/MediaDetailPage.tsx) 和播放页每 50 集分页。区分已加载分集的本地换页与来源返回 `next` 后通过 `media.listEpisodes` 加载更多。保留换页骨架、来源封面和路由封面提示。
+- [episodeFrames.ts](src/plugins/episodeFrames.ts) 仅为不超过 12 集的短列表按可见性截帧，跳过已有缩略图或锁定的分集。并发上限为 2，缓存最多 48 张。保留 `media.prepare` 的预加载、取消和回退语义，已取得的会话在结束时调用 `releaseMedia`。
+
+### 8.3 播放与原生能力
+
+- [PluginMediaDetail.tsx](src/plugins/PluginMediaDetail.tsx) 和 [nextEpisode.ts](src/plugins/nextEpisode.ts) 负责播放准备、切集、预加载接管、刷新与释放。保留已看完分集从头重播、未看完续播和连播偏好。修改会话、HLS 分片续传或后台恢复前执行第 7 节，核对 Rust 的 `media.rs`、`network/pool.rs` 和前端调用方。
+- [Feed.tsx](src/components/Feed.tsx)、[PlayerControls.tsx](src/components/PlayerControls.tsx) 和 [VideoSurface.tsx](src/components/VideoSurface.tsx) 处理手势、控件与画面。保留起播按比例完整展示、横屏侧边抽屉、锁定和音量键解除静音。全屏亮度以系统亮度为起点，退出时恢复系统控制，原生亮度生效时避免叠加 CSS 滤镜。
+- Android Media3 桥见 [nativePlayer.ts](src/plugins/nativePlayer.ts) 与 [commands.rs](src-tauri/src/commands.rs)。`src-tauri/gen/` 被 Git 忽略。[同步脚本](scripts/sync-android-network.mjs) 未覆盖 `NativePlayerPlugin.kt`、`ScreenBrightnessPlugin.kt`、`LoopbackMediaSource.kt`、`MediaEndpoint.kt`、定制 `MainActivity.kt` 和 Gradle 的 Media3 依赖。重建工程前先保全本机改动，重建后核对这些文件、依赖及 WebView 渲染进程恢复能力。
+
+## 9. 验证与交付
+
+### 9.1 先确定任务范围
+
+动手前运行 `git status -sb`、`git log -3 --oneline`，核对 `origin` 与远端 `main`。落后时先同步，保留用户未提交的工作。源码仓库为 `git@gitcode.com:breezeye/HGhub.git`，设置同步仓库只存配置，禁止推入源码。
+
+| 改动范围 | 验证和交付 |
+| --- | --- |
+| 只读分析、审查 | 报告证据，不改文件、不打包、不推送。 |
+| 仅根目录 README、协作规则或其他不进入应用和站点的文档 | 检查引用、路径、命令和差异。跳过应用升版、打包和 Pages 发布。 |
+| 插件协议、开发者站点或下载内容 | 按第 7 节同步、构建、测试并按授权发布。仅改资料时不升应用版本。 |
+| 应用源码、样式、原生能力或打包配置 | 按影响范围验证，按 9.3 同步版本并交付 Windows 便携版与 Android arm64 APK。 |
+| 第三方插件 | 直接在当前维护版上修复，核对源码、元信息、版本和真实宿主结果。只交付插件 `.js`。仅插件更新不触发应用打包，不提交私有插件或站点数据。 |
+
+多类改动合并执行适用项。用户明确限定只做本地修改、不构建、不推送或不发布时，以当轮要求为准。
+
+插件维护、构建和交付时，不自动生成、复制、覆盖或同步插件分享 JSON，也不要求分享包参与验收。需要分享时由用户在插件中心手动导出。
+
+`artifacts/` 中每个插件只保留一份当前维护版 `.js` 源码，文件名为 `<插件名>-<版本>.js`。验收通过后清除旧版、同版重复脚本和已停用的旧分支，不另存别名副本、回退版或分享 JSON。清理范围限于交付目录，不卸载用户已安装的插件。
+
+### 9.2 按影响范围验证
+
+- 应用改动运行 `npx tsc --noEmit`、`pnpm test:unit` 和 `cargo check --locked --manifest-path src-tauri/Cargo.toml`。前端交互用 `pnpm test:frontend`，播放体验用 `pnpm test:experience`，插件集成用 `pnpm test:plugins`。环境与常用命令见[客户端开发指南](docs/DEVELOPMENT.md)。
+- 界面改动要检查实际运行画面。桌面用 1440×900，手机用 Android UA、触控和 390×844，涉及横屏时补测旋转、全屏与安全区。检查受影响的主题、交互、焦点和控制台。Edge 加 Rust/QuickJS 测试宿主可复现前端流程，Android 原生播放和系统亮度另需设备验证。
+- Windows 原生调试先核对 [lib.rs](src-tauri/src/lib.rs) 的单实例与启动重试。用独立测试副本和 `HGHUB_HEADLESS=1` 启动，仅对测试进程设置 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` 和调试端口，按需排除代理干扰。查 `%APPDATA%\com.hghub.player\debug.log` 确认前端已执行。只清理本轮启动的进程，禁止按 WebView2 通用进程名批量结束。
+
+### 9.3 应用升版与打包
+
+**当前源码版本以 [package.json](package.json) 的 `version` 为准。** [vite.config.ts](vite.config.ts) 将其注入界面。升版时同步 [tauri.conf.json](src-tauri/tauri.conf.json) 和 [Cargo.toml](src-tauri/Cargo.toml) 的应用版本，更新并核对 [Cargo.lock](src-tauri/Cargo.lock) 中的应用条目后再用 `--locked` 检查。README 和协作规则只链接来源，不手写当前版本、最新提交或带具体版本的文件名。
+
+1. Windows 运行 `pnpm tauri build --no-bundle`，将 `src-tauri/target/release/huangguo-client.exe` 复制为 `../build/HGhub_<version>_x64_portable.exe`，核对文件版本。
+2. Android 构建前检查 `JAVA_HOME`。本机 SDK 位于 `D:/Android/Sdk`，缺少环境变量时在当前进程将 `ANDROID_HOME`、`ANDROID_SDK_ROOT` 指向该目录，`NDK_HOME` 指向其 `ndk/` 下实际使用的版本目录，`LIBCLANG_PATH` 指向含 `libclang.dll` 的 `C:/Program Files/LLVM/bin`。运行 `pnpm tauri android build --apk --target aarch64`。前端变更后必须重新生成包含最新资源的原生库。
+3. 仅当 Windows 创建符号链接失败且已确认本轮 Rust 编译成功时，手动把 `src-tauri/target/aarch64-linux-android/release/libhuangguo_client_lib.so` 复制到 `src-tauri/gen/android/app/src/main/jniLibs/arm64-v8a/`。核对 `app/tauri.properties` 的 `tauri.android.versionName` 与应用一致、`tauri.android.versionCode` 高于上一交付版。在 `src-tauri/gen/android` 运行 `.\gradlew.bat assembleArm64Release -x rustBuildArm64Release`。其他失败先排查，禁止复用旧库交付。
+4. 未签名包先用 `zipalign` 对齐，再用 `apksigner` 签名。沿用本机 `~/.android/hghub-release.properties` 指定的原密钥和别名。签名凭据不得写入文档、命令行参数、日志或仓库。产物为 `artifacts/android/HGhub_<version>_arm64-v8a.apk`。
+5. 用 `aapt2 dump badging`、`zipalign -c`、`apksigner verify --print-certs` 校验包名、版本、ABI、对齐及证书连续性，核对包内原生库与最新前端资源。两端产物验收后再清理交付目录中的旧版应用和本轮临时文件，保留独立插件产物。
+
+### 9.4 记录和推送
+
+每轮改动按本地日期追加 `../.workbuddy-ai/memory/YYYY-MM-DD.md`，记录变更、实际验证、交付物及未决事项。本机记录不入库。检查 `git diff --check` 和暂存差异，只提交本轮相关源码或文档。仓库改动默认提交并推送到 `origin/main`，核对远端提交。站点发布按 7.5 单独确认。

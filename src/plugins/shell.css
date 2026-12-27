@@ -69,10 +69,7 @@
 .hpp-empty>svg{opacity:.6;color:var(--p-primary);margin-bottom:5px}
 .hpp-empty h2{font-size:20px;letter-spacing:0}
 .hpp-empty p{max-width:340px}
-.win-sidebar{width:208px;background:var(--p-canvas)}
-.win-sidebar-inner{padding-top:10px}
-.win-nav-items{gap:5px}
-.win-account.is-selected{background:var(--p-tint);color:var(--p-primary)}
+.win-nav-items{gap:var(--hg-space-xs)}
 .hpp-plugins-page .hpp-content{max-width:1080px;margin:0;padding-top:8px}
 .hpp-plugin-group{margin-bottom:25px}
 .hpp-plugin-group>h2{font-size:13px;color:var(--p-mut);letter-spacing:0;font-weight:500;display:flex;align-items:center;gap:8px;margin:18px 0 10px}

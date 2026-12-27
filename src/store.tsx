@@ -54,7 +54,7 @@ function useApplication() {
     catch { setError("无法保存应用偏好"); }
   }, [startPage, cardSize]);
   useEffect(() => { void invoke<{strict_security:boolean}>("app_boot").then(v => { setStrict(v.strict_security); setSecurityReady(true); }).catch(() => setError("无法读取网络设置")); }, []);
-  const setStrictSecurity = useCallback(async (strict: boolean) => { setPending(true); try { setStrict(await invoke<boolean>("security_set", { strict })); } finally { setPending(false); } }, []);
+  const setStrictSecurity = useCallback(async (strict: boolean) => { setPending(true); try { setStrict(await invoke<boolean>("security_set", { strict })); window.dispatchEvent(new CustomEvent("hpp.sync.changed", { detail: "network" })); } finally { setPending(false); } }, []);
   /* 切页/出栈时同步收掉播放态。留给播放页卸载时的 effect 清理会晚一帧：
      那一帧里侧栏还没挂载，用户会看到「先回到上一页、侧栏再突然弹出来」。 */
   const leavePlaybackState = () => { setWatching(false); setTheater(false); setClean(false); };

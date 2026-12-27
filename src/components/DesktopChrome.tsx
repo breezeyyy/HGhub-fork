@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { isTauri } from "@tauri-apps/api/core";
 import { useStore, type Tab } from "../store";
 import { useHost } from "../plugins/HostContext";
 import { APP_VERSION } from "../environment";
@@ -38,6 +39,7 @@ export function DesktopTitleBar({ collapsed, onToggle }: { collapsed: boolean; o
   const [nativeFs, setNativeFs] = useState(false);
 
   useEffect(() => {
+    if (!isTauri()) return;
     let disposed = false;
     let un: (() => void) | undefined;
     const sync = () => {
@@ -52,7 +54,7 @@ export function DesktopTitleBar({ collapsed, onToggle }: { collapsed: boolean; o
 
   return (
     <header className={`win-titlebar ${nativeFs ? "is-native-fs" : ""}`} data-tauri-drag-region
-      onDoubleClick={(e) => { if (!(e.target as HTMLElement).closest("button")) appWindow().toggleMaximize().catch(() => {}); }}>
+      onDoubleClick={(e) => { if (isTauri() && !(e.target as HTMLElement).closest("button")) appWindow().toggleMaximize().catch(() => {}); }}>
       <div className="win-wordmark" data-tauri-drag-region>
         <Logo size={24} />
         <span>HG<span className="win-wordmark-light">hub</span></span>
@@ -68,7 +70,7 @@ export function DesktopTitleBar({ collapsed, onToggle }: { collapsed: boolean; o
         <ISearch size={17} strokeWidth={1.7} />
       </button>
       {/* macOS 用系统自带的红绿灯（titleBarStyle: Overlay），不画自绘按钮 */}
-      {platform !== "macos" && (
+      {isTauri() && platform !== "macos" && (
         <div className="win-caption-buttons">
           <button aria-label="最小化" onClick={() => appWindow().minimize().catch(() => {})}><IMinus size={15} strokeWidth={1.5} /></button>
           <button aria-label={maxed ? "还原" : "最大化"} onClick={() => appWindow().toggleMaximize().catch(() => {})}>

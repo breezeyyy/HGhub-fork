@@ -55,9 +55,12 @@ function writeCoverAttempts(map: Record<string, number>) {
 
 export default function LibraryPage({ open, manage, settings }: { open: OpenMedia; manage: (id?: string) => void; settings: () => void }) {
   const host = useHost(), request = usePluginRequests(), app = useStore(), [kind, setKind] = useState<"favorite" | "cloud" | "history">("favorite");
+  const showCloudLibrary = host.prefs.showCloudLibrary;
+  const activeKind = showCloudLibrary || kind !== "cloud" ? kind : "favorite";
   const [trackingOnly, setTrackingOnly] = useState(false);
   const [source, setSource] = useState("");
   const [sourceSheet, setSourceSheet] = useState(false);
+  const [libraryTabsHidden, setLibraryTabsHidden] = useState(false);
   const [controlStuck, setControlStuck] = useState(false);
   const controlBarRef = useRef<HTMLDivElement | null>(null);
   const [filter,setFilter]=useState("");
@@ -123,22 +126,25 @@ export default function LibraryPage({ open, manage, settings }: { open: OpenMedi
     if (source && !favoriteSources.some(option => option.id === source)) setSource("");
   }, [source, favoriteSources]);
   useEffect(() => {
-    if (kind !== "favorite" || favoriteSources.length <= 1) setSourceSheet(false);
-  }, [kind, favoriteSources.length]);
+    if (activeKind !== "favorite" || favoriteSources.length <= 1) setSourceSheet(false);
+  }, [activeKind, favoriteSources.length]);
+  useEffect(() => {
+    if (!showCloudLibrary && kind === "cloud") setKind("favorite");
+  }, [showCloudLibrary, kind]);
   /* 被「显示成人内容」隐藏的条目也不该算进分栏计数/来源计数，否则标签上写着有、点进去是空的 */
   const allowedLibrary = host.library.filter(e => host.prefs.mature || !host.plugins.find(p => p.meta.id === e.pluginId)?.meta.mature);
-  const filtered = filter.trim() || (kind === "favorite" && source);
-  const visible = allowedLibrary.filter(e => kind === "history" ? !!e.lastProgress : trackingOnly ? e.tracking : e.favorite)
-    .filter(e => kind !== "favorite" || !source || e.pluginId === source)
+  const filtered = filter.trim() || (activeKind === "favorite" && source);
+  const visible = allowedLibrary.filter(e => activeKind === "history" ? !!e.lastProgress : trackingOnly ? e.tracking : e.favorite)
+    .filter(e => activeKind !== "favorite" || !source || e.pluginId === source)
     .filter(e=>e.item.title.toLocaleLowerCase().includes(filter.trim().toLocaleLowerCase()))
-    .sort((a, b) => kind === "history" ? (b.lastProgress?.at || 0) - (a.lastProgress?.at || 0) : favoriteRank(a, b));
+    .sort((a, b) => activeKind === "history" ? (b.lastProgress?.at || 0) - (a.lastProgress?.at || 0) : favoriteRank(a, b));
 
   /* ── 收藏页：长按拖动排序（电脑端 + 手机端）────────────────────────
      长按拎起卡片：原位置变成占位槽，指针/手指下跟一张放大/略倾斜的幽灵卡片；
      拖到别的卡片上时两张卡实时交换位置（FLIP 滑动），松手后幽灵吸附回槽并落盘
      hpp.preferences.favoriteOrder。靠近滚动区上下边缘会自动滚动。
      手机端：长按后不移动直接松手 = 原来的长按菜单；移动了 = 排序。 */
-  const canDragFavorites = kind === "favorite" && !trackingOnly && !selecting;
+  const canDragFavorites = activeKind === "favorite" && !trackingOnly && !selecting;
   const gridRef = useRef<HTMLElement | null>(null);
   const [dragKey, setDragKey] = useState<string | null>(null), [dragOrder, setDragOrder] = useState<string[] | null>(null);
   const dragKeyRef = useRef<string | null>(null), dragOrderRef = useRef<string[] | null>(null);
@@ -374,7 +380,7 @@ export default function LibraryPage({ open, manage, settings }: { open: OpenMedi
     window.addEventListener("blur", cancel);
     window.addEventListener("keydown", onKey, true);
   };
-  useEffect(() => { setSelecting(false); setSelected([]); }, [kind]);
+  useEffect(() => { setSelecting(false); setSelected([]); }, [activeKind]);
   /* 老条目的封面补全：以前详情页写回 library.put 时用的是 media.getDetail 的结果，
      而 avtoday / 51吃瓜 这类插件的 getDetail 根本不返回封面，就把列表里本来有的封面覆盖没了。
      新写入已经会保留旧值（Rust 侧合并）；这里给已经丢掉的补回来 ——
@@ -442,7 +448,7 @@ export default function LibraryPage({ open, manage, settings }: { open: OpenMedi
     setBusy(true); setError("");
     try {
       if (all) await pluginCommand("library.history.clear");
-      else await pluginCommand("library.history.remove", { items: selectedEntries.map(({pluginId,mediaId}) => ({pluginId,mediaId})) });
+      else await host.removeHistory(selectedEntries);
       await host.refreshLibrary(); setSelected([]); setSelecting(false);
     } catch (e) { setError(pluginError(e)); } finally { setBusy(false); }
   };
@@ -466,7 +472,30 @@ export default function LibraryPage({ open, manage, settings }: { open: OpenMedi
     } finally { setBusy(false); }
   };
   const accounts = host.sources.filter(p => p.methods.includes("auth.getProfile") || p.methods.includes("library.listMedia"));
-  const panelRef = useTabPanel(kind);
+  const panelRef = useTabPanel(activeKind);
+  useEffect(() => {
+    if (!isMobile || !host.prefs.autoHideTabBar || app.tab !== "profile" || app.stack.length) {
+      setLibraryTabsHidden(false);
+      return;
+    }
+    const panel = panelRef.current;
+    if (!panel) return;
+    let last = panel.scrollTop, distance = 0, previousMax = panel.scrollHeight - panel.clientHeight;
+    const update = () => {
+      const max = Math.max(0, panel.scrollHeight - panel.clientHeight);
+      const y = Math.max(0, Math.min(panel.scrollTop, max));
+      if (max < previousMax) last = Math.min(last, max);
+      previousMax = max;
+      const delta = y - last;
+      if (distance * delta < 0) distance = 0;
+      distance += delta;
+      last = y;
+      if (y <= 4 || distance < -12) setLibraryTabsHidden(false);
+      else if (distance > 22 && y > 32 && max > 48) setLibraryTabsHidden(true);
+    };
+    panel.addEventListener("scroll", update, { passive: true });
+    return () => panel.removeEventListener("scroll", update);
+  }, [panelRef, activeKind, host.prefs.autoHideTabBar, app.tab, app.stack.length]);
   /* 电脑端控制栏吸顶后把顶部圆角收平，避免圆角处露出下面滚过的卡片。 */
   useEffect(() => {
     if (isMobile) { setControlStuck(false); return; }
@@ -477,8 +506,13 @@ export default function LibraryPage({ open, manage, settings }: { open: OpenMedi
     panel.addEventListener("scroll", update, { passive: true });
     window.addEventListener("resize", update);
     return () => { panel.removeEventListener("scroll", update); window.removeEventListener("resize", update); };
-  }, [panelRef, kind]);
-  const tabs = <nav className="hpp-library-tabs" aria-label="片库分栏">{([["favorite","收藏",IStar],["cloud","来自片源",IUser],["history","历史",IHist]] as const).map(([id,label,Icon])=><button key={id} aria-pressed={kind===id} onClick={()=>setKind(id)}><Icon size={15}/>{label}{!isMobile&&id!=="cloud"&&" ("+allowedLibrary.filter(e=>id==="history"?e.lastProgress:e.favorite).length+")"}</button>)}</nav>;
+  }, [panelRef, activeKind]);
+  const tabItems = [
+    ["favorite", "收藏", IStar],
+    ...(showCloudLibrary ? [["cloud", "来自片源", IUser] as const] : []),
+    ["history", "历史", IHist],
+  ] as const;
+  const tabs = <nav className="hpp-library-tabs" aria-label="片库分栏" data-hidden={isMobile && host.prefs.autoHideTabBar && libraryTabsHidden}>{tabItems.map(([id,label,Icon])=><button key={id} aria-pressed={activeKind===id} onClick={()=>setKind(id)}><Icon size={15}/>{label}{!isMobile&&id!=="cloud"&&" ("+allowedLibrary.filter(e=>id==="history"?e.lastProgress:e.favorite).length+")"}</button>)}</nav>;
   const pluginEntry = <button className="library-plugin-entry" onClick={()=>manage()}>
     <span className="library-plugin-icon"><ICpu size={19}/></span>
     <strong>{isMobile ? "插件中心" : "管理片源插件"}</strong>
@@ -493,18 +527,18 @@ export default function LibraryPage({ open, manage, settings }: { open: OpenMedi
     </header>
     {isMobile && tabs}
     <div className="hpp-scroll" ref={panelRef}><div className="hpp-content">
-    <div ref={controlBarRef} className={"library-control-bar"+(controlStuck?" is-stuck":"")+(isMobile&&kind==="favorite"&&favoriteSources.length>1?" has-source-filter":"")}>{!isMobile&&tabs}
-<input className="library-filter" aria-label="筛选片库作品" placeholder="筛选片库作品…" value={filter} onChange={e=>setFilter(e.target.value)} hidden={kind==="cloud"}/><span className="library-count" hidden={kind==="cloud"}>{visible.length} {kind==="history"?"条记录":"部作品"}</span>{kind==="favorite"&&favoriteSources.length>1&&(isMobile
+    <div ref={controlBarRef} className={"library-control-bar"+(controlStuck?" is-stuck":"")+(isMobile&&activeKind==="favorite"&&favoriteSources.length>1?" has-source-filter":"")}>{!isMobile&&tabs}
+<input className="library-filter" aria-label="筛选片库作品" placeholder="筛选片库作品…" value={filter} onChange={e=>setFilter(e.target.value)} hidden={activeKind==="cloud"}/><span className="library-count" hidden={activeKind==="cloud"}>{visible.length} {activeKind==="history"?"条记录":"部作品"}</span>{activeKind==="favorite"&&favoriteSources.length>1&&(isMobile
         ? <button type="button" className={"library-source-trigger"+(source?" is-active":"")} aria-label="按视频源筛选收藏" aria-haspopup="dialog" aria-expanded={sourceSheet} onClick={()=>setSourceSheet(true)}>
             <span>视频源</span><strong>{selectedSourceName}</strong><IChevronDown size={14}/>
           </button>
         : <label className="library-source-filter"><span>视频源</span><Dropdown label="按视频源筛选收藏" value={source} onChange={setSource}
-          options={[{value:"",label:"全部视频源"}, ...favoriteSources.map(o => ({value:o.id, label:o.name}))]}/></label>)}      <div className="hpp-library-toolbar" hidden={kind==="cloud"}>{kind==="favorite"?<><button aria-pressed={trackingOnly} onClick={()=>setTrackingOnly(v=>!v)}>只看追更</button>{(!isMobile||trackingOnly)&&<button disabled={busy} onClick={()=>void checkUpdates()}>{busy?"检查中…":"检查追更"}</button>}</>:<>{selecting?<><button disabled={busy} onClick={()=>setSelected(visible.slice(0,500).map(e=>libraryKey(e.pluginId,e.mediaId)))}>{visible.length>500?"选择前 500 条":"全选当前列表"}</button><button disabled={busy||!selectedEntries.length} onClick={()=>void removeHistory(false)}>删除所选 ({selectedEntries.length})</button><button disabled={busy} onClick={()=>{setSelecting(false);setSelected([]);}}>取消选择</button></>:<><button disabled={busy||!visible.length} onClick={()=>setSelecting(true)}>选择历史</button><button disabled={busy||!visible.length} onClick={()=>void removeHistory(true)}>清空观看历史</button></>}</>}</div></div>    <Notice error={error || host.error}/>{notice && <p role="status">{notice}</p>}
-    {kind === "cloud" ? <><p className="hpp-library-caption">登录各片源，查看它们的收藏与观看记录。</p>{accounts.map(p=><Account key={p.meta.id+p.revision} plugin={p} open={open} manage={()=>manage(p.meta.id)}/>)}{!accounts.length&&<div className="hpp-empty"><IUser size={36}/><h2>还没有可用的片源账号</h2><p>添加支持账号或云端片库的数据源后，即可在这里查看。</p><button onClick={()=>manage()}>前往插件中心</button></div>}</> : <>
+          options={[{value:"",label:"全部视频源"}, ...favoriteSources.map(o => ({value:o.id, label:o.name}))]}/></label>)}      <div className="hpp-library-toolbar" hidden={activeKind==="cloud"}>{activeKind==="favorite"?<><button aria-pressed={trackingOnly} onClick={()=>setTrackingOnly(v=>!v)}>只看追更</button>{(!isMobile||trackingOnly)&&<button disabled={busy} onClick={()=>void checkUpdates()}>{busy?"检查中…":"检查追更"}</button>}</>:<>{selecting?<><button disabled={busy} onClick={()=>setSelected(visible.slice(0,500).map(e=>libraryKey(e.pluginId,e.mediaId)))}>{visible.length>500?"选择前 500 条":"全选当前列表"}</button><button disabled={busy||!selectedEntries.length} onClick={()=>void removeHistory(false)}>删除所选 ({selectedEntries.length})</button><button disabled={busy} onClick={()=>{setSelecting(false);setSelected([]);}}>取消选择</button></>:<><button disabled={busy||!visible.length} onClick={()=>setSelecting(true)}>选择历史</button><button disabled={busy||!visible.length} onClick={()=>void removeHistory(true)}>清空观看历史</button></>}</>}</div></div>    <Notice error={error || host.error}/>{notice && <p role="status">{notice}</p>}
+    {activeKind === "cloud" ? <><p className="hpp-library-caption">登录各片源，查看它们的收藏与观看记录。</p>{accounts.map(p=><Account key={p.meta.id+p.revision} plugin={p} open={open} manage={()=>manage(p.meta.id)}/>)}{!accounts.length&&<div className="hpp-empty"><IUser size={36}/><h2>还没有可用的片源账号</h2><p>添加支持账号或云端片库的数据源后，即可在这里查看。</p><button onClick={()=>manage()}>前往插件中心</button></div>}</> : <>
 
-      {kind==="favorite"&&!trackingOnly&&visible.some(e=>e.tracking)&&<section className="library-tracking"><h2>正在追更 · 最新动态</h2><div>{visible.filter(e=>e.tracking).map(entry=><LibraryCard key={libraryKey(entry.pluginId,entry.mediaId)} entry={entry} open={open} history={true} favoritePage fail={setError} compact onLongPress={()=>{suppressClickUntil.current=Date.now()+600;}} onMenu={(e,x,y,src)=>setMenu({entry:e,x,y,src})}/>)}</div></section>}
-      <h2 className="library-grid-title">{kind==="history"?"观看历史":trackingOnly?"追更中的作品":"全部收藏"}</h2><section ref={gridRef} className={"hpp-local-library"+(kind==="history"?" library-history":"")+(canDragFavorites?" is-sortable":"")+(dragKey?" is-sorting":"")} onPointerDown={onGridPointerDown}>{shown.map(entry=>{const key=libraryKey(entry.pluginId,entry.mediaId);return <LibraryCard key={key} libKey={key} drag={dragKey===key?"placeholder":undefined} entry={entry} open={open} history={kind==="history"} favoritePage={kind==="favorite"} fail={setError} onLongPress={()=>{suppressClickUntil.current=Date.now()+600;}} onDragStart={isMobile&&canDragFavorites?((card,x,y)=>startMobileDrag(card,key,x,y)):undefined} onMenu={(e,x,y,src)=>setMenu({entry:e,x,y,src})} selection={kind==="history"&&selecting?{checked:selected.includes(key),disabled:busy||selected.length>=500&&!selected.includes(key),change:checked=>setSelected(old=>checked?[...old,key]:old.filter(k=>k!==key))}:undefined}/>;})}</section>
-      {!visible.length&&<div className="hpp-empty">{kind==="history"?<IHist size={38}/>:<IStar size={38}/>}<h2>{filtered ? "没有匹配的作品" : kind==="history"?"还没有观看记录":trackingOnly?"还没有追更作品":"还没有收藏"}</h2><p>{filtered ? "试试其他关键词或片源。" : kind==="history"?"播放过的作品与观看进度会自动保存。":"在播放器或作品详情中收藏，无需登录。"}</p></div>}
+      {activeKind==="favorite"&&!trackingOnly&&visible.some(e=>e.tracking)&&<section className="library-tracking"><h2>正在追更 · 最新动态</h2><div>{visible.filter(e=>e.tracking).map(entry=><LibraryCard key={libraryKey(entry.pluginId,entry.mediaId)} entry={entry} open={open} history={true} favoritePage fail={setError} compact onLongPress={()=>{suppressClickUntil.current=Date.now()+600;}} onMenu={(e,x,y,src)=>setMenu({entry:e,x,y,src})}/>)}</div></section>}
+      <h2 className="library-grid-title">{activeKind==="history"?"观看历史":trackingOnly?"追更中的作品":"全部收藏"}</h2><section ref={gridRef} className={"hpp-local-library"+(activeKind==="history"?" library-history":"")+(canDragFavorites?" is-sortable":"")+(dragKey?" is-sorting":"")} onPointerDown={onGridPointerDown}>{shown.map(entry=>{const key=libraryKey(entry.pluginId,entry.mediaId);return <LibraryCard key={key} libKey={key} drag={dragKey===key?"placeholder":undefined} entry={entry} open={open} history={activeKind==="history"} favoritePage={activeKind==="favorite"} fail={setError} onLongPress={()=>{suppressClickUntil.current=Date.now()+600;}} onDragStart={isMobile&&canDragFavorites?((card,x,y)=>startMobileDrag(card,key,x,y)):undefined} onMenu={(e,x,y,src)=>setMenu({entry:e,x,y,src})} selection={activeKind==="history"&&selecting?{checked:selected.includes(key),disabled:busy||selected.length>=500&&!selected.includes(key),change:checked=>setSelected(old=>checked?[...old,key]:old.filter(k=>k!==key))}:undefined}/>;})}</section>
+      {!visible.length&&<div className="hpp-empty">{activeKind==="history"?<IHist size={38}/>:<IStar size={38}/>}<h2>{filtered ? "没有匹配的作品" : activeKind==="history"?"还没有观看记录":trackingOnly?"还没有追更作品":"还没有收藏"}</h2><p>{filtered ? "试试其他关键词或片源。" : activeKind==="history"?"播放过的作品与观看进度会自动保存。":"在播放器或作品详情中收藏，无需登录。"}</p></div>}
     </>}
   </div></div>
   <input ref={coverInput} type="file" accept="image/*" hidden onChange={e=>{ const file=e.target.files?.[0]; e.target.value=""; if (file) pickCover(file); }}/>

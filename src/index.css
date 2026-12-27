@@ -49,6 +49,8 @@
   --hg-enter: 220ms;
   --hg-ease: cubic-bezier(.2,.8,.2,1);
   --nav-h: 64px;
+  --hg-focus-shadow: 0 0 0 3px var(--p-tint);
+  --hg-floating-edge: inset 0 1px var(--p-highlight);
 }
 .plat-windows, .plat-macos, .plat-linux { --nav-h: 0px; --r-ctl: var(--r-sm); }
 .plat-android, .plat-ios { --hg-gutter: 16px; --hg-title: 22px; --hg-body: 15px; }
@@ -225,7 +227,8 @@ input[type="range"].hg-range::-webkit-slider-thumb { -webkit-appearance: none; w
 /* height 改动时同步 src-tauri/src/macos_titlebar.rs 的 TITLEBAR_HEIGHT（macOS 红绿灯据此垂直居中） */
 .win-titlebar {
   height: 44px; display: flex; align-items: center; gap: 6px; padding: 0 8px 0 14px;
-  background: transparent; user-select: none;
+  background: color-mix(in srgb, var(--p-canvas) 68%, transparent); user-select: none;
+  border-bottom: 1px solid var(--p-line);
 }
 .win-wordmark { display: flex; align-items: center; gap: 8px; font-size: 16px; font-weight: 750; color: var(--p-on); letter-spacing: -.4px; }
 .win-wordmark-light { font-weight: 600; color: var(--p-primary); }
@@ -243,22 +246,22 @@ input[type="range"].hg-range::-webkit-slider-thumb { -webkit-appearance: none; w
 .win-caption-buttons button:hover { background: var(--p-hover); color: var(--p-on); }
 .win-caption-buttons .win-close:hover { background: #c42b1c; color: #fff; }
 
-.win-sidebar { width: 236px; flex: none; background: var(--p-bg); display: flex; flex-direction: column; }
+.win-sidebar { width: clamp(196px, 15vw, 244px); flex: none; display: flex; flex-direction: column; }
 .win-sidebar.is-compact { width: 72px; }
-.win-sidebar-inner { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px 16px; height: 100%; overflow-y: auto; }
+.win-sidebar-inner { display: flex; flex-direction: column; gap: var(--hg-space-sm); padding: 12px 8px 16px 16px; height: 100%; overflow-y: auto; }
 .win-search-launch {
-  display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 12px; border: 0;
+  display: flex; align-items: center; gap: 10px; height: 44px; flex-shrink: 0; padding: 0 12px; border: 0;
   background: var(--p-s1); color: var(--p-mut); border-radius: var(--r-md); font-size: var(--hg-body); box-shadow: inset 0 0 0 1px var(--p-line);
 }
 .win-search-launch:hover { background: var(--p-s3); color: var(--p-on); }
-.win-search-launch.is-selected { box-shadow: inset 0 0 0 1px var(--p-primary); color: var(--p-primary); }
+.win-search-launch.is-selected { background: var(--p-s1); box-shadow: inset 0 0 0 1px var(--p-primary), var(--hg-focus-shadow); color: var(--p-primary); }
 .win-nav-items { display: flex; flex-direction: column; gap: 2px; margin-top: 4px; }
 .win-nav-item {
   display: flex; align-items: center; gap: 12px; height: 44px; padding: 0 12px; border: 0;
   background: transparent; color: var(--p-mut); border-radius: var(--r-md); font-size: var(--hg-body); position: relative;
 }
 .win-nav-item:hover { background: var(--p-hover); color: var(--p-on); }
-.win-nav-item.is-selected, .win-account.is-selected { background: var(--p-tint); color: var(--p-primary); font-weight: 650; }
+.win-nav-item.is-selected, .win-account.is-selected { background: var(--p-pc); color: var(--p-on-pc); font-weight: 650; }
 .win-account.is-selected strong { color: inherit; }
 .win-nav-item.is-selected::before {
   content: ""; position: absolute; left: 0; top: 13px; bottom: 13px; width: 3px;
@@ -269,6 +272,8 @@ input[type="range"].hg-range::-webkit-slider-thumb { -webkit-appearance: none; w
   font-size: 12px; color: var(--p-mut); background: var(--p-s2); border-radius: 4px;
   padding: 1px 5px; font-family: inherit;
 }
+.win-sidebar.is-compact .win-sidebar-inner { padding-inline: 12px; }
+.win-sidebar.is-compact .win-account { justify-content: center; }
 .win-sidebar.is-compact .win-nav-copy,
 .win-sidebar.is-compact .win-nav-key,
 .win-sidebar.is-compact .win-account-copy,
@@ -400,7 +405,7 @@ input[type="range"].hg-range::-webkit-slider-thumb { -webkit-appearance: none; w
 .desktop-controls {
   position: absolute; left: 0; right: 0; bottom: 0; z-index: 25;
   padding: 0 22px 10px; color: #e8ebf0;
-  background: linear-gradient(0deg, rgba(5,8,12,.94), rgba(5,8,12,.62) 58%, transparent);
+  background: linear-gradient(0deg, #03060af0, #03060aa8 50%, transparent);
   transition: opacity .25s;
 }
 .desktop-controls.is-hidden { opacity: 0; pointer-events: none; }
@@ -414,14 +419,14 @@ input[type="range"].hg-range::-webkit-slider-thumb { -webkit-appearance: none; w
 .player-control {
   height: 38px; min-width: 36px; padding: 0 8px; border-radius: var(--r-sm);
   display: inline-flex; align-items: center; justify-content: center;
-  color: #f2f5fa; transition: background .16s, color .16s, transform .16s;
+  color: #f2f5fa; transition: background-color var(--hg-fast), color var(--hg-fast), transform var(--hg-fast);
 }
-.player-control:hover { background: rgba(255,255,255,.09); color: #fff; }
-.player-control:active { transform: scale(.94); }
+.player-control:enabled:hover { background: #ffffff24; color: #fff; }
+.player-control:enabled:active { transform: scale(.94); }
 .player-control:disabled { color: #5e6570; cursor: default; }
 .player-control.is-on { color: var(--p-video-accent); }
 .player-control.primary-play { border-radius: 50%; width: 40px; height: 40px; background: #fff; color: #11151b; }
-.player-control.primary-play:hover { background: var(--p-video-accent); }
+.player-control.primary-play:enabled:hover { background: var(--p-video-accent); color: #11151b; }
 .player-control.primary-play svg { fill: currentColor; }
 .player-timecode {
   display: inline-flex; gap: 4px; align-items: baseline;
@@ -534,13 +539,18 @@ input[type="range"].hg-range::-webkit-slider-thumb { -webkit-appearance: none; w
 .desktop-seek { position: relative; height: 19px; display: flex; align-items: center; cursor: pointer; }
 .desktop-seek-track {
   pointer-events: none; position: absolute; height: 3px; inset: auto 0;
-  background: rgba(255,255,255,.12); border-radius: 2px; overflow: hidden; transition: height .16s;
+  background: #ffffff38; border-radius: 4px; transition: height var(--hg-fast);
 }
 /* 进度条三段：底轨=未缓冲，这一层=已缓冲分段，played=已播放 */
 .desktop-seek-buffered { position: absolute; height: 100%; background: rgba(255,255,255,.34); }
 .desktop-seek-played { position: absolute; height: 100%; background: var(--p-video-accent); border-radius: inherit; }
 .desktop-seek:has(:focus-visible) { outline: 2px solid var(--p-video-accent); outline-offset: -2px; }
-.desktop-seek:hover .desktop-seek-track, .desktop-seek:focus-within .desktop-seek-track { height: 4px; }
+.desktop-seek.is-seekable:is(:hover,:focus-within) .desktop-seek-track { height: 5px; }
+.desktop-seek.is-seekable:is(:hover,:focus-within) .desktop-seek-played::after {
+  content: ""; position: absolute; top: 50%; right: 0; transform: translate(50%,-50%);
+  width: 12px; height: 12px; border-radius: 50%; background: white;
+  box-shadow: 0 0 0 4px var(--p-glow), 0 1px 5px #0008;
+}
 .desktop-seek > input {
   -webkit-appearance: none; appearance: none; position: absolute; inset: 0;
   width: 100%; height: 100%; background: transparent; margin: 0; cursor: pointer; opacity: 0;
